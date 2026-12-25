@@ -9,20 +9,28 @@ def scalar(v,prop,y):
 def save():
     lib.recompile_material(mat)
     u.EditorAssetLibrary.save_loaded_asset(mat)
-for i in range(5):
+for i in range(6):
     name='M_Fibre'+str(i)
     if not u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+name):
         mat=tools.create_asset(name,'/Game/Real',u.Material,u.MaterialFactoryNew())
         mat.set_editor_property('shading_model',u.MaterialShadingModel.MSM_HAIR)
         lib.set_material_usage(mat,u.MaterialUsage.MATUSAGE_HAIR_STRANDS)
         c=node(u.MaterialExpressionConstant3Vector,350,0)
-        v=[.022,.012,.083,.135,.017][i]
+        v=[.022,.012,.083,.135,.017,.058][i]
         c.set_editor_property('constant',u.LinearColor(v,v*.81,v*.72,1))
         lib.connect_material_property(c,'',u.MaterialProperty.MP_BASE_COLOR)
         scalar(.44,u.MaterialProperty.MP_ROUGHNESS,240)
         save()
     if not u.EditorAssetLibrary.does_asset_exist('/Game/Real/Hair'+str(i)):
-        assert u.WardMode.build_ward_groom(i,u.load_asset('/Game/Real/'+name))
+        if i==5:
+            src=u.load_asset('/Game/Real/Hair1')
+            hair=tools.duplicate_asset('Hair5','/Game/Real',src)
+            slots=hair.get_editor_property('hair_groups_materials')
+            for slot in slots:slot.set_editor_property('material',u.load_asset('/Game/Real/'+name))
+            hair.set_editor_property('hair_groups_materials',slots)
+            u.EditorAssetLibrary.save_loaded_asset(hair,False)
+        else:
+            assert u.WardMode.build_ward_groom(i,u.load_asset('/Game/Real/'+name))
 def sample(texture,x,y):
     t=node(u.MaterialExpressionTextureSample,x,y)
     if texture.startswith('/MetaHumanCharacter/'):
@@ -49,11 +57,11 @@ def surface(name):
     result.set_editor_property('two_sided',True)
     return result
 def exists(name):return u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+name)
-for i in range(5):
-    name='M_Dermis'+str(i)
+for i in range(6):
+    name=('M_Portrait' if i in (1,5) else 'M_Dermis')+str(i)
     if exists(name):continue
     mat=surface(name)
-    face=sample('/Game/Real/Scan'+str(i if i<3 else i+2),1050,-250)
+    face=sample('/Game/Real/Scan'+str({1:8,5:9}.get(i,i if i<3 else i+2)),1050,-250)
     base=sample('/Game/Real/Scan'+str(i if i<3 else 0),1050,150)
     connect(coord(1,1,1370,150),'',base,'UVs')
     vertex=node(u.MaterialExpressionVertexColor,990,480)

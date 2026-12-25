@@ -11,7 +11,7 @@ src=(root/'Source/Ward/WardMode.cpp').read_text(encoding='utf8')
 rim=list(map(int,re.findall(r'\d+',src.split('int Rim[] = {')[1].split('}')[0])))
 assert len(rim)==50 and border=={tuple(sorted((rim[k-1],rim[k])))for k in range(len(rim))}
 worst=0
-for profile,scale in enumerate([177,165,181,177*.975,177*1.018]):
+for profile,scale in enumerate([177,165,181,177*.975,177*1.018,164]):
     scale/=1213
     for k in range(50):
         i=(k+12)%50
@@ -22,4 +22,4 @@ for profile,scale in enumerate([177,165,181,177*.975,177*1.018]):
         neck=[(30*math.cos(a)-6)*scale,width*math.sin(a)*scale,-5*scale+1036*scale]
         worst=max(worst,math.dist(body,neck))
 assert worst<1e-8
-print('50 connected edges x 5 profiles, rest-pose max gap (cm)',worst)
+print('50 connected edges x 6 profiles, rest-pose max gap (cm)',worst)

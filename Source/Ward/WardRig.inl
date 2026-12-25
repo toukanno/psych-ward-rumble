@@ -32,9 +32,9 @@ struct FWardRig
         const double Nose = Mid * FMath::Exp(-FMath::Square(P.X / 2.1) - FMath::Square((P.Z - 157.) / 2.6));
         const double Cheek =
             Mid * FMath::Exp(-FMath::Square((FMath::Abs(P.X) - 4.1) / 2.) - FMath::Square((P.Z - 157.5) / 2.3));
-        constexpr double W[] = {1.02, .96, 1.035, 1.11, 1.02}, H[] = {1., .985, 1.025, .98, 1.065};
-        constexpr double J[] = {.03, -.055, .025, .05, -.06}, C[] = {.12, .08, -.12, .24, -.09},
-                         N[] = {.18, -.16, .29, .10, .24};
+        constexpr double W[] = {1.02, .96, 1.035, 1.11, 1.02, .96}, H[] = {1., .985, 1.025, .98, 1.065, 1.};
+        constexpr double J[] = {.03, -.055, .025, .05, -.06, -.045}, C[] = {.12, .08, -.12, .24, -.09, .15},
+                         N[] = {.18, -.16, .29, .10, .24, -.11};
         return P + FVector(P.X * (W[Style] - 1 + Jaw * J[Style]), N[Style] * Nose + C[Style] * Cheek,
                            (P.Z - 159.) * (H[Style] - 1)) *
                        Face;

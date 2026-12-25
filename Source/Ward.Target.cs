@@ -4,6 +4,12 @@ public class WardTarget : TargetRules {
   Type = TargetType.Game;
   DefaultBuildSettings = BuildSettingsVersion.V7;
   IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_8;
+  // Some UE 5.8 installations omit the precompiled test suite. Only the runtime modules ship.
+  foreach (var plugin in UnrealBuildTool.Plugins.ReadEnginePlugins(UnrealBuildBase.Unreal.EngineDirectory))
+   if (plugin.Name == "RigLogic" && plugin.Descriptor.Modules != null)
+    foreach (var module in plugin.Descriptor.Modules)
+     if (module.Name == "RigLogicLibTest")
+      module.GameTargetDenyList = new string[] { "Ward" };
   ExtraModuleNames.Add("Ward");
  }
 }

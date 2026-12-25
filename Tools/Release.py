@@ -20,7 +20,7 @@ UE = Path('C:/Program Files/Epic Games/UE_5.8/Engine')
 STATUS = DIST / 'ReleaseStatus.txt'
 LOGS = ROOT / 'Saved' / 'Release'
 LOGS.mkdir(parents=True, exist_ok=True)
-HEADS = [ROOT / 'Content' / 'Real' / f'WardCast{i}_Head.uasset' for i in range(5)]
+HEADS = [ROOT / 'Content' / 'Real' / f'WardCast{i}_Head.uasset' for i in range(6)]
 
 
 def status(msg):
@@ -44,7 +44,7 @@ def check_heads():
     missing = [h.name for h in HEADS if not h.is_file() or not h.stat().st_size]
     if missing:
         raise RuntimeError('Missing character DNA: ' + ', '.join(missing))
-    if len({hashlib.sha256(h.read_bytes()).digest() for h in HEADS}) != 5:
+    if len({hashlib.sha256(h.read_bytes()).digest() for h in HEADS}) != 6:
         raise RuntimeError('Duplicate character DNA files')
 
 
@@ -58,7 +58,7 @@ def test(build, require_cloud):
         '-ResY=720', '-windowed', '-WardTest', '-NoSound', f'-UserDir={user}'], timeout=300)
     saved = user / 'Saved'
     reports = []
-    for i in range(5):
+    for i in range(6):
         data = (saved / f'RigTest{i}.txt').read_text(encoding='utf-8-sig')
         stats = dict(pair.split('=', 1) for pair in data.split())
         peak = float(stats['PeakCm'])
@@ -67,8 +67,8 @@ def test(build, require_cloud):
                 (require_cloud and stats['Individual'] != '1')):
             raise RuntimeError(f'Invalid rig {i}: {data}')
         reports.append(stats)
-    for t in (1, 3, 6, 15, 19, 42):
-        shot = saved / 'Screenshots' / 'Windows' / f'Ward{t}.png'
+    for t in ('Ward1', 'Ward3', 'Ward6', 'Ward15', 'Ward19', 'Ward42', 'Curtain'):
+        shot = saved / 'Screenshots' / 'Windows' / f'{t}.png'
         if not shot.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
             raise RuntimeError(f'Bad screenshot {t}')
     return reports
@@ -89,6 +89,10 @@ def release(args):
     name = 'Ward03-MetaHuman' if strict else 'Ward03-Local'
     stage = Path(tempfile.mkdtemp(prefix=name+'-', dir=LOGS))
     run('Package Shipping', ['cmd.exe','/d','/c','Package.cmd'], {'WARD_ARCHIVE': str(stage)})
+    verify_and_archive(stage, name, strict)
+
+
+def verify_and_archive(stage, name, strict):
     reports = test(stage, strict)
     status('Checking Windows archive')
     temp = stage / (name + '.zip')
@@ -109,7 +113,7 @@ def release(args):
         'cloudRequired':strict,'finished':datetime.datetime.now().isoformat()}, indent=2))
     temp.replace(DIST / temp.name)
     report.replace(DIST / report.name)
-    status(f'Passed: {name}.zip (5 rigs, game test, ZIP CRC). Build: {stage.name}')
+    status(f'Passed: {name}.zip (6 rigs, game test, ZIP CRC). Build: {stage.name}')
 
 
 if __name__ == '__main__':

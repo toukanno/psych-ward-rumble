@@ -1,4 +1,4 @@
-"""Explicit, opt-in MetaHuman Creator auto-rig job for the five fictional cast profiles."""
+"""Explicit, opt-in MetaHuman Creator auto-rig job for the six fictional cast profiles."""
 import unreal as u
 import os
 cloud=os.environ.get('WARD_EPIC_RIG')=='1'
@@ -11,7 +11,7 @@ sub=u.get_editor_subsystem(u.MetaHumanCharacterEditorSubsystem)
 tools=u.AssetToolsHelpers.get_asset_tools()
 # Face width, height, cheek fullness, nose projection, mandibular width
 profiles=[(1.02,1.,.12,.18,.03),(.96,.985,.08,-.16,-.055),(1.035,1.025,-.12,.29,.025),
-          (1.11,.98,.24,.10,.05),(1.02,1.065,-.09,.24,-.06)]
+          (1.11,.98,.24,.10,.05),(1.02,1.065,-.09,.24,-.06),(.96,1.,.15,-.11,-.045)]
 for i,(width,height,cheek,nose,jaw) in enumerate(profiles):
     name='WardCast'+str(i)
     dest='/Game/Real/'+name+'_Head'

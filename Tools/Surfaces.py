@@ -3,7 +3,7 @@ import os
 tools=u.AssetToolsHelpers.get_asset_tools()
 lib=u.MaterialEditingLibrary
 def node(kind,x,y):return lib.create_material_expression(mat,kind,-x,y)
-for i in range(7):
+for i in [0,1,2,3,4,5,6,8,9]:
     name='Scan'+str(i)
     if u.EditorAssetLibrary.does_asset_exist('/Game/Real/M_'+name):continue
     task=u.AssetImportTask()
