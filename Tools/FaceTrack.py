@@ -1,0 +1,95 @@
+"""Opt-in local face tracking for Ward. Frames stay in memory."""
+import argparse, hashlib, os, struct, subprocess, tempfile, time, urllib.request
+from pathlib import Path
+import cv2
+import mediapipe as mp
+
+URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+SHA = "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"
+CHANNELS = ["jawOpen"] + [
+    name if name == "browInnerUp" else name + side
+    for side in ("Left", "Right")
+    for name in ("eyeBlink", "browInnerUp", "browDown", "mouthSmile", "mouthFrown",
+                 "eyeSquint", "noseSneer", "browOuterUp", "cheekSquint", "mouthLowerDown")
+]
+
+def model(path):
+    data = path.read_bytes() if path.exists() else urllib.request.urlopen(URL, timeout=60).read()
+    if hashlib.sha256(data).hexdigest() != SHA:
+        raise ValueError("Face model SHA-256 mismatch")
+    if not path.exists():
+        path.write_bytes(data)
+    return data
+
+def track(args, dst):
+    vision = mp.tasks.vision
+    options = vision.FaceLandmarkerOptions(
+        base_options=mp.tasks.BaseOptions(model_asset_buffer=model(args.model)),
+        running_mode=vision.RunningMode.VIDEO, output_face_blendshapes=True, num_faces=1)
+    with vision.FaceLandmarker.create_from_options(options) as detector:
+        cap = cv2.VideoCapture(0 if args.camera else str(args.video))
+        game = None
+        try:
+            if not cap.isOpened():
+                raise RuntimeError("Cannot open selected input")
+            fps = min(120, max(1, cap.get(cv2.CAP_PROP_FPS) or 30))
+            start = time.monotonic()
+            old, count, found, previous = -1, 0, 0, None
+            while game is None or game.poll() is None:
+                ok, frame = cap.read()
+                if not ok:
+                    if args.camera or args.once or not found:
+                        break
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                    ok, frame = cap.read()
+                    if not ok:
+                        break
+                if not args.camera:
+                    time.sleep(max(0, start + count/fps - time.monotonic()))
+                stamp = max(old+1, int((time.monotonic()-start)*1000))
+                old, count = stamp, count+1
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                result = detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), stamp)
+                if result.face_blendshapes:
+                    scores = {s.category_name:s.score for s in result.face_blendshapes[0]}
+                    values = [scores[key] for key in CHANNELS]
+                    if previous:
+                        values = [a*.75+b*.25 for a,b in zip(values, previous)]
+                    previous = values
+                    tmp = dst.with_suffix(".tmp")
+                    tmp.write_bytes(struct.pack("<21f", *values))
+                    try:
+                        tmp.replace(dst)
+                    except PermissionError:
+                        continue
+                    found += 1
+                    if found == 1:
+                        print("Face detected. Tracking locally.", flush=True)
+                        if args.game:
+                            game = subprocess.Popen([str(args.game.resolve()), "-WardFace="+str(dst.resolve())])
+                else:
+                    previous = None
+                    try:
+                        dst.unlink(missing_ok=True)
+                    except PermissionError:
+                        pass
+                    if not found and time.monotonic()-start > 20:
+                        break
+            print(f"Tracked {found}/{count} frames")
+            if not found:
+                raise RuntimeError("No face detected")
+        finally:
+            cap.release()
+            dst.unlink(missing_ok=True)
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--camera", action="store_true")
+    source.add_argument("--video", type=Path)
+    parser.add_argument("--game", type=Path)
+    parser.add_argument("--once", action="store_true")
+    parser.add_argument("--model", type=Path, default=Path(__file__).with_name("face.task"))
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="WardFace-") as folder:
+        track(args, Path(folder)/"current.ward")

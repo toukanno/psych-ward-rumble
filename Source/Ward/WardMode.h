@@ -22,7 +22,9 @@ struct FContender
     USceneComponent *Cart = nullptr;
     USceneComponent *Head = nullptr;
     class UProceduralMeshComponent *Skin = nullptr;
-    TArray<FVector> Neutral, Normal;
+    TArray<FVector> Neutral, Normal, BindPose;
+    TArray<int32> BindIndices;
+    double FaceScale = 1;
     TArray<FVector2D> FaceUV;
     TArray<FVector4f> Muscles;
     bool Charging = false;
@@ -50,6 +52,7 @@ class AWardHUD : public AHUD
     UPROPERTY() TObjectPtr<UMaterialInterface> Base;
     UPROPERTY() TMap<uint64, UMaterialInstanceDynamic *> Paints;
     FContender People[6];
+    TSharedPtr<struct FWardRig> Rig;
     TArray<FPropShot> Shots;
     bool Lineup = false;
     int Lead = 0;

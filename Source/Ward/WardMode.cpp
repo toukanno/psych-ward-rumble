@@ -51,6 +51,7 @@ namespace
 struct FWardSurface
 {
     TArray<FVector> Vertices, Normals;
+    TArray<FLinearColor> Tint;
     TArray<FVector2D> UV;
     TArray<int32> Indices;
     void Row(int Width)
@@ -66,14 +67,17 @@ struct FWardSurface
         auto Mesh = NewObject<UProceduralMeshComponent>(Owner);
         Mesh->SetupAttachment(Parent);
         Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Mesh->CreateMeshSection_LinearColor(0, Vertices, Indices, Normals, UV, TArray<FLinearColor>(),
-                                            TArray<FProcMeshTangent>(), false);
-        Mesh->SetMaterial(0, LoadObject<UMaterialInterface>(
-                                 nullptr, *FString::Printf(TEXT("/Game/Real/M_Scan%d.M_Scan%d"), Job, Job)));
+        Mesh->CreateMeshSection_LinearColor(0, Vertices, Indices, Normals, UV, Tint, TArray<FProcMeshTangent>(), false,
+                                            false);
+        Mesh->SetMaterial(
+            0, LoadObject<UMaterialInterface>(
+                   nullptr, *(Tint.Num() ? FString::Printf(TEXT("/Game/Real/M_Collar%d.M_Collar%d"), Job, Job)
+                                         : FString::Printf(TEXT("/Game/Real/M_Scan%d.M_Scan%d"), Job, Job))));
         Mesh->RegisterComponent();
     }
 };
-void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Section, int Lo, int Hi, V Pivot, double Scale)
+void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrait, int Section, int Lo, int Hi, V Pivot,
+                    double Scale)
 {
     const double Center = Job == 2 ? 326 : Job == 1 ? 343 : 340;
     const int Cols = Section == 0 ? 40 : 18;
@@ -119,26 +123,36 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Section
             }
             else if (Y > 609)
                 Depth = FMath::Min(32., Width * 1.48);
-            if (!Section && Lo > 0 && Y < 205)
+            if (!Section && Lo > 0 && Y < 209)
             {
-                double T = FMath::Clamp((Y - 180.) / 25., 0., 1.);
+                double T = FMath::SmoothStep(186., 209., Y);
                 Middle *= T;
-                Width = FMath::Lerp(30., Width, T);
-                Depth = FMath::Lerp(32., Depth, T);
-                Shift = -3 * (1 - T);
+                Width = FMath::Lerp(Portrait == 3 ? 32. : 28., Width, T);
+                Depth = FMath::Lerp(30., Depth, T);
+                Shift = -6 * (1 - T);
             }
             for (int I = 0; I <= Cols; I++)
             {
                 double Angle = PI * (double(I) / Cols - .5 + Back), C = FMath::Cos(Angle), S = FMath::Sin(Angle);
                 double X = Depth * C + Shift;
-                if (!Section && Y < 187 && C > 0)
+                if (!Section && Y < 187 && Lo == 0 && C > 0)
                 {
                     double Nose = FMath::Exp(-FMath::Square((Y - 125) / 19.) - FMath::Square(S / .145));
                     double Brow = FMath::Exp(-FMath::Square((Y - 87) / 13.));
                     X += 14 * Nose + 3 * Brow;
                 }
-                V Position = V(X, Middle + Width * S, 1231 - Y) * Scale;
+                double Lift = !Section && Lo > 0 ? 11. * (1. - FMath::SmoothStep(180., 214., Y)) : 0.;
+                V Position = V(X, Middle + Width * S, 1231 - Y + Lift) * Scale;
                 Surface.Vertices.Add(Position - Pivot);
+                if (!Section)
+                {
+                    double Shade = 1. - FMath::SmoothStep(190., 232., Y);
+                    double CenterSkin = 1. - FMath::SmoothStep(.35, .91, FMath::Abs(S));
+                    double Chest = (1. - FMath::SmoothStep(221., 290., Y)) * CenterSkin;
+                    double Dark = Portrait == 3 ? .59 : Portrait == 4 ? .35 : .19;
+                    float Gain = (1. - Shade * .65) * (1. - Dark * FMath::Max(Shade, Chest));
+                    Surface.Tint.Add(FLinearColor(Gain, Gain * (1. - .06 * Shade), Gain * (1. - .05 * Shade), 1));
+                }
                 double Up = !Section && Y < 78 ? (78 - Y) / 47. : 0.;
                 Surface.Normals.Add(V(C, S * Depth / FMath::Max(1., Width), Up).GetSafeNormal());
                 double Edge = FMath::Min(6., (H - L) * .32);
@@ -155,6 +169,8 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Section
             Surface.Normals.Add(V(0, 0, Offset ? -1 : 1));
             FVector2D Mid = Surface.UV[Offset + Cols / 2];
             Surface.UV.Add(Mid);
+            if (!Section)
+                Surface.Tint.Add(FLinearColor::White);
             for (int I = 0; I < Cols; I++)
             {
                 int A = Offset + I;
@@ -435,6 +451,7 @@ void AWardHUD::Build()
 #include "Misc/FileHelper.h"
 #include "PortraitUV.inl"
 #include "Serialization/MemoryReader.h"
+#include "WardRig.inl"
 
 namespace
 {
@@ -503,9 +520,9 @@ bool FitFace(FContender &F, double Scale)
                              (1. + Hair * Loft * .09);
             double Depth = (Q.Y - 2.7) * (1 + Hair * .07);
             double Neck = FMath::Clamp((149.1 - Z) / 2.6, 0., 1.);
-            Lateral *= 1 - .35 * Neck;
-            Depth = FMath::Lerp(Depth, (Q.Y - .3) * .58, Neck);
-            V P(Depth, Lateral, (Z - 147) * Height + Rise - .45);
+            Lateral *= .97 - .50 * Neck;
+            Depth = FMath::Lerp(Depth, (Q.Y - 1.8) * .48, Neck);
+            V P(Depth, Lateral, (Z - 147) * Height + Rise + .63);
             P *= Scale / .145;
             const int *Row = Portraits[ID][FMath::Clamp(FMath::RoundToInt((171.8 - Z) * 5.), 0, 129)];
             double Left = Row[Back ? 3 : 1], Right = Row[Back ? 4 : 2];
@@ -518,6 +535,9 @@ bool FitFace(FContender &F, double Scale)
                 1., FMath::Min(7.7, 8.2 * FMath::Sqrt(FMath::Max(.02, 1 - FMath::Square((Z - 160.) / 11.97)))));
             double Outer = Center + (Back ? 1 : -1) * Side / Span * (Right - Left) * .5;
             U = FMath::Clamp(FMath::Lerp(U, Outer, Blend), Left, Right);
+            F.BindPose.Add(Q);
+            F.BindIndices.Add(N);
+            F.FaceScale = Scale / .145;
             int Index = F.Neutral.Add(P);
             Seen.Add(Key, Index);
             Indices.Add(Index);
@@ -607,22 +627,26 @@ void AWardHUD::AnimateFace(int I)
                                   1.4 * FMath::Cos(Phase * 1.26) + Hurt * 5));
     TArray<V> Pose = F.Neutral;
     TArray<FVector2D> UV = F.FaceUV;
-    for (int N = 0; N < Pose.Num(); N++)
-    {
-        const auto &W = F.Muscles[N];
-        double Z = W.W, EyeZ = Z - 160.45;
-        double Weight = FMath::Clamp((153.65 - Z) * 2., 0., 1.) * FMath::Clamp((Z - 146.) / 3., 0., 1.) *
-                        FMath::Clamp((Pose[N].X - 1.) / 6., 0., 1.);
-        Pose[N].Z += W.Y * (BrowLift - .54 * Exert) + W.Z * Smile * .49 - Jaw * Weight;
-        Pose[N].X -= .24 * Jaw * Weight;
-        Pose[N].Y += FMath::Sign(Pose[N].Y) * (.12 * Smile * W.Z - .11 * W.Y * Hurt);
-        if (FMath::Abs(EyeZ) < 1.5 && W.X > .02)
+    if (!Rig)
+        Rig = MakeShared<FWardRig>();
+    bool Solved = Rig->Solve(F, Pose, Squint, BrowLift - .54 * Exert, Smile * .59, Jaw * .47, Hurt, I == 0);
+    if (!Solved)
+        for (int N = 0; N < Pose.Num(); N++)
         {
-            double Fold = W.X * Squint * FMath::Max(0., 1. - FMath::Abs(EyeZ) / 1.5);
-            Pose[N].Z -= EyeZ * Fold;
-            UV[N].Y -= Fold * (F.Portrait > 2 ? .054 : .009);
+            const auto &W = F.Muscles[N];
+            double Z = W.W, EyeZ = Z - 160.45;
+            double Weight = FMath::Clamp((153.65 - Z) * 2., 0., 1.) * FMath::Clamp((Z - 146.) / 3., 0., 1.) *
+                            FMath::Clamp((Pose[N].X - 1.) / 6., 0., 1.);
+            Pose[N].Z += W.Y * (BrowLift - .54 * Exert) + W.Z * Smile * .49 - Jaw * Weight;
+            Pose[N].X -= .24 * Jaw * Weight;
+            Pose[N].Y += FMath::Sign(Pose[N].Y) * (.12 * Smile * W.Z - .11 * W.Y * Hurt);
+            if (FMath::Abs(EyeZ) < 1.5 && W.X > .02)
+            {
+                double Fold = W.X * Squint * FMath::Max(0., 1. - FMath::Abs(EyeZ) / 1.5);
+                Pose[N].Z -= EyeZ * Fold;
+                UV[N].Y -= Fold * (F.Portrait > 2 ? .054 : .009);
+            }
         }
-    }
     F.Skin->UpdateMeshSection_LinearColor(0, Pose, F.Normal, UV, TArray<FLinearColor>(), TArray<FProcMeshTangent>());
 }
 void AWardHUD::RefreshCast()
@@ -677,7 +701,7 @@ void AWardHUD::Make(int I, int Job)
     F.Walk = I * 7.05f;
     F.Head = Joint(A, BodyRoot, V(0, 0, 1036 * Scale));
     bool Ready = FitFace(F, Scale);
-    AnatomySection(A, BodyRoot, Job, 0, Ready ? 180 : 0, 800, V::ZeroVector, Scale);
+    AnatomySection(A, BodyRoot, Job, F.Portrait, 0, Ready ? 180 : 0, 800, V::ZeroVector, Scale);
     for (int K = 0; K < 2; K++)
     {
         double SignSide = K ? -1. : 1.;
@@ -689,10 +713,10 @@ void AWardHUD::Make(int I, int Job)
         F.Elbows[K] = Joint(A, F.Arms[K], Elbow - Shoulder);
         F.Legs[K] = Joint(A, BodyRoot, Hip);
         F.Knees[K] = Joint(A, F.Legs[K], Knee - Hip);
-        AnatomySection(A, F.Arms[K], Job, 1 + K, 230, 455, Shoulder, Scale);
-        AnatomySection(A, F.Elbows[K], Job, 1 + K, 431, 750, Elbow, Scale);
-        AnatomySection(A, F.Legs[K], Job, 3 + K, 570, 920, Hip, Scale);
-        AnatomySection(A, F.Knees[K], Job, 3 + K, 890, 1240, Knee, Scale);
+        AnatomySection(A, F.Arms[K], Job, F.Portrait, 1 + K, 230, 455, Shoulder, Scale);
+        AnatomySection(A, F.Elbows[K], Job, F.Portrait, 1 + K, 431, 750, Elbow, Scale);
+        AnatomySection(A, F.Legs[K], Job, F.Portrait, 3 + K, 570, 920, Hip, Scale);
+        AnatomySection(A, F.Knees[K], Job, F.Portrait, 3 + K, 890, 1240, Knee, Scale);
     }
 }
 

@@ -26,6 +26,15 @@
 - P で一時停止・再開。一時停止中と試合後は B で役を再選択できます。
 - 試合後は Enter で再戦。Esc でゲーム終了。
 
+## 顔のトラッキング
+
+通常の Ward.exe はカメラを使いません。表情を操作したい場合は Windows 版の FaceCapture.cmd を使います。Python 3.10 と py ランチャーが必要です。初回だけ pip で専用環境を作り、Google のモデルを取得します。書き込み可能な場所に展開してください。
+
+- Web カメラの場合は FaceCapture.cmd を開いて Y で開始します。顔を正面に向けてください。カメラを終了するにはゲームを閉じます。
+- 手元の動画を使うには、動画ファイルを FaceCapture.cmd にドラッグします。最初の顔を追跡し、動画を繰り返し再生して反映します。音声は使用しません。
+- 顔を検出すると起動します。選択画面では左端、試合中は自分のキャラクターに反映します。見失った間は通常の表情に戻ります。
+- [MediaPipe Face Landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker/python) で 21 個の表情入力を作り、最新の数値だけを一時ファイルに渡します。映像をファイルに保存したり外部へ送信したりしません。頭の向きはゲーム側で制御します。
+
 ## 開発用の起動方法
 
 Windows、Unreal Engine 5.8、Visual Studio 2022 の C++ ゲーム開発ツールと Windows SDK を使用します。UEの場所を変更している場合は各 cmd の UE 変数を調整してください。
@@ -40,7 +49,7 @@ Windows、Unreal Engine 5.8、Visual Studio 2022 の C++ ゲーム開発ツー�
 - Content/M_Ward.uasset は塗装色、発光、粗さ、金属感を調整するマテリアルです。Tools/Material.py は新規作成用のUE Pythonスクリプトです。
 - 患者にはそれぞれ異なる顔の画像と形状パラメータを使っています。歩行、走行、投球の動作には実測データを使い、待機、まばたき、眉、口元、被弾時の反応はゲーム側で制御しています。
 - UE 5.8 の MetaHuman Creator と MetaHuman Animator をエディタ向けに有効化しています。Tools/Head.py はローカルの標準顔メッシュ SKM_Face の LOD 2 を読み込みます。初回ビルド後の Content/WardData は配布用パッケージ内に格納し、Git には含めません。再生成する場合は UE の Python 環境で Tools/Surfaces.py を実行します。
-- 表情は独自の頂点変形です。Creator のクラウド自動リグ、顔の実写収録、Groom、全身の MetaHuman Blueprint は使用していません。首と肩の継ぎ目、横顔、足の接地は一部簡略化しています。背景の窓外や書類はテクスチャ表現です。
+- WardRig.inl は UE 5.8 の標準顔 DNA と RigLogic を用いて骨の変位を求め、LOD 2 のウェイトで各人物の顔に反映します。標準リグは全員で共用します。キャプチャーを有効にしないときはゲーム内の反応が入力になります。個人別の Creator 自動リグ、MetaHuman Animator の収録処理、Groom、全身の MetaHuman Blueprint は使用していません。顔の色や目、口の内部は投影テクスチャの制約があり、横顔、首、肩、足の接地には改善の余地があります。背景の窓外や書類はテクスチャ表現です。
 - 現時点では1ステージの試作版です。Steamworks、オンライン対戦、コントローラー操作には未対応です。
 
 ## モーションデータ
