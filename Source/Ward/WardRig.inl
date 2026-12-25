@@ -199,13 +199,13 @@ struct FWardRig
             Peak = FMath::Max(Peak, Delta.Size());
             Pose[n] += FVector(Delta.Y, Delta.X, Delta.Z).GetClampedToMaxSize(4.) * F.FaceScale;
         }
-        if (!Tested && Player && FParse::Param(FCommandLine::Get(), TEXT("WardTest")) && Peak > .001 &&
-            (Input.IsEmpty() || Captured))
+        if (!Tested && FParse::Param(FCommandLine::Get(), TEXT("WardTest")) && Peak > .001 &&
+            (!Player || Input.IsEmpty() || Captured))
         {
             FFileHelper::SaveStringToFile(
                 FString::Printf(TEXT("Individual=%d Mapped=%d Controls=%d Capture=%d PeakCm=%f"), int(Individual),
                                 Mapped, Controls.Num(), int(Captured), Peak),
-                *(FPaths::ProjectSavedDir() / TEXT("RigTest.txt")));
+                *(FPaths::ProjectSavedDir() / FString::Printf(TEXT("RigTest%d.txt"), Style)));
             Tested = true;
         }
         return true;

@@ -1,0 +1,137 @@
+"""Unreal 5.8 local release pipeline. Only --cloud can contact Epic for auto-rigging."""
+import argparse
+import datetime
+import hashlib
+import json
+import math
+import msvcrt
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+DIST = ROOT / 'Dist'
+DIST.mkdir(exist_ok=True)
+UE = Path('C:/Program Files/Epic Games/UE_5.8/Engine')
+STATUS = DIST / 'ReleaseStatus.txt'
+LOGS = ROOT / 'Saved' / 'Release'
+LOGS.mkdir(parents=True, exist_ok=True)
+HEADS = [ROOT / 'Content' / 'Real' / f'WardCast{i}_Head.uasset' for i in range(5)]
+
+
+def status(msg):
+    print(msg, flush=True)
+    temp = STATUS.with_suffix('.tmp')
+    temp.write_text(f'{datetime.datetime.now():%Y-%m-%d %H:%M:%S}  {msg}\n', encoding='utf-8')
+    temp.replace(STATUS)
+
+
+def run(label, cmd, env=None, timeout=3600):
+    status(label)
+    log = LOGS / (label.split()[0] + '.log')
+    with log.open('wb') as output:
+        result = subprocess.run(cmd, cwd=ROOT, env={**os.environ, **(env or {})},
+                                stdout=output, stderr=subprocess.STDOUT, timeout=timeout)
+    if result.returncode:
+        raise RuntimeError(f'{label} failed ({result.returncode}). See {log}')
+
+
+def check_heads():
+    missing = [h.name for h in HEADS if not h.is_file() or not h.stat().st_size]
+    if missing:
+        raise RuntimeError('Missing character DNA: ' + ', '.join(missing))
+    if len({hashlib.sha256(h.read_bytes()).digest() for h in HEADS}) != 5:
+        raise RuntimeError('Duplicate character DNA files')
+
+
+def test(build, require_cloud):
+    exe = build / 'Windows' / 'Ward.exe'
+    for f in (exe, exe.parent / 'FaceTrack.py', exe.parent / 'FaceCapture.cmd'):
+        if not f.is_file():
+            raise RuntimeError(f'Missing {f.name}')
+    user = build / 'Test'
+    run('Test Windows build', [exe, '-unattended', '-RenderOffscreen', '-ResX=1280',
+        '-ResY=720', '-windowed', '-WardTest', '-NoSound', f'-UserDir={user}'], timeout=300)
+    saved = user / 'Saved'
+    reports = []
+    for i in range(5):
+        data = (saved / f'RigTest{i}.txt').read_text(encoding='utf-8-sig')
+        stats = dict(pair.split('=', 1) for pair in data.split())
+        peak = float(stats['PeakCm'])
+        if (int(stats['Mapped']) < 1 or int(stats['Controls']) < 21 or
+                not math.isfinite(peak) or peak <= 0 or
+                (require_cloud and stats['Individual'] != '1')):
+            raise RuntimeError(f'Invalid rig {i}: {data}')
+        reports.append(stats)
+    for t in (1, 3, 6, 15, 19, 42):
+        shot = saved / 'Screenshots' / 'Windows' / f'Ward{t}.png'
+        if not shot.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
+            raise RuntimeError(f'Bad screenshot {t}')
+    return reports
+
+def release(args):
+    strict = args.cloud or args.verify_cloud
+    if not args.verify_cloud and not args.test_local:
+        run('Build Editor', ['cmd.exe', '/d', '/c', 'Build.cmd'])
+        if args.cloud and not all(h.is_file() for h in HEADS):
+            run('AutoRig - complete Epic sign-in in the browser if prompted',
+                [UE / 'Binaries/Win64/UnrealEditor-Cmd.exe', ROOT / 'Ward.uproject',
+                 '-run=pythonscript', f'-script={ROOT / "Tools/AutoRig.py"}',
+                 '-nullrhi', '-unattended', '-nosplash', '-nop4', '-stdout'],
+                {'WARD_EPIC_RIG': '1'}, timeout=7200)
+    if strict:
+        check_heads()
+    run('CheckNeck geometry', [sys.executable, ROOT / 'Tools/CheckNeck.py'])
+    name = 'Ward03-MetaHuman' if strict else 'Ward03-Local'
+    stage = Path(tempfile.mkdtemp(prefix=name+'-', dir=LOGS))
+    run('Package Shipping', ['cmd.exe','/d','/c','Package.cmd'], {'WARD_ARCHIVE': str(stage)})
+    reports = test(stage, strict)
+    status('Checking Windows archive')
+    temp = stage / (name + '.zip')
+    with zipfile.ZipFile(temp, 'w', zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+        for file in sorted((stage / 'Windows').rglob('*')):
+            if file.is_file():
+                z.write(file, file.relative_to(stage))
+    with zipfile.ZipFile(temp) as z:
+        bad = z.testzip()
+        if bad or 'Windows/Ward.exe' not in z.namelist():
+            raise RuntimeError(f'Archive validation failed: {bad}')
+    sha = hashlib.sha256()
+    with temp.open('rb') as source:
+        for part in iter(lambda: source.read(1024*1024), b''):
+            sha.update(part)
+    report = stage / (name + '.json')
+    report.write_text(json.dumps({'sha256':sha.hexdigest(), 'rigs':reports,
+        'cloudRequired':strict,'finished':datetime.datetime.now().isoformat()}, indent=2))
+    temp.replace(DIST / temp.name)
+    report.replace(DIST / report.name)
+    status(f'Passed: {name}.zip (5 rigs, game test, ZIP CRC). Build: {stage.name}')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--cloud', action='store_true')
+    mode.add_argument('--verify-cloud', action='store_true')
+    mode.add_argument('--local', action='store_true')
+    mode.add_argument('--test-local', action='store_true')
+    args = parser.parse_args()
+    with (LOGS / 'build.lock').open('a+b') as lock:
+        limit = time.monotonic() + 1800
+        while True:
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                if time.monotonic() > limit:
+                    raise RuntimeError('Release already running')
+                time.sleep(5)
+        try:
+            release(args)
+        except Exception as error:
+            status(f'Stopped: {error}')
+            raise

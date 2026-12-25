@@ -15,7 +15,9 @@ profiles=[(1.02,1.,.12,.18,.03),(.96,.985,.08,-.16,-.055),(1.035,1.025,-.12,.29,
 for i,(width,height,cheek,nose,jaw) in enumerate(profiles):
     name='WardCast'+str(i)
     dest='/Game/Real/'+name+'_Head'
-    if lib.does_asset_exist(dest):continue
+    if lib.does_asset_exist(dest):
+        if not u.load_asset(dest):raise RuntimeError('Cannot load '+dest)
+        continue
     path='/Game/WardCast/'+name
     fresh=not lib.does_asset_exist(path)
     if not cloud and not fresh:continue
@@ -50,7 +52,7 @@ for i,(width,height,cheek,nose,jaw) in enumerate(profiles):
         export.overwrite_existing_assets=False
         u.MetaHumanCharacterExportBlueprintLibrary.export_dna(actor,export)
         if not lib.does_asset_exist(dest):raise RuntimeError('No head DNA returned for '+name)
-        lib.save_asset(dest,False)
+        if not lib.save_asset(dest,False):raise RuntimeError('Cannot save '+dest)
         u.log('Ward DNA saved '+dest)
     finally:
         if sub.is_object_added_for_editing(actor):sub.remove_object_to_edit(actor)
