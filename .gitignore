@@ -1,0 +1,9 @@
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+.vs/
+*.sln
+.vscode/
+Dist/
+Build/Windows/FileOpenOrder/

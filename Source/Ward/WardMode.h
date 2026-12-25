@@ -1,0 +1,61 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "GameFramework/GameModeBase.h"
+#include "GameFramework/HUD.h"
+#include "WardMode.generated.h"
+
+UCLASS()
+class AWardMode : public AGameModeBase
+{
+    GENERATED_BODY()
+  public:
+    AWardMode();
+};
+
+struct FContender
+{
+    AActor *Body = nullptr;
+    USceneComponent *Legs[2]{};
+    USceneComponent *Arms[2]{};
+    FVector P{}, V{};
+    USceneComponent *Cart = nullptr;
+    float Impact = 0;
+    float HP = 100, Wait = 0, Fire = 0, Power = 0, Safe = 0, Dash = 0, Walk = 0;
+    int Job = 0, Side = 0;
+};
+
+struct FPropShot
+{
+    AActor *Body;
+    FVector P, V;
+    int Owner;
+    float Age;
+};
+
+UCLASS()
+class AWardHUD : public AHUD
+{
+    GENERATED_BODY()
+    AActor *Room = nullptr;
+    class ACameraActor *Cam = nullptr;
+    UPROPERTY() TObjectPtr<UMaterialInterface> Base;
+    UPROPERTY() TMap<uint64, UMaterialInstanceDynamic *> Paints;
+    FContender People[6];
+    TArray<FPropShot> Shots;
+    int Choice = 0, Mode = 0, Points[2]{};
+    float Time = 0, Left = 90, Shake = 0;
+    bool Test = false;
+    AActor *Root();
+    USceneComponent *Joint(AActor *A, USceneComponent *Parent, FVector Pos);
+    UStaticMeshComponent *Part(AActor *A, FVector P, FVector Size, int Color, int Shape = 0, float Glow = 0,
+                               USceneComponent *Parent = nullptr, FRotator Rot = FRotator::ZeroRotator);
+    void Build();
+    void Make(int I, int Job);
+    void BeginRound(int K);
+    void Play(float Dt);
+    void Damage(int I, int J, float D, FVector Dir);
+    void Show();
+
+  public:
+    virtual void DrawHUD() override;
+};

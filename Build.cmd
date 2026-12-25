@@ -1,0 +1,4 @@
+@echo off
+set "UE=C:\Program Files\Epic Games\UE_5.8\Engine"
+call "%UE%\Build\BatchFiles\Build.bat" WardEditor Win64 Development -Project="%~dp0Ward.uproject" -WaitMutex -MaxParallelActions=4
+if errorlevel 1 exit /b 1
