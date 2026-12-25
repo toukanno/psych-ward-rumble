@@ -34,7 +34,7 @@ for i in range(7):
     u.EditorAssetLibrary.save_loaded_asset(mat)
 exec(open(os.path.join(u.Paths.project_dir(),'Tools','Head.py'),encoding='utf8').read())
 for i in range(3):
-    name='M_Collar'+str(i)
+    name='M_Neck'+str(i)
     if u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+name):continue
     mat=tools.create_asset(name,'/Game/Real',u.Material,u.MaterialFactoryNew())
     mat.set_editor_property('two_sided',True)
@@ -43,7 +43,7 @@ for i in range(3):
     tint=node(u.MaterialExpressionVertexColor,800,380)
     color=node(u.MaterialExpressionMultiply,520,0)
     lib.connect_material_expressions(src,'RGB',color,'A')
-    lib.connect_material_expressions(tint,'RGB',color,'B')
+    lib.connect_material_expressions(tint,'',color,'B')
     lib.connect_material_property(color,'',u.MaterialProperty.MP_BASE_COLOR)
     gain=node(u.MaterialExpressionMultiply,250,150)
     gain.set_editor_property('const_b',0.17)
@@ -54,3 +54,4 @@ for i in range(3):
     lib.connect_material_property(rough,'',u.MaterialProperty.MP_ROUGHNESS)
     lib.recompile_material(mat)
     u.EditorAssetLibrary.save_loaded_asset(mat)
+exec(open(os.path.join(u.Paths.project_dir(),'Tools','Portrait.py'),encoding='utf8').read())

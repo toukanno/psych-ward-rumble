@@ -22,13 +22,36 @@ struct FWardRig
     TMap<FString, int> Controls;
     FString Input;
     int Mapped = 0;
+    int Style = 0;
+    // Warp the rest pose and bind points together, then recover parent-local offsets.
+    FVector FitRest(FVector P) const
+    {
+        const double Jaw = 1. - FMath::SmoothStep(150., 159., P.Z);
+        const double Face = FMath::SmoothStep(144., 151., P.Z);
+        const double Mid = FMath::SmoothStep(5., 11., P.Y);
+        const double Nose = Mid * FMath::Exp(-FMath::Square(P.X / 2.1) - FMath::Square((P.Z - 157.) / 2.6));
+        const double Cheek =
+            Mid * FMath::Exp(-FMath::Square((FMath::Abs(P.X) - 4.1) / 2.) - FMath::Square((P.Z - 157.5) / 2.3));
+        constexpr double W[] = {1.02, .96, 1.035, 1.11, 1.02}, H[] = {1., .985, 1.025, .98, 1.065};
+        constexpr double J[] = {.03, -.055, .025, .05, -.06}, C[] = {.12, .08, -.12, .24, -.09},
+                         N[] = {.18, -.16, .29, .10, .24};
+        return P + FVector(P.X * (W[Style] - 1 + Jaw * J[Style]), N[Style] * Nose + C[Style] * Cheek,
+                           (P.Z - 159.) * (H[Style] - 1)) *
+                       Face;
+    }
+    bool Individual = false;
     bool Tested = false;
-    FWardRig()
+    explicit FWardRig(int32 Portrait)
     {
         FParse::Value(FCommandLine::Get(), TEXT("WardFace="), Input);
-        auto DNA = LoadObject<UDNA>(nullptr, TEXT("/Game/Real/WardDNA.WardDNA"));
+        auto Path = FString::Printf(TEXT("/Game/Real/WardCast%d_Head.WardCast%d_Head"), Portrait, Portrait);
+        auto DNA = LoadObject<UDNA>(nullptr, *Path, nullptr, LOAD_NoWarn);
+        const bool CustomDNA = DNA != nullptr;
+        if (!DNA)
+            DNA = LoadObject<UDNA>(nullptr, TEXT("/Game/Real/WardDNA.WardDNA"));
         if (!DNA)
             return;
+        Individual = CustomDNA;
         Context = DNA->GetRigRuntimeContext();
         if (!Context || !Context->RigLogic || !Context->DNAReader)
             return;
@@ -67,6 +90,14 @@ struct FWardRig
             }
             Bones.Add(B);
         }
+        Style = Portrait;
+        for (auto &Bone : Bones)
+        {
+            Bone.World.SetTranslation(FitRest(Bone.World.GetTranslation()));
+            Bone.Inverse = Bone.World.Inverse();
+        }
+        for (auto &Bone : Bones)
+            Bone.Local = Bone.Parent < 0 ? Bone.World : Bone.World.GetRelativeTransform(Bones[Bone.Parent].World);
         Weights.SetNum(Verts);
         for (auto &W : Weights)
         {
@@ -171,9 +202,10 @@ struct FWardRig
         if (!Tested && Player && FParse::Param(FCommandLine::Get(), TEXT("WardTest")) && Peak > .001 &&
             (Input.IsEmpty() || Captured))
         {
-            FFileHelper::SaveStringToFile(FString::Printf(TEXT("Mapped=%d Controls=%d Capture=%d PeakCm=%f"), Mapped,
-                                                          Controls.Num(), int(Captured), Peak),
-                                          *(FPaths::ProjectSavedDir() / TEXT("RigTest.txt")));
+            FFileHelper::SaveStringToFile(
+                FString::Printf(TEXT("Individual=%d Mapped=%d Controls=%d Capture=%d PeakCm=%f"), int(Individual),
+                                Mapped, Controls.Num(), int(Captured), Peak),
+                *(FPaths::ProjectSavedDir() / TEXT("RigTest.txt")));
             Tested = true;
         }
         return true;

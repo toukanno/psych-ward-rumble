@@ -10,6 +10,8 @@ class AWardMode : public AGameModeBase
     GENERATED_BODY()
   public:
     AWardMode();
+    UFUNCTION(BlueprintCallable, Category = "Ward")
+    static bool BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial);
 };
 
 struct FContender
@@ -25,9 +27,14 @@ struct FContender
     TArray<FVector> Neutral, Normal, BindPose;
     TArray<int32> BindIndices;
     double FaceScale = 1;
-    TArray<FVector2D> FaceUV;
+    TArray<FVector2D> FaceUV, CollarUV, Pores;
+    TArray<FLinearColor> Complexion;
+    TArray<int> EyeIndices;
+    TArray<FVector> EyeNormals, EyeCenters;
+    TArray<FVector2D> IrisUV, WhiteUV;
+    TArray<FLinearColor> EyeTint;
     TArray<FVector4f> Muscles;
-    bool Charging = false;
+    bool Fitted = false, Charging = false;
     float LastFace = -1, Blend = 0;
     int Portrait = 0;
     float Impact = 0;
@@ -52,7 +59,7 @@ class AWardHUD : public AHUD
     UPROPERTY() TObjectPtr<UMaterialInterface> Base;
     UPROPERTY() TMap<uint64, UMaterialInstanceDynamic *> Paints;
     FContender People[6];
-    TSharedPtr<struct FWardRig> Rig;
+    TSharedPtr<struct FWardRig> Rigs[5];
     TArray<FPropShot> Shots;
     bool Lineup = false;
     int Lead = 0;
