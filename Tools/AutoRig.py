@@ -38,13 +38,17 @@ for i,(width,height,cheek,nose,jaw) in enumerate(profiles):
             sub.commit_face_state(character=actor)
             lib.save_loaded_asset(actor,False)
         if not cloud:continue
-        req=u.MetaHumanCharacterAutoRiggingRequestParams()
-        req.blocking=True
-        req.report_progress=False
-        req.rig_type=next(getattr(u.MetaHumanRigType,k) for k in dir(u.MetaHumanRigType) if 'BLEND' in k and 'JOINT' in k)
-        u.log('Ward requesting '+name)
-        sub.request_auto_rigging(actor,req)
-        lib.save_loaded_asset(actor,False)
+        if not actor.get_editor_property('has_face_dna_blendshapes'):
+            req=u.MetaHumanCharacterAutoRiggingRequestParams()
+            req.blocking=True
+            req.report_progress=False
+            req.rig_type=next(getattr(u.MetaHumanRigType,k) for k in dir(u.MetaHumanRigType) if 'BLEND' in k and 'JOINT' in k)
+            u.log('Ward requesting '+name)
+            sub.request_auto_rigging(actor,req)
+            if not actor.get_editor_property('has_face_dna_blendshapes'):
+                raise RuntimeError('No rig with blendshapes returned for '+name)
+            if not lib.save_loaded_asset(actor,False):
+                raise RuntimeError('Cannot save rigged character '+name)
         export=u.MetaHumanDNAExportParams()
         export.project_path='/Game/Real'
         export.dna_head=True

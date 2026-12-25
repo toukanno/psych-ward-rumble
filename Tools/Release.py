@@ -80,11 +80,15 @@ def release(args):
         if args.cloud and not all(h.is_file() for h in HEADS):
             run('AutoRig - complete Epic sign-in in the browser if prompted',
                 [UE / 'Binaries/Win64/UnrealEditor-Cmd.exe', ROOT / 'Ward.uproject',
-                 '-run=pythonscript', f'-script={ROOT / "Tools/AutoRig.py"}',
+                 f'-ExecutePythonScript={ROOT / "Tools/AutoRig.py"}',
                  '-nullrhi', '-unattended', '-nosplash', '-nop4', '-stdout'],
                 {'WARD_EPIC_RIG': '1'}, timeout=7200)
     if strict:
         check_heads()
+        run('CheckCast blendshapes', [
+            UE / 'Binaries/Win64/UnrealEditor-Cmd.exe', ROOT / 'Ward.uproject',
+            '-run=pythonscript', f'-script={ROOT / "Tools/CheckCast.py"}',
+            '-nullrhi', '-unattended', '-nosplash', '-nop4', '-stdout'])
     run('CheckNeck geometry', [sys.executable, ROOT / 'Tools/CheckNeck.py'])
     name = 'Ward03-MetaHuman' if strict else 'Ward03-Local'
     stage = Path(tempfile.mkdtemp(prefix=name+'-', dir=LOGS))
