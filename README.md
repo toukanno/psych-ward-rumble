@@ -4,13 +4,15 @@
 
 ![UE5で描画した役の選択画面](Preview.png)
 
+![患者チームの3人](Patients.png)
+
 ![肩越し視点の対戦](Shoulder.png)
 
 ![俯瞰視点の対戦](Battle.png)
 
 ## 遊び方
 
-数字キーで役を選ぶと試合開始。相手のHPをゼロにすると1点入り、吹き飛んだキャラクターは2.5秒後に復帰します。7点先取、または90秒終了時に得点が多いチームの勝ちです。
+数字キーで役を選ぶと試合開始。患者は Tab で3人の選択画面を開き、1 で悠、2 で誠、3 で蓮を操作できます。もう一度 Tab を押すと役選択に戻ります。相手のHPをゼロにすると1点入り、吹き飛んだキャラクターは2.5秒後に復帰します。7点先取、または90秒終了時に得点が多いチームの勝ちです。
 
 | キー | 役 | 必殺技 |
 |---|---|---|
@@ -36,5 +38,14 @@ Windows、Unreal Engine 5.8、Visual Studio 2022 の C++ ゲーム開発ツー�
 
 - Source/Ward/WardMode.cpp に病棟、キャラクター、カメラ、操作、CPU、描画と試合進行を実装しています。
 - Content/M_Ward.uasset は塗装色、発光、粗さ、金属感を調整するマテリアルです。Tools/Material.py は新規作成用のUE Pythonスクリプトです。
-- 人物は生成画像の正面・背面を使い、Profiles.inl の断面データから立体化し、関節ごとに動かしています。表情は固定です。横顔や肩のつなぎ目などには簡略化があります。背景の窓外やナースステーション内の書類はテクスチャ表現です。
+- 患者にはそれぞれ異なる顔の画像と形状パラメータを使っています。歩行、走行、投球の動作には実測データを使い、待機、まばたき、眉、口元、被弾時の反応はゲーム側で制御しています。
+- UE 5.8 の MetaHuman Creator と MetaHuman Animator をエディタ向けに有効化しています。Tools/Head.py はローカルの標準顔メッシュ SKM_Face の LOD 2 を読み込みます。初回ビルド後の Content/WardData は配布用パッケージ内に格納し、Git には含めません。再生成する場合は UE の Python 環境で Tools/Surfaces.py を実行します。
+- 表情は独自の頂点変形です。Creator のクラウド自動リグ、顔の実写収録、Groom、全身の MetaHuman Blueprint は使用していません。首と肩の継ぎ目、横顔、足の接地は一部簡略化しています。背景の窓外や書類はテクスチャ表現です。
 - 現時点では1ステージの試作版です。Steamworks、オンライン対戦、コントローラー操作には未対応です。
+
+## モーションデータ
+
+The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.
+
+[CMU Graphics Lab Motion Capture Database](https://mocap.cs.cmu.edu/) の 07_01（歩行）、09_01（走行）、113_24（投球）を使用しています。[Bruce Hahne による BVH 変換版のミラー](https://github.com/una-dinosauria/cmu-mocap) から動作の一部を抽出し、ゲーム用に関節角と腕の向きへ変換したデータが Source/Ward/Locomotion.inl です。
+動作データを再生成するには 07_01.bvh、09_01.bvh、113_24.bvh を MotionSource に揃え、リポジトリのルートで `node Tools/Capture.cjs` を実行します。通常のビルドには不要です。

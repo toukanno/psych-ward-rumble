@@ -20,6 +20,14 @@ struct FContender
     USceneComponent *Arms[2]{};
     FVector P{}, V{};
     USceneComponent *Cart = nullptr;
+    USceneComponent *Head = nullptr;
+    class UProceduralMeshComponent *Skin = nullptr;
+    TArray<FVector> Neutral, Normal;
+    TArray<FVector2D> FaceUV;
+    TArray<FVector4f> Muscles;
+    bool Charging = false;
+    float LastFace = -1, Blend = 0;
+    int Portrait = 0;
     float Impact = 0;
     float HP = 100, Wait = 0, Fire = 0, Power = 0, Safe = 0, Dash = 0, Walk = 0;
     int Job = 0, Side = 0;
@@ -43,6 +51,10 @@ class AWardHUD : public AHUD
     UPROPERTY() TMap<uint64, UMaterialInstanceDynamic *> Paints;
     FContender People[6];
     TArray<FPropShot> Shots;
+    bool Lineup = false;
+    int Lead = 0;
+    void RefreshCast();
+    void AnimateFace(int I);
     int Choice = 0, Mode = 0, Points[2]{};
     float Time = 0, Left = 90, Shake = 0;
     bool Test = false, ShoulderView = false;

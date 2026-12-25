@@ -2,7 +2,7 @@ import unreal as u
 import os
 tools=u.AssetToolsHelpers.get_asset_tools()
 lib=u.MaterialEditingLibrary
-for i in range(5):
+for i in range(7):
     name='Scan'+str(i)
     if u.EditorAssetLibrary.does_asset_exist('/Game/Real/M_'+name):continue
     task=u.AssetImportTask()
@@ -23,7 +23,7 @@ for i in range(5):
     src.texture=tex
     lib.connect_material_property(src,'RGB',u.MaterialProperty.MP_BASE_COLOR)
     gain=node(u.MaterialExpressionMultiply,350,150)
-    gain.set_editor_property('const_b',0.17 if i<3 else 0.32 if i==3 else 0.76)
+    gain.set_editor_property('const_b',0.17 if i not in (3,4) else 0.32 if i==3 else 0.76)
     lib.connect_material_expressions(src,'RGB',gain,'A')
     lib.connect_material_property(gain,'',u.MaterialProperty.MP_EMISSIVE_COLOR)
     rough=node(u.MaterialExpressionConstant,350,350)
@@ -31,3 +31,4 @@ for i in range(5):
     lib.connect_material_property(rough,'',u.MaterialProperty.MP_ROUGHNESS)
     lib.recompile_material(mat)
     u.EditorAssetLibrary.save_loaded_asset(mat)
+exec(open(os.path.join(u.Paths.project_dir(),'Tools','Head.py'),encoding='utf8').read())

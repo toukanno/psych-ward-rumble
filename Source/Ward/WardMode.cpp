@@ -119,6 +119,14 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Section
             }
             else if (Y > 609)
                 Depth = FMath::Min(32., Width * 1.48);
+            if (!Section && Lo > 0 && Y < 205)
+            {
+                double T = FMath::Clamp((Y - 180.) / 25., 0., 1.);
+                Middle *= T;
+                Width = FMath::Lerp(30., Width, T);
+                Depth = FMath::Lerp(32., Depth, T);
+                Shift = -3 * (1 - T);
+            }
             for (int I = 0; I <= Cols; I++)
             {
                 double Angle = PI * (double(I) / Cols - .5 + Back), C = FMath::Cos(Angle), S = FMath::Sin(Angle);
@@ -423,6 +431,206 @@ void AWardHUD::Build()
     Light({191, 22, 252}, 0xffead3, 3800, 575, false);
     Test = FParse::Param(FCommandLine::Get(), TEXT("WardTest"));
 }
+#include "Locomotion.inl"
+#include "Misc/FileHelper.h"
+#include "PortraitUV.inl"
+#include "Serialization/MemoryReader.h"
+
+namespace
+{
+struct FHeadSource
+{
+    TArray<V> Positions;
+    TArray<FIntVector> Faces;
+    FHeadSource()
+    {
+        TArray<uint8> Bytes;
+        if (!FFileHelper::LoadFileToArray(Bytes, *(FPaths::ProjectContentDir() / TEXT("WardData/Head.bin"))))
+            return;
+        FMemoryReader File(Bytes);
+        int32 Count = 0, Num = 0;
+        File << Count << Num;
+        if (Count < 1 || Count > 100000 || Num < 1 || Num > 300000 || Bytes.Num() != 8 + 12 * (Count + Num))
+            return;
+        for (int32 I = 0; I < Count; I++)
+        {
+            float X, Y, Z;
+            File << X << Y << Z;
+            Positions.Add(V(X, Y, Z));
+        }
+        for (int32 I = 0; I < Num; I++)
+        {
+            int32 A, B, C;
+            File << A << B << C;
+            if (A >= 0 && B >= 0 && C >= 0 && A < Count && B < Count && C < Count &&
+                FMath::Min3(Positions[A].Z, Positions[B].Z, Positions[C].Z) > 145.5)
+                Faces.Add(FIntVector(A, B, C));
+        }
+    }
+};
+bool FitFace(FContender &F, double Scale)
+{
+    static const FHeadSource Source;
+    if (!Source.Faces.Num())
+        return false;
+    int ID = F.Portrait, Tex = ID > 2 ? ID + 2 : ID;
+    double Width = ID == 3 ? 1.11 : ID == 4 ? 1.02 : ID == 1 ? .96 : 1.02;
+    double Height = ID == 3 ? .98 : ID == 4 ? 1.065 : 1.;
+    F.Skin = NewObject<UProceduralMeshComponent>(F.Body);
+    F.Skin->SetupAttachment(F.Head);
+    F.Skin->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    TArray<int32> Indices;
+    TMap<int, int> Seen;
+    for (auto Triangle : Source.Faces)
+    {
+        bool Back =
+            Source.Positions[Triangle.X].Y + Source.Positions[Triangle.Y].Y + Source.Positions[Triangle.Z].Y < 6.;
+        for (int N : {Triangle.X, Triangle.Z, Triangle.Y})
+        {
+            int Key = N * 2 + int(Back);
+            if (int *Existing = Seen.Find(Key))
+            {
+                Indices.Add(*Existing);
+                continue;
+            }
+            V Q = Source.Positions[N];
+            double Z = Q.Z, Side = Q.X;
+            double Hair = FMath::Clamp((Z - 158) / 7., 0., 1.);
+            double Loft = ID == 3 ? .2 : ID == 4 ? 1.48 : .84;
+            double Rise = Hair * Loft;
+            double Face = FMath::Clamp((Q.Y - 5.) * .17, 0., 1.);
+            double Lateral = (FMath::Clamp(Side, -6.2, 6.2) + .63 * (Side - FMath::Clamp(Side, -6.2, 6.2))) * Width *
+                             (1. + Hair * Loft * .09);
+            double Depth = (Q.Y - 2.7) * (1 + Hair * .07);
+            double Neck = FMath::Clamp((149.1 - Z) / 2.6, 0., 1.);
+            Lateral *= 1 - .35 * Neck;
+            Depth = FMath::Lerp(Depth, (Q.Y - .3) * .58, Neck);
+            V P(Depth, Lateral, (Z - 147) * Height + Rise - .45);
+            P *= Scale / .145;
+            const int *Row = Portraits[ID][FMath::Clamp(FMath::RoundToInt((171.8 - Z) * 5.), 0, 129)];
+            double Left = Row[Back ? 3 : 1], Right = Row[Back ? 4 : 2];
+            double Center = (Right + Left) * .5;
+            double U = Center + (Back ? 1 : -1) * Side * (ID == 3 ? 32.8 : ID == 4 ? 29.5 : ID == 2 ? 7.1 : 6.95);
+            double Blend = FMath::Clamp((FMath::Abs(Side) - 4.5) * .38, 0., 1.);
+            if (Back || Z > 164 || Z < 149)
+                Blend = 1;
+            double Span = FMath::Max(
+                1., FMath::Min(7.7, 8.2 * FMath::Sqrt(FMath::Max(.02, 1 - FMath::Square((Z - 160.) / 11.97)))));
+            double Outer = Center + (Back ? 1 : -1) * Side / Span * (Right - Left) * .5;
+            U = FMath::Clamp(FMath::Lerp(U, Outer, Blend), Left, Right);
+            int Index = F.Neutral.Add(P);
+            Seen.Add(Key, Index);
+            Indices.Add(Index);
+            F.Normal.Add(V(Depth, Lateral * 1.34, (Z - 160) * .72).GetSafeNormal());
+            F.FaceUV.Add({U / (ID > 2 ? 1774. : 1254.), (Row[0] + .5) / (ID > 2 ? 887. : 1254.)});
+            double Eye = FMath::Exp(-FMath::Square((FMath::Abs(Side) - 3.15) / 1.94)) * Face;
+            double Brow = Eye * FMath::Exp(-FMath::Square((Z - 162.6) / 1.16));
+            double Lip =
+                Face * FMath::Exp(-FMath::Square((Z - 153.5) / 1.15) - FMath::Square((FMath::Abs(Side) - 2.1) / 1.6));
+            F.Muscles.Add(FVector4f(Eye, Brow, Lip, Z));
+        }
+    }
+    F.Skin->CreateMeshSection_LinearColor(0, F.Neutral, Indices, F.Normal, F.FaceUV, TArray<FLinearColor>(),
+                                          TArray<FProcMeshTangent>(), false);
+    F.Skin->SetMaterial(
+        0, LoadObject<UMaterialInterface>(nullptr, *FString::Printf(TEXT("/Game/Real/M_Scan%d.M_Scan%d"), Tex, Tex)));
+    F.Skin->RegisterComponent();
+    return true;
+}
+void ApplyMotion(FContender &F, int I, double Speed, float Dt, V Aim)
+{
+    bool Run = Speed > 300;
+    const auto Cycle = Run ? RunCycle : WalkCycle;
+    int Count = Run ? UE_ARRAY_COUNT(RunCycle) : UE_ARRAY_COUNT(WalkCycle);
+    F.Blend = FMath::FInterpTo(F.Blend, Speed > 15 ? 1.f : 0.f, Dt, 11);
+    F.Walk = FMath::Fmod(F.Walk + Dt * 60 * FMath::Clamp(float(Speed / (Run ? 455. : 165.)), .6f, 1.45f), float(Count));
+    int N = int(F.Walk);
+    auto Channel = [&](int K) { return FMath::Lerp(Cycle[N][K], Cycle[(N + 1) % Count][K], F.Walk - N) * F.Blend; };
+    double Drop = 0;
+    for (int K = 0; K < 2; K++)
+    {
+        int J = 4 * (1 - K);
+        double Thigh = Channel(J), Shin = Channel(J + 1) * .89;
+        F.Legs[K]->SetRelativeRotation(R(Thigh, 0, (K ? -1 : 1) * 5. * F.Blend));
+        F.Knees[K]->SetRelativeRotation(R(Shin, 0, 0));
+        double Length =
+            36 * FMath::Cos(FMath::DegreesToRadians(Thigh)) + 46 * FMath::Cos(FMath::DegreesToRadians(Thigh + Shin));
+        Drop = FMath::Max(Drop, Length);
+        FQuat Upper = R(Channel(J + 2), 0, K ? -7 : 7).Quaternion();
+        FQuat Lower = R(9 * (1 - F.Blend) + Channel(J + 3), 0, 0).Quaternion();
+        if (F.Dash > 0)
+        {
+            Upper = R(28, 0, K ? -7 : 7).Quaternion();
+            Lower = R(48, 0, 0).Quaternion();
+        }
+        else if (!K && F.Fire > 0)
+        {
+            // Fit the captured arm directions in component space, then undo the parent rotation.
+            double T = FMath::Clamp(((I ? .93 : .36) - F.Fire) / (I ? .62 : .35), 0., 1.);
+            double Position = T * (UE_ARRAY_COUNT(ThrowPose) - 1);
+            int A = FMath::Min(int(Position), int(UE_ARRAY_COUNT(ThrowPose)) - 2);
+            auto Get = [&](int C) {
+                return FMath::Lerp(double(ThrowPose[A][C]), double(ThrowPose[A + 1][C]), Position - A);
+            };
+            double Mix = FMath::Clamp(FMath::Min(T * 4, (1 - T) * 4), 0., 1.);
+            FQuat ThrowUpper =
+                FQuat::FindBetweenNormals(V(0, 49, -167).GetSafeNormal(), V(Get(0), Get(1), Get(2)).GetSafeNormal());
+            FQuat ThrowLower =
+                FQuat::FindBetweenNormals(V(0, 41, -186).GetSafeNormal(), V(Get(3), Get(4), Get(5)).GetSafeNormal());
+            Upper = FQuat::Slerp(Upper, ThrowUpper, Mix);
+            Lower = FQuat::Slerp(Lower, ThrowUpper.Inverse() * ThrowLower, Mix);
+        }
+        F.Arms[K]->SetRelativeRotation(Upper);
+        F.Elbows[K]->SetRelativeRotation(Lower);
+    }
+    double Z = FMath::Max(-9., Drop - 82) + Channel(8) * .31;
+    F.Body->SetActorLocationAndRotation(F.P + V(0, 0, Z),
+                                        R(0, Aim.Rotation().Yaw + Channel(10) * .6, Channel(9) * .16));
+}
+} // namespace
+void AWardHUD::AnimateFace(int I)
+{
+    auto &F = People[I];
+    if (!F.Skin || F.Wait > 0 || Mode == 3 || Time - F.LastFace < .033f)
+        return;
+    F.LastFace = Time;
+    double Phase = Time + I * .827 + F.Portrait * .217;
+    double Blink = FMath::Clamp(1. - FMath::Abs(FMath::Fmod(Phase, 3.48 + .13 * I) - 1.2) * 9., 0., 1.);
+    double Hurt = FMath::Clamp(double(F.Impact) / .21, 0., 1.);
+    double BrowLift = .26 * FMath::Sin(Phase * 1.9) - .60 * Hurt;
+    double Exhale = .5 + .5 * FMath::Sin(Phase * (Mode ? 4. : 1.86));
+    double Exert = FMath::Clamp((F.Fire - (I ? .68 : .08)) * 4., 0., 1.);
+    double Squint = FMath::Max(Blink, Hurt);
+    double Jaw = .08 + Exhale * .14 + Exert * .42 + Hurt * .72;
+    double Smile = Mode == 2 ? (Points[F.Side] > Points[1 - F.Side] ? 1. : -.6) : .32 * FMath::Sin(Phase * 1.7) - Hurt;
+    F.Head->SetRelativeRotation(R(1.1 * FMath::Sin(Phase * 2) + Hurt * 9, 4 * FMath::Sin(Phase * 1.05),
+                                  1.4 * FMath::Cos(Phase * 1.26) + Hurt * 5));
+    TArray<V> Pose = F.Neutral;
+    TArray<FVector2D> UV = F.FaceUV;
+    for (int N = 0; N < Pose.Num(); N++)
+    {
+        const auto &W = F.Muscles[N];
+        double Z = W.W, EyeZ = Z - 160.45;
+        double Weight = FMath::Clamp((153.65 - Z) * 2., 0., 1.) * FMath::Clamp((Z - 146.) / 3., 0., 1.) *
+                        FMath::Clamp((Pose[N].X - 1.) / 6., 0., 1.);
+        Pose[N].Z += W.Y * (BrowLift - .54 * Exert) + W.Z * Smile * .49 - Jaw * Weight;
+        Pose[N].X -= .24 * Jaw * Weight;
+        Pose[N].Y += FMath::Sign(Pose[N].Y) * (.12 * Smile * W.Z - .11 * W.Y * Hurt);
+        if (FMath::Abs(EyeZ) < 1.5 && W.X > .02)
+        {
+            double Fold = W.X * Squint * FMath::Max(0., 1. - FMath::Abs(EyeZ) / 1.5);
+            Pose[N].Z -= EyeZ * Fold;
+            UV[N].Y -= Fold * (F.Portrait > 2 ? .054 : .009);
+        }
+    }
+    F.Skin->UpdateMeshSection_LinearColor(0, Pose, F.Normal, UV, TArray<FLinearColor>(), TArray<FProcMeshTangent>());
+}
+void AWardHUD::RefreshCast()
+{
+    for (int I = 0; I < 3; I++)
+        Make(I, Lineup ? 0 : I);
+}
+
 void AWardHUD::Make(int I, int Job)
 {
     auto &F = People[I];
@@ -460,7 +668,16 @@ void AWardHUD::Make(int I, int Job)
     }
     double Scale = (Job == 0 ? 177. : Job == 1 ? 165. : 181.) / 1213.;
     auto BodyRoot = A->GetRootComponent();
-    AnatomySection(A, BodyRoot, Job, 0, 0, 800, V::ZeroVector, Scale);
+    int Cast[3] = {0, 3, 4};
+    F.Portrait = Job ? Job : Cast[(I + (Mode ? Lead : 0)) % 3];
+    if (F.Portrait == 3)
+        Scale *= .975;
+    if (F.Portrait == 4)
+        Scale *= 1.018;
+    F.Walk = I * 7.05f;
+    F.Head = Joint(A, BodyRoot, V(0, 0, 1036 * Scale));
+    bool Ready = FitFace(F, Scale);
+    AnatomySection(A, BodyRoot, Job, 0, Ready ? 180 : 0, 800, V::ZeroVector, Scale);
     for (int K = 0; K < 2; K++)
     {
         double SignSide = K ? -1. : 1.;
@@ -514,6 +731,8 @@ void AWardHUD::Damage(int I, int J, float D, V Dir)
     {
         PopSound(this, 670, 55, .38f);
         F.Wait = 2.5f;
+        F.Charging = false;
+        F.Fire = 0;
         F.Impact = 0;
         F.HP = 0;
         if (++Points[People[I].Side] >= 7)
@@ -576,6 +795,12 @@ void AWardHUD::Play(float Dt)
                        .RotateVector(V(Down(EKeys::W) - Down(EKeys::S), Down(EKeys::D) - Down(EKeys::A), 0));
         if (J >= 0 && F.Fire <= 0 && (I ? D < 1200 : Test || Down(EKeys::LeftMouseButton) || Down(EKeys::SpaceBar)))
         {
+            F.Fire = I ? .93f : .36f;
+            F.Charging = true;
+        }
+        if (F.Charging && F.Fire <= (I ? .62f : .185f))
+        {
+            F.Charging = false;
             auto A = Root();
             if (!F.Job)
             {
@@ -602,7 +827,6 @@ void AWardHUD::Play(float Dt)
             Shots.Add({A, F.P + Aim * 47 + V(0, 0, 114), Aim * 1280, I, 0});
             if (!I)
                 PopSound(this, 330, 620, .075f);
-            F.Fire = I ? .93f : .32f;
         }
         if (J >= 0 && F.Power <= 0 &&
             (I || Test ? D < (F.Job == 0   ? 286
@@ -652,20 +876,7 @@ void AWardHUD::Play(float Dt)
             F.V *= FMath::Exp(-Dt * 7);
         F.P.X = FMath::Clamp(F.P.X, -710., 708.);
         F.P.Y = FMath::Clamp(F.P.Y, -1000., 1000.);
-        F.Walk += Dt * (I ? 10 : 13);
-        float Stride = Move.Size() > .1f ? FMath::Sin(F.Walk) * 23 : 0;
-        F.Body->SetActorLocationAndRotation(F.P + V(0, 0, -.012f * Stride * Stride), R(0, Aim.Rotation().Yaw, 0));
-        for (int K : {0, 1})
-        {
-            F.Legs[K]->SetRelativeRotation(R(K ? Stride : -Stride, 0, 0));
-            float Swing = K ? Stride : -Stride;
-            F.Knees[K]->SetRelativeRotation(R(-FMath::Max(0.f, -Swing * 1.25f), 0, 0));
-            F.Arms[K]->SetRelativeRotation(R(F.Dash > 0                        ? 38
-                                             : K && F.Fire > (I ? .71f : .13f) ? 62
-                                                                               : -Swing * .61f,
-                                             0, K ? -6 : 6));
-            F.Elbows[K]->SetRelativeRotation(R(18 + FMath::Abs(Swing) * .62f, 0, 0));
-        }
+        ApplyMotion(F, I, Move.GetClampedToMaxSize(1).Size() * (I ? 260 : 530), Dt, Aim);
     }
     for (int N = Shots.Num() - 1; N >= 0; N--)
     {
@@ -717,10 +928,10 @@ void AWardHUD::Show()
         Label(TEXT("WARD   /   03     +     NIGHT SHIFT"), .5f, .011f, 1.91f);
         Label(TEXT("精神病棟大乱闘    //    3 v 3"), .5f, .092f, 1.12f, Amber);
         Bar(0, .784f, 1, .216f, BG);
-        Label(TEXT("[ 1 ]    患者"), .271f, .808f, 1.42f, Coral);
-        Label(TEXT("[ 2 ]    看護師"), .5f, .808f, 1.42f, Mint);
-        Label(TEXT("[ 3 ]    医師"), .729f, .808f, 1.42f, Mint);
-        Label(TEXT("WASD   移動        SPACE   攻撃        SHIFT   必殺技       Q   視点切替       7 KO で勝利"), .5f,
+        Label(Lineup ? TEXT("[ 1 ]    悠") : TEXT("[ 1 ]    患者"), .271f, .808f, 1.42f, Coral);
+        Label(Lineup ? TEXT("[ 2 ]    誠") : TEXT("[ 2 ]    看護師"), .5f, .808f, 1.42f, Mint);
+        Label(Lineup ? TEXT("[ 3 ]    蓮") : TEXT("[ 3 ]    医師"), .729f, .808f, 1.42f, Mint);
+        Label(TEXT("TAB   患者を選ぶ / 戻る      WASD  移動      SPACE  攻撃      SHIFT  必殺技       Q  視点"), .5f,
               .918f, .91f);
         return;
     }
@@ -795,14 +1006,23 @@ void AWardHUD::DrawHUD()
                 People[I].Elbows[K]->SetRelativeRotation(R(6, 0, 0));
             }
         }
-        Cam->GetCameraComponent()->SetFieldOfView(47);
-        Cam->SetActorLocationAndRotation({151, 0, 151}, R(-2.5f, 0, 0));
-        if (Press(EKeys::One) || Press(EKeys::Enter) || (Test && Time > 5))
-            BeginRound(0);
-        else if (Press(EKeys::Two))
-            BeginRound(1);
-        else if (Press(EKeys::Three))
-            BeginRound(2);
+        Cam->GetCameraComponent()->SetFieldOfView(Lineup ? 43 : 47);
+        Cam->SetActorLocationAndRotation({Lineup ? 184. : 151., 0, Lineup ? 153. : 151.},
+                                         R(Lineup ? -1.8 : -2.5, 0, 0));
+        if (Press(EKeys::Tab) || (Test && Old < 2 && Time >= 2))
+        {
+            Lineup = !Lineup;
+            RefreshCast();
+        }
+        int Selected = Press(EKeys::One) || Press(EKeys::Enter) || (Test && Time > 5) ? 0
+                       : Press(EKeys::Two)                                            ? 1
+                       : Press(EKeys::Three)                                          ? 2
+                                                                                      : -1;
+        if (Selected >= 0)
+        {
+            Lead = Lineup ? Selected : 0;
+            BeginRound(Lineup ? 0 : Selected);
+        }
     }
     else
     {
@@ -841,17 +1061,20 @@ void AWardHUD::DrawHUD()
             Mode = 0;
             for (int I = 0; I < 3; I++)
             {
+                Lineup = false;
                 Make(I, I);
                 People[I + 3].Body->Destroy();
                 People[I + 3].Body = nullptr;
             }
         }
     }
+    for (int J = 0; J < (Mode ? 6 : 3); J++)
+        AnimateFace(J);
     Ceiling->SetActorHiddenInGame(!Mode || !ShoulderView);
     Show();
     if (Test)
     {
-        for (int T : {4, 6, 7, 8, 9, 12, 13, 14, 15, 16, 19, 22, 24, 25, 42})
+        for (int T : {1, 3, 4, 6, 7, 8, 9, 12, 13, 14, 15, 16, 19, 22, 24, 25, 42})
             if (Old < T && Time >= T)
                 FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Ward%d.png"), T), true, false);
         if (Old < 11 && Time >= 11)
