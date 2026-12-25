@@ -1,0 +1,33 @@
+import unreal as u
+import os
+tools=u.AssetToolsHelpers.get_asset_tools()
+lib=u.MaterialEditingLibrary
+for i in range(5):
+    name='Scan'+str(i)
+    if u.EditorAssetLibrary.does_asset_exist('/Game/Real/M_'+name):continue
+    task=u.AssetImportTask()
+    task.filename=os.path.abspath(os.path.join(u.Paths.project_dir(),'Art',name+'.png'))
+    task.destination_path='/Game/Real'
+    task.automated=True
+    task.replace_existing=True
+    task.save=True
+    tools.import_asset_tasks([task])
+    tex=u.load_asset('/Game/Real/'+name)
+    tex.set_editor_property('never_stream',True)
+    tex.set_editor_property('compression_settings',u.TextureCompressionSettings.TC_EDITOR_ICON)
+    u.EditorAssetLibrary.save_loaded_asset(tex)
+    mat=tools.create_asset('M_'+name,'/Game/Real',u.Material,u.MaterialFactoryNew())
+    mat.set_editor_property('two_sided',True)
+    def node(kind,x,y):return lib.create_material_expression(mat,kind,-x,y)
+    src=node(u.MaterialExpressionTextureSample,800,0)
+    src.texture=tex
+    lib.connect_material_property(src,'RGB',u.MaterialProperty.MP_BASE_COLOR)
+    gain=node(u.MaterialExpressionMultiply,350,150)
+    gain.set_editor_property('const_b',0.17 if i<3 else 0.32 if i==3 else 0.76)
+    lib.connect_material_expressions(src,'RGB',gain,'A')
+    lib.connect_material_property(gain,'',u.MaterialProperty.MP_EMISSIVE_COLOR)
+    rough=node(u.MaterialExpressionConstant,350,350)
+    rough.set_editor_property('r',0.74)
+    lib.connect_material_property(rough,'',u.MaterialProperty.MP_ROUGHNESS)
+    lib.recompile_material(mat)
+    u.EditorAssetLibrary.save_loaded_asset(mat)

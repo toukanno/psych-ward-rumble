@@ -15,6 +15,7 @@ class AWardMode : public AGameModeBase
 struct FContender
 {
     AActor *Body = nullptr;
+    USceneComponent *Knees[2]{}, *Elbows[2]{};
     USceneComponent *Legs[2]{};
     USceneComponent *Arms[2]{};
     FVector P{}, V{};
@@ -36,7 +37,7 @@ UCLASS()
 class AWardHUD : public AHUD
 {
     GENERATED_BODY()
-    AActor *Room = nullptr;
+    AActor *Room = nullptr, *Ceiling = nullptr;
     class ACameraActor *Cam = nullptr;
     UPROPERTY() TObjectPtr<UMaterialInterface> Base;
     UPROPERTY() TMap<uint64, UMaterialInstanceDynamic *> Paints;
@@ -44,7 +45,8 @@ class AWardHUD : public AHUD
     TArray<FPropShot> Shots;
     int Choice = 0, Mode = 0, Points[2]{};
     float Time = 0, Left = 90, Shake = 0;
-    bool Test = false;
+    bool Test = false, ShoulderView = false;
+    float LookYaw = 0;
     AActor *Root();
     USceneComponent *Joint(AActor *A, USceneComponent *Parent, FVector Pos);
     UStaticMeshComponent *Part(AActor *A, FVector P, FVector Size, int Color, int Shape = 0, float Glow = 0,

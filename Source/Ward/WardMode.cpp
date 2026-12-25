@@ -44,6 +44,123 @@ FLinearColor Pig(int C)
 {
     return FLinearColor::FromSRGBColor(FColor(C >> 16, (C >> 8) & 255, C & 255));
 }
+#include "ProceduralMeshComponent.h"
+#include "Profiles.inl"
+namespace
+{
+struct FWardSurface
+{
+    TArray<FVector> Vertices, Normals;
+    TArray<FVector2D> UV;
+    TArray<int32> Indices;
+    void Row(int Width)
+    {
+        int N = Vertices.Num();
+        if (N <= Width)
+            return;
+        for (int X = N - Width; X < N - 1; X++)
+            Indices.Append({X - Width, X - Width + 1, X, X, X - Width + 1, X + 1});
+    }
+    void Finish(AActor *Owner, USceneComponent *Parent, int Job)
+    {
+        auto Mesh = NewObject<UProceduralMeshComponent>(Owner);
+        Mesh->SetupAttachment(Parent);
+        Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Mesh->CreateMeshSection_LinearColor(0, Vertices, Indices, Normals, UV, TArray<FLinearColor>(),
+                                            TArray<FProcMeshTangent>(), false);
+        Mesh->SetMaterial(0, LoadObject<UMaterialInterface>(
+                                 nullptr, *FString::Printf(TEXT("/Game/Real/M_Scan%d.M_Scan%d"), Job, Job)));
+        Mesh->RegisterComponent();
+    }
+};
+void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Section, int Lo, int Hi, V Pivot, double Scale)
+{
+    const double Center = Job == 2 ? 326 : Job == 1 ? 343 : 340;
+    const int Cols = Section == 0 ? 40 : 18;
+    for (int Back = 0; Back <= 1; Back++)
+    {
+        FWardSurface Surface;
+        for (const auto &Row : Anatomy)
+        {
+            if (Row[0] != Job || Row[1] != Section || Row[2] < Lo || Row[2] > Hi)
+                continue;
+            double Y = Row[2], L = Row[3 + 2 * Back], H = Row[4 + 2 * Back];
+            double Middle = Center - (Row[3] + Row[4]) * .5;
+            double Width = (Row[4] - Row[3]) * .5;
+            double Depth = Width, Shift = 0;
+            if (!Section)
+            {
+                if (Y < 197)
+                {
+                    Depth = FMath::Min(88., Width * 1.36);
+                    double Jaw = FMath::Clamp((Y - 105.) / 53., 0., 1.);
+                    double Chin = FMath::Clamp((183. - Y) / 13., 0., 1.);
+                    Shift = 6 + Jaw * 17;
+                    if (Y > 100)
+                        Depth = FMath::Lerp(44., 86. - Jaw * 19., Chin);
+                    if (Y > 183)
+                    {
+                        Shift = FMath::Lerp(23., 0., (Y - 183.) / 14.);
+                        Depth = 44.;
+                    }
+                }
+                else
+                    Depth = FMath::Min(87., Width * .76);
+            }
+            else if (Section >= 3)
+            {
+                Depth = Width * 1.12;
+                if (Y > 1150)
+                {
+                    double Shoe = FMath::Clamp((Y - 1150) / 60., 0., 1.);
+                    Depth += Shoe * 56;
+                    Shift = Shoe * 44;
+                }
+            }
+            else if (Y > 609)
+                Depth = FMath::Min(32., Width * 1.48);
+            for (int I = 0; I <= Cols; I++)
+            {
+                double Angle = PI * (double(I) / Cols - .5 + Back), C = FMath::Cos(Angle), S = FMath::Sin(Angle);
+                double X = Depth * C + Shift;
+                if (!Section && Y < 187 && C > 0)
+                {
+                    double Nose = FMath::Exp(-FMath::Square((Y - 125) / 19.) - FMath::Square(S / .145));
+                    double Brow = FMath::Exp(-FMath::Square((Y - 87) / 13.));
+                    X += 14 * Nose + 3 * Brow;
+                }
+                V Position = V(X, Middle + Width * S, 1231 - Y) * Scale;
+                Surface.Vertices.Add(Position - Pivot);
+                double Up = !Section && Y < 78 ? (78 - Y) / 47. : 0.;
+                Surface.Normals.Add(V(C, S * Depth / FMath::Max(1., Width), Up).GetSafeNormal());
+                double Edge = FMath::Min(6., (H - L) * .32);
+                Surface.UV.Add({((H + L) * .5 + (Back ? S : -S) * ((H - L) * .5 - Edge)) / 1254., (Y + .5) / 1254.});
+            }
+            Surface.Row(Cols + 1);
+        }
+        // Close the ends at joints, soles and crown.
+        int Last = Surface.Vertices.Num() - Cols - 1;
+        for (int Offset : {0, Last})
+        {
+            int Start = Surface.Vertices.Num();
+            Surface.Vertices.Add((Surface.Vertices[Offset] + Surface.Vertices[Offset + Cols]) * .5);
+            Surface.Normals.Add(V(0, 0, Offset ? -1 : 1));
+            FVector2D Mid = Surface.UV[Offset + Cols / 2];
+            Surface.UV.Add(Mid);
+            for (int I = 0; I < Cols; I++)
+            {
+                int A = Offset + I;
+                if (Offset)
+                    Surface.Indices.Append({Start, A, A + 1});
+                else
+                    Surface.Indices.Append({Start, A + 1, A});
+            }
+        }
+        Surface.Finish(Owner, Parent, Job);
+    }
+}
+} // namespace
+
 AWardMode::AWardMode()
 {
     DefaultPawnClass = nullptr;
@@ -86,11 +203,11 @@ UStaticMeshComponent *AWardHUD::Part(AActor *A, V P, V Size, int Color, int Shap
         M->SetVectorParameterValue(TEXT("Glow"), Tint * (Glow + .165f));
         M->SetScalarParameterValue(TEXT("Steel"), Color == Steel ? .78f : .03f);
         M->SetScalarParameterValue(TEXT("Finish"), Color == Steel                           ? .19f
-                                                   : Color == 0x779098 || Color == 0x849da2 ? .165f
+                                                   : Color == 0xa4aba0 || Color == 0xabb3a9 ? .27f
                                                                                             : .38f);
     }
     C->SetMaterial(0, M);
-    C->SetCastShadow(!Glow);
+    C->SetCastShadow(!Glow && A != Ceiling);
     C->RegisterComponent();
     return C;
 }
@@ -134,27 +251,19 @@ void AWardHUD::Build()
         T->RegisterComponent();
     };
     B({0, 0, -11}, {2600, 3400, 18}, Ink);
-    for (int X = -12; X < 10; X++)
+    for (int X = -16; X < 10; X++)
         for (int Y = -14; Y < 14; Y++)
-            B({X * 100. + 50, Y * 100. + 50, -3}, {99.35f, 99.35f, 6}, (X + Y) % 2 ? 0x779098 : 0x849da2);
+            B({X * 100. + 50, Y * 100. + 50, -3}, {99.8f, 99.8f, 6}, (X + Y) % 2 ? 0xa4aba0 : 0xabb3a9);
     B({0, 0, 1185}, {2500, 2900, 10}, 0x405164);
     for (int S : {-1, 1})
     {
         double Y = S * 1350.;
-        B({0, Y, 330}, {2400, 24, 670}, 0x90abba);
-        B({0, Y - S * 14, 72}, {2400, 6, 144}, 0x225469);
+        B({-260, Y, 360}, {2730, 24, 730}, 0xdedbd1);
+        B({0, Y - S * 14, 72}, {2400, 6, 144}, 0x949f86);
         for (double Z : {12., 107., 151.})
-            B({0, Y - S * 19, Z}, {2400, 8, 9}, Z == 151 ? Mint : Steel);
-        for (int J = -2; J < 3; J++)
-        {
-            double X = J * 410.;
-            B({X, Y - S * 21, 217}, {326, 8, 233}, Ink);
-            B({X, Y - S * 26, 218}, {310, 5, 220}, 0x4281b5, 0, .8f);
-            for (int K = 0; K < 8; K++)
-                B({X, Y - S * 33, 125. + K * 27}, {314, 11, 7}, Steel);
-            B({X, Y - S * 34, 223}, {8, 12, 230}, Ink);
-        }
-        B({0, S * 1030., .5f}, {1930, 12, 1}, S > 0 ? Mint : Coral);
+            B({0, Y - S * 19, Z}, {2400, 8, 9}, Z == 151 ? 0x996943 : Steel);
+
+        B({0, S * 1030., .5f}, {1930, 12, 1}, 0x839688);
         for (int J = -1; J <= 1; J++)
         {
             double X = J * 530.;
@@ -167,7 +276,7 @@ void AWardHUD::Build()
                 }
             B({X, W, 55}, {113, 220, 15}, Steel);
             B({X, W, 72}, {109, 216, 20}, Snow);
-            B({X, W - S * 35, 86}, {110, 136, 12}, 0x36a3ac);
+            B({X, W - S * 35, 86}, {110, 136, 12}, 0x98b1b5);
             B({X, W + S * 70, 87}, {89, 54, 22}, Snow, 1);
             for (int U : {-1, 1})
             {
@@ -179,45 +288,139 @@ void AWardHUD::Build()
             B({X + 85, W + 22, 185}, {12, 23, 42}, 0x89eae3);
         }
     }
-    B({982, 0, 345}, {30, 2900, 700}, 0xa2bcc3);
-    B({958, 0, 74}, {20, 2800, 148}, 0x22546a);
-    for (double Z : {10., 101., 150.})
-        B({944, 0, Z}, {10, 2800, 9}, Z == 150 ? Mint : Steel);
-    for (int J = -2; J <= 2; J++)
+    // Glazed nurses station and adjoining bays.
+    B({966, 0, 360}, {22, 2900, 720}, 0xd3d2c7);
+    auto Panel = [&](double Start, double End, double U0, double U1) {
+        FWardSurface Wall;
+        Wall.Vertices = {{926, Start, 320}, {926, End, 320}, {926, Start, 0}, {926, End, 0}};
+        Wall.Normals.Init(V(-1, 0, 0), 4);
+        Wall.UV = {{U0, 0}, {U1, 0}, {U0, 1}, {U1, 1}};
+        Wall.Indices = {0, 1, 2, 2, 1, 3};
+        Wall.Finish(Room, Room->GetRootComponent(), 3);
+    };
+    Panel(-480, 480, 0, 1);
+    auto Window = [&](V A, V D) {
+        FWardSurface Glass;
+        V Top(0, 0, 320);
+        Glass.Vertices = {A + Top, D + Top, A, D};
+        Glass.Normals.Init(V::CrossProduct(D - A, Top).GetSafeNormal() * -1, 4);
+        Glass.UV = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
+        Glass.Indices = {0, 1, 2, 2, 1, 3};
+        Glass.Finish(Room, Room->GetRootComponent(), 4);
+    };
+    for (int S : {-1, 1})
     {
-        double Y = J * 523.;
-        B({926, Y, 158}, {35, 312, 316}, Ink);
-        for (int S : {-1, 1})
+        double Y = S * 1310.;
+        for (int K = 0; K < 2; K++)
         {
-            double W = Y + S * 72;
-            B({903, W, 150}, {16, 142, 296}, J == 0 ? 0x186070 : 0x427985);
-            B({892, W, 213}, {9, 82, 98}, Steel);
-            B({885, W, 213}, {7, 70, 86}, 0x5ac2d2, 0, .6f);
-            B({890, W, 45}, {10, 134, 67}, Steel);
-            B({878, Y + S * 22, 120}, {12, 7, 58}, Steel);
+            double X = -1110 + K * 1020.;
+            Window({X + (S > 0 ? 1020 : 0), Y, 0}, {X + (S > 0 ? 0 : 1020), Y, 0});
+            B({X + 510, Y - S * 5, 92}, {1020, 15, 4}, 0xbdb9aa);
+            B({X + 510, Y - S * 4, 52}, {1020, 9, 6}, 0xa07858);
+            B({X, Y, 167}, {16, 34, 334}, 0xc7cbc3);
+            Light({X + 560, Y - S * 156, 262}, 0x93c3ff, 2400, 590, false);
         }
-        B({901, Y, 337}, {16, 237, 43}, Ink);
-        Sign({890, Y, 322}, *FString::Printf(TEXT("WARD   3%d"), J + 3), 38, Snow);
-        B({905, Y, 369}, {15, 215, 6}, J ? Mint : Amber, 0, 5);
-        B({924, Y + 207, 215}, {15, 64, 18}, Snow, 0, 2);
-        B({924, Y + 207, 215}, {15, 18, 64}, Snow, 0, 2);
-        Light({764, Y, 311}, J ? 0x75cbff : 0xff9653, 2400, 495, false);
     }
+    for (int J = -1; J < 2; J++)
+        Window({-1550, J * 885. + 443, 0}, {-1550, J * 885. - 443, 0});
+    B({-1558, 0, 520}, {12, 2810, 402}, 0xaab3af);
+    Ceiling = Root();
+    Ceiling->SetActorHiddenInGame(true);
+    Part(Ceiling, {-250, 0, 367}, {2740, 2780, 10}, 0xd6d7ce);
+    for (int J = -13; J <= 9; J++)
+        Part(Ceiling, {J * 108., 0, 361}, {1, 2690, 2}, 0x9c9f99);
+    for (int K = -12; K <= 12; K++)
+        Part(Ceiling, {-250, K * 108., 361}, {2580, 1, 2}, 0x9c9f99);
+    for (int J = -3; J <= 1; J++)
+        for (int K = -2; K <= 2; K++)
+        {
+            V Mid(J * 432. + 54., K * 540. + 54., 357.);
+            Part(Ceiling, Mid, {46, 154, 6}, 0xb6b9bc);
+            Part(Ceiling, Mid - V(0, 0, 4), {42, 150, 4}, 0x71828c);
+            for (int U : {-1, 1})
+                Part(Ceiling, Mid + V(U * 9., 0, -7), {14, 143, 3}, 0xf7faff, 0, 3.8f);
+            if (J % 2 == 0)
+            {
+                Part(Ceiling, Mid + V(108, 0, 0), {54, 54, 7}, Steel);
+                for (int H = -5; H <= 5; H++)
+                    Part(Ceiling, Mid + V(108. + H * 4., 0, -4), {2, 45, 2}, Ink);
+            }
+        }
+    B({0, 0, 704}, {3250, 3000, 17}, 0xc5c6bf);
+    // Waiting seats and a small side table under the courtyard windows.
+    for (int S : {-1, 1})
+    {
+        double Y = S * 892.;
+        Window({928, Y - 411, 0}, {928, Y + 411, 0});
+        B({919, Y, 93}, {16, 824, 5}, 0xa89b89);
+        B({913, Y, 54}, {9, 814, 6}, 0x9a704e);
+        B({914, Y - S * 406, 167}, {34, 21, 334}, 0xd3ccc1);
+        for (int J = -3; J <= 3; J++)
+        {
+            double T = Y + J * 72.;
+            B({849, T, 39}, {57, 70, 12}, 0x375a61);
+            B({849, T, 45}, {62, 71, 10}, 0x446d73, 1);
+            B({877, T, 65}, {12, 70, 57}, 0x385962);
+            B({871, T, 71}, {9, 71, 51}, 0x446d73, 1);
+            for (int U : {-1, 1})
+            {
+                B({848 + U * 21., T, 17}, {5, 5, 34}, Steel, 2);
+                B({848 + U * 21., T, 3}, {7, 7, 6}, Ink, 2);
+            }
+            B({848, T + 34, 58}, {56, 4, 6}, Steel);
+            B({826, T + 34, 46}, {4, 4, 24}, Steel);
+        }
+        B({846, Y - S * 325, 50}, {67, 72, 5}, 0xb79870);
+        B({846, Y - S * 325, 25}, {11, 11, 49}, Steel, 2);
+        B({846, Y - S * 325, 3}, {54, 54, 5}, Steel, 2);
+        for (int J = 0; J < 4; J++)
+            B({836. + J, Y - S * 331 + J, 54. + J * 2}, {31, 22, 2}, J % 2 ? Snow : 0x537486);
+        B({864, Y - S * 302, 63}, {9, 9, 20}, 0xbcd2ce, 2);
+        B({864, Y - S * 302, 75}, {6, 6, 4}, 0x286b84, 2);
+    }
+
+    for (int S : {-1, 1})
+    {
+
+        for (double Y : {355., 471.})
+            B({920, S * Y, 141}, {12, 5, 282}, 0xba996b);
+        B({916, S * 412., 280}, {15, 121, 7}, 0xbc9a68);
+        B({914, S * 359., 135}, {5, 3, 43}, Steel);
+        B({916, S * 296., 174}, {14, 103, 2}, 0xb99868);
+        for (int I = 0; I < 3; I++)
+            Light({807, S * (182. + I * 399), 280}, I == 0 ? 0xffe4b8 : 0xc2eaff, 2300, 495, false);
+    }
+    B({900, 0, 125}, {55, 389, 6}, 0xac8359);
+    B({919, 0, 98}, {11, 691, 6}, 0xb99469);
+    for (int J = -2; J <= 2; J++)
+        B({922, J * 95., 209}, {9, 3, 151}, 0x8e8e83);
+    B({901, 0, 322}, {122, 2770, 14}, 0xe7e3d7);
+    B({847, 0, 311}, {6, 2750, 6}, 0xffebcd, 0, 2);
+    B({901, 0, 350}, {100, 2770, 49}, 0xb7c6bb);
+    for (int J = -4; J <= 4; J++)
+    {
+        double W = J * 281.;
+        B({869, W, 380}, {178, 277, 4}, 0xd8dbd4);
+        B({822, W, 374}, {70, 158, 5}, Steel);
+        B({822, W, 370}, {64, 152, 3}, Snow, 0, 3);
+    }
+    B({800, 0, 345}, {5, 263, 36}, 0x234748);
+    Sign({796, 0, 334}, TEXT("03    /    NURSES  STATION"), 22, Snow);
+
     for (int X = -1; X <= 1; X++)
         for (int J = -1; J <= 1; J++)
         {
             double U = X * 606., Y = J * 808.;
             B({U, Y, 1069}, {180, 53, 9}, Ink);
             B({U, Y, 1062}, {170, 44, 6}, Snow, 0, 6);
-            Light({U, Y, 408}, J < 0 ? 0xffc39c : J > 0 ? 0x85dfff : 0xf2faff, 9600, 1040, J == 0);
+            Light({U, Y, 408}, J < 0 ? 0xffebd7 : J > 0 ? 0xc9eeff : 0xf2faff, 7200, 1040, J == 0 || X == 0);
         }
-    for (int J = -5; J <= 5; J++)
-        B({J * 125., 0, 1}, {73, 6, 2}, Snow);
+
     for (int K = 0; K < 3; K++)
         Make(K, K);
     Light({-320, -130, 244}, 0xffdfbb, 5400, 720, false);
     Light({-230, 340, 278}, 0xb5ebff, 2850, 610, false);
-    Light({191, 22, 252}, 0x75deff, 4300, 575, false);
+    Light({191, 22, 252}, 0xffead3, 3800, 575, false);
     Test = FParse::Param(FCommandLine::Get(), TEXT("WardTest"));
 }
 void AWardHUD::Make(int I, int Job)
@@ -233,106 +436,54 @@ void AWardHUD::Make(int I, int Job)
     if (Job == 1)
     {
         F.Cart = Joint(A, A->GetRootComponent(), V::ZeroVector);
-        Part(A, {14, 0, 39}, {138, 121, 51}, Mint, 0, 0, F.Cart);
-        Part(A, {14, 0, 65}, {145, 128, 7}, Steel, 0, 0, F.Cart);
-        for (int U : {-1, 1})
-            for (int H : {-1, 1})
-                Part(A, {14. + U * 50, H * 52., 15}, {34, 16, 34}, Ink, 1, 0, F.Cart);
-        Part(A, {84, 0, 39}, {5, 37, 12}, Snow, 0, 1, F.Cart);
-        Part(A, {84, 0, 39}, {5, 12, 37}, Snow, 0, 1, F.Cart);
+        for (int S : {-1, 1})
+        {
+            Part(A, {62, S * 31., 58}, {52, 3, 89}, Steel, 0, 0, F.Cart);
+            for (int T : {-1, 1})
+            {
+                Part(A, {62 + T * 21., S * 28., 11}, {16, 7, 16}, Ink, 1, 0, F.Cart);
+                Part(A, {62 + T * 21., S * 28., 11}, {9, 9, 9}, Steel, 1, 0, F.Cart);
+            }
+            Part(A, {62, S * 27., 104}, {52, 3, 6}, Steel, 0, 0, F.Cart);
+        }
+        for (int N = 0; N < 4; N++)
+        {
+            Part(A, {62, 0, 29. + N * 19}, {48, 59, 18}, N == 0 ? 0x407882 : 0xd5ddd9, 0, 0, F.Cart);
+            Part(A, {37, 0, 29. + N * 19}, {3, 24, 3}, Steel, 0, 0, F.Cart);
+        }
+        Part(A, {62, 0, 99}, {55, 67, 5}, Steel, 0, 0, F.Cart);
+        Part(A, {35, 0, 107}, {5, 67, 5}, Ink, 0, 0, F.Cart);
+        for (int K = 0; K < 3; K++)
+            Part(A, {69, K * 14. - 15, 110}, {9, 9, 17}, Snow, 2, 0, F.Cart);
+
         F.Cart->SetVisibility(false, true);
     }
-    int Skin = Job == 2 ? 0xc8875f : 0xffbb8e, Hair = Job == 1 ? 0x4c1930 : Job ? 0x465367 : 0x50261f;
-    int Shirt = Job == 1 ? 0x00899d : Job ? Snow : Coral;
-    auto B = [&](V P, V S, int C, int T = 1, USceneComponent *Parent = nullptr, R Rot = R::ZeroRotator) {
-        return Part(A, P, S, C, T, 0, Parent, Rot);
-    };
-    B({0, 0, 79}, {59, 80, 87}, Shirt);
-    B({0, 0, 53}, {50, 68, 32}, Job ? Ink : Coral);
-    B({0, 0, 111}, {46, 52, 24}, Skin);
-    B({0, 0, 149}, {94, 103, 94}, Skin);
-    B({-13, 0, 166}, {91, 109, 83}, Hair);
-    for (int J = -3; J <= 3; J++)
-        B({26. - 1.7f * J * J, J * 13., 182. + J * 1.5f}, {43, 28, 38}, Hair, 1, nullptr, R(0, 0, -24));
-    for (int S : {-1, 1})
+    double Scale = (Job == 0 ? 177. : Job == 1 ? 165. : 181.) / 1213.;
+    auto BodyRoot = A->GetRootComponent();
+    AnatomySection(A, BodyRoot, Job, 0, 0, 800, V::ZeroVector, Scale);
+    for (int K = 0; K < 2; K++)
     {
-        double Y = S * 19.;
-        B({0, S * 49., 148}, {20, 17, 27}, Skin);
-        B({42, Y, 152}, {12, 15, 23}, Ink);
-        B({48, Y - 2, 157}, {3, 5, 6}, Snow);
-        B({40, Y, 166}, {10, 25, 7}, Hair, 1, nullptr, R(0, 0, -S * 17));
-        B({39, S * 29., 138}, {7, 16, 7}, 0xf17e69);
-        if (Job == 2)
-        {
-            B({44, Y, 152}, {11, 39, 37}, Ink);
-            B({48, Y, 152}, {8, 32, 30}, 0x9edbe5);
-            B({53, Y, 152}, {6, 11, 19}, Ink);
-            B({53, Y - 5, 159}, {4, 6, 6}, Snow);
-            B({22, S * 39., 153}, {52, 5, 6}, Ink, 0);
-            B({29, S * 14., 86}, {9, 13, 54}, Snow, 1, nullptr, R(0, 0, -S * 24));
-        }
-        if (Job == 0)
-            B({26, S * 14., 78}, {6, 6, 63}, 0xffc282);
-        int K = S > 0;
-        auto Leg = F.Legs[K] = Joint(A, A->GetRootComponent(), {0, Y, 54});
-        B({0, 0, -22}, {27, 30, 65}, Job ? 0x214363 : Coral, 1, Leg);
-        B({6, 0, -42}, {46, 33, 24}, Job ? Snow : Ink, 1, Leg);
-        B({7, 0, -49}, {47, 34, 11}, Job ? Ink : Snow, 1, Leg);
-        auto Arm = F.Arms[K] = Joint(A, A->GetRootComponent(), {0, S * 39., 97});
-        B({0, 0, -15}, {31, 31, 54}, Shirt, 1, Arm);
-        B({6, 0, -33}, {25, 26, 44}, Job == 2 ? Snow : Skin, 1, Arm, R(24, 0, 0));
-        B({16, 0, -50}, {31, 28, 30}, Job == 1 ? Mint : Skin, 1, Arm);
-        if (K)
-        {
-            if (!Job)
-            {
-                B({18, 9, -65}, {27, 57, 82}, Snow, 1, Arm);
-                for (int U : {-1, 1})
-                    for (int H : {-1, 1})
-                        B({18, 9 + U * 22., -65 + H * 32.}, {15, 15, 21}, Snow, 1, Arm);
-            }
-            else if (Job == 1)
-            {
-                B({19, 0, -72}, {23, 23, 60}, Snow, 2, Arm);
-                B({19, 0, -105}, {25, 25, 11}, Mint, 2, Arm);
-            }
-            else
-            {
-                B({18, 0, -62}, {17, 17, 59}, 0x88332c, 2, Arm);
-                B({18, 0, -92}, {48, 48, 15}, Coral, 2, Arm);
-                B({18, 0, -102}, {45, 45, 7}, Ink, 2, Arm);
-            }
-        }
+        double SignSide = K ? -1. : 1.;
+        V Shoulder = V(0, SignSide * 123, 1231 - 276) * Scale;
+        V Elbow = V(0, SignSide * 172, 1231 - 443) * Scale;
+        V Hip = V(0, SignSide * 62, 1231 - 654) * Scale;
+        V Knee = V(0, SignSide * 77, 1231 - 905) * Scale;
+        F.Arms[K] = Joint(A, BodyRoot, Shoulder);
+        F.Elbows[K] = Joint(A, F.Arms[K], Elbow - Shoulder);
+        F.Legs[K] = Joint(A, BodyRoot, Hip);
+        F.Knees[K] = Joint(A, F.Legs[K], Knee - Hip);
+        AnatomySection(A, F.Arms[K], Job, 1 + K, 230, 455, Shoulder, Scale);
+        AnatomySection(A, F.Elbows[K], Job, 1 + K, 431, 750, Elbow, Scale);
+        AnatomySection(A, F.Legs[K], Job, 3 + K, 570, 920, Hip, Scale);
+        AnatomySection(A, F.Knees[K], Job, 3 + K, 890, 1240, Knee, Scale);
     }
-    B({46, 0, 142}, {10, 12, 9}, Skin);
-    B({42, 0, 131}, {9, 29, 13}, 0x651d2c);
-    B({46, 0, 133}, {5, 23, 6}, Snow);
-    if (Job == 1)
-    {
-        B({-48, 0, 167}, {56, 65, 72}, Hair);
-        B({0, 0, 204}, {74, 86, 28}, Snow, 2);
-        B({38, 0, 205}, {4, 22, 7}, Mint, 0);
-        B({38, 0, 205}, {4, 7, 22}, Mint, 0);
-    }
-    if (Job == 2)
-    {
-        B({46, 0, 153}, {6, 12, 5}, Ink, 0);
-        B({29, 0, 85}, {9, 12, 46}, Ink);
-        B({34, 0, 96}, {10, 12, 16}, Coral);
-    }
-    if (Job)
-    {
-        B({28, -19, 82}, {5, 21, 19}, Snow, 0);
-        B({31, -19, 85}, {2, 16, 5}, Mint, 0);
-    }
-    else
-        for (int J = 0; J < 4; J++)
-            B({29, 0, 62. + J * 10}, {5, 6, 6}, Snow);
 }
+
 void AWardHUD::BeginRound(int K)
 {
     PopSound(this, 250, 1050, .29f);
     Choice = K;
+    LookYaw = K ? -90 : 90;
     Mode = 1;
     Left = 90;
     Points[0] = Points[1] = 0;
@@ -383,14 +534,15 @@ void AWardHUD::Play(float Dt)
         if (F.Wait > 0)
         {
             F.Wait -= Dt;
-            F.Body->SetActorScale3D(V(FMath::Clamp((F.Wait-1.76f)*2.0f,0.001f,1.f)));
+            F.Body->SetActorScale3D(V(FMath::Clamp((F.Wait - 1.76f) * 2.0f, 0.001f, 1.f)));
             F.Body->AddActorWorldOffset((F.V + V(0, 0, 465)) * Dt);
             F.Body->AddActorLocalRotation(R(560 * Dt, 0, 260 * Dt));
             if (F.Wait <= 0)
             {
                 F.P = {0, F.Side ? 948. : -948., 0};
                 F.V = V::ZeroVector;
-                F.Body->SetActorScale3D(V::OneVector); F.HP = 100;
+                F.Body->SetActorScale3D(V::OneVector);
+                F.HP = 100;
                 F.Safe = 1.5f;
             }
             continue;
@@ -420,17 +572,34 @@ void AWardHUD::Play(float Dt)
         V Move = Aim * (D > 420 ? 1. : D < 227 ? -.7f : 0.) + V(-Aim.Y, Aim.X, 0) * FMath::Sin(Time * 2 + I) * .71f;
         auto Down = [this](FKey Key) { return PlayerOwner->IsInputKeyDown(Key); };
         if (!I && !Test)
-            Move = V(Down(EKeys::W) - Down(EKeys::S), Down(EKeys::D) - Down(EKeys::A), 0);
+            Move = R(0, ShoulderView ? LookYaw : 0, 0)
+                       .RotateVector(V(Down(EKeys::W) - Down(EKeys::S), Down(EKeys::D) - Down(EKeys::A), 0));
         if (J >= 0 && F.Fire <= 0 && (I ? D < 1200 : Test || Down(EKeys::LeftMouseButton) || Down(EKeys::SpaceBar)))
         {
             auto A = Root();
             if (!F.Job)
-                Part(A, {0, 0, 0}, {52, 69, 28}, Snow, 1);
+            {
+                Part(A, {0, 0, 0}, {42, 61, 21}, 0xf5eee3, 1);
+                Part(A, {0, 0, 0}, {33, 49, 10}, 0xe1e1dc);
+                for (int U : {-1, 1})
+                    for (int H : {-1, 1})
+                        Part(A, {15. * U, 23. * H, 0}, {9, 11, 7}, 0xf4f1e7, 1);
+            }
+            else if (F.Job == 1)
+            {
+                Part(A, {0, 0, 0}, {18, 18, 28}, Snow, 2);
+                Part(A, {0, 0, 0}, {18.4, 18.4, 13}, 0x22778c, 2);
+                Part(A, {0, 0, 16}, {12, 12, 5}, 0x214c66, 2);
+            }
             else
-                Part(A, {0, 0, 0}, {35, 35, 52}, F.Job == 1 ? Mint : Coral, 2, .55f);
-            Part(A, {0, 0, 0}, {54, 18, 18}, F.Side ? Mint : Coral, 1, 2);
-            A->SetActorLocation(F.P + V(0, 0, 110));
-            Shots.Add({A, F.P + V(0, 0, 110), Aim * 1280, I, 0});
+            {
+                Part(A, {0, 0, -7}, {31, 31, 9}, 0x753826, 2);
+                Part(A, {0, 0, -12}, {29, 29, 3}, 0x402426, 2);
+                Part(A, {0, 0, 6}, {10, 10, 22}, 0x923d24, 2);
+                Part(A, {0, 0, 16}, {19, 19, 14}, 0xa34d2d, 1);
+            }
+            A->SetActorLocation(F.P + Aim * 47 + V(0, 0, 114));
+            Shots.Add({A, F.P + Aim * 47 + V(0, 0, 114), Aim * 1280, I, 0});
             if (!I)
                 PopSound(this, 330, 620, .075f);
             F.Fire = I ? .93f : .32f;
@@ -459,12 +628,15 @@ void AWardHUD::Play(float Dt)
                 A->SetActorLocation(Center);
                 if (F.Job == 2)
                 {
-                    Part(A, {0, 0, 0}, {336, 336, 55}, Coral, 2);
-                    Part(A, {0, 0, 94}, {106, 106, 150}, Ink, 2);
+                    Part(A, {0, 0, 0}, {190, 190, 21}, 0x692c21, 2);
+                    Part(A, {0, 0, -14}, {181, 181, 8}, 0x311815, 2);
+                    Part(A, {0, 0, 15}, {175, 175, 11}, Steel, 2);
+                    Part(A, {0, 0, 55}, {52, 52, 90}, 0x7c3e22, 2);
+                    Part(A, {0, 0, 97}, {91, 91, 69}, 0x874825, 1);
                 }
                 else
                     for (int K = 0; K < 8; K++)
-                        Part(A, R(0, K * 45, 0).RotateVector(V(244, 0, 0)), {102, 122, 51}, Snow, 1);
+                        Part(A, R(0, K * 45, 0).RotateVector(V(244, 0, 0)), {65, 92, 31}, Snow, 1);
                 Shots.Add({A, Center, V::ZeroVector, F.Job ? -2 : -1, 0});
             }
         }
@@ -480,13 +652,19 @@ void AWardHUD::Play(float Dt)
             F.V *= FMath::Exp(-Dt * 7);
         F.P.X = FMath::Clamp(F.P.X, -710., 708.);
         F.P.Y = FMath::Clamp(F.P.Y, -1000., 1000.);
-        F.Walk += Dt * 12;
-        float Stride = Move.Size() > .1f ? FMath::Sin(F.Walk) * 37 : 0;
-        F.Body->SetActorLocationAndRotation(F.P + V(0, 0, FMath::Abs(Stride) * .23f), R(0, Aim.Rotation().Yaw, 0));
+        F.Walk += Dt * (I ? 10 : 13);
+        float Stride = Move.Size() > .1f ? FMath::Sin(F.Walk) * 23 : 0;
+        F.Body->SetActorLocationAndRotation(F.P + V(0, 0, -.012f * Stride * Stride), R(0, Aim.Rotation().Yaw, 0));
         for (int K : {0, 1})
         {
             F.Legs[K]->SetRelativeRotation(R(K ? Stride : -Stride, 0, 0));
-            F.Arms[K]->SetRelativeRotation(R(K ? (F.Fire > (I ? .7f : .18f) ? 98 : 42) - Stride * .4f : Stride, 0, 0));
+            float Swing = K ? Stride : -Stride;
+            F.Knees[K]->SetRelativeRotation(R(-FMath::Max(0.f, -Swing * 1.25f), 0, 0));
+            F.Arms[K]->SetRelativeRotation(R(F.Dash > 0                        ? 38
+                                             : K && F.Fire > (I ? .71f : .13f) ? 62
+                                                                               : -Swing * .61f,
+                                             0, K ? -6 : 6));
+            F.Elbows[K]->SetRelativeRotation(R(18 + FMath::Abs(Swing) * .62f, 0, 0));
         }
     }
     for (int N = Shots.Num() - 1; N >= 0; N--)
@@ -498,7 +676,7 @@ void AWardHUD::Play(float Dt)
         if (S.Owner < 0)
         {
             S.Body->SetActorLocationAndRotation(
-                S.P + V(0, 0, S.Owner == -2 ? FMath::Max(24.f, 330 - S.Age * 1500) : 112), R(0, S.Age * 650, 0));
+                S.P + V(0, 0, S.Owner == -2 ? FMath::Max(28.f, 330 - S.Age * 1500) : 112), R(0, S.Age * 650, 0));
             Gone = S.Age > .46f;
         }
         else
@@ -542,7 +720,8 @@ void AWardHUD::Show()
         Label(TEXT("[ 1 ]    患者"), .271f, .808f, 1.42f, Coral);
         Label(TEXT("[ 2 ]    看護師"), .5f, .808f, 1.42f, Mint);
         Label(TEXT("[ 3 ]    医師"), .729f, .808f, 1.42f, Mint);
-        Label(TEXT("WASD   移動        SPACE   攻撃        SHIFT   必殺技         7 KO で勝利"), .5f, .918f, .91f);
+        Label(TEXT("WASD   移動        SPACE   攻撃        SHIFT   必殺技       Q   視点切替       7 KO で勝利"), .5f,
+              .918f, .91f);
         return;
     }
     for (int I = 0; I < 6; I++)
@@ -550,8 +729,8 @@ void AWardHUD::Show()
         auto &F = People[I];
         if (F.Wait > 0)
             continue;
-        auto P = Project(F.P + V(0, 0, 249));
-        if (P.Z <= 0 || P.X < 0 || P.X > W)
+        auto P = Project(F.P + V(0, 0, 203));
+        if ((ShoulderView && !I) || P.Z <= 0 || P.X < 0 || P.X > W)
             continue;
         if (F.Impact > 0)
         {
@@ -608,12 +787,16 @@ void AWardHUD::DrawHUD()
     {
         for (int I = 0; I < 3; I++)
         {
-            People[I].Body->SetActorLocationAndRotation({0, (I - 1) * 198., 3 + 3 * FMath::Sin(Time * 3 + I)},
-                                                        R(0, 180 + (I - 1) * 15, 0));
-            People[I].Arms[1]->SetRelativeRotation(R(47 + 14 * FMath::Sin(Time * 2 + I), 0, -16));
+            People[I].Body->SetActorLocationAndRotation({463., (I - 1) * 76., .28 * FMath::Sin(Time * 2 + I)},
+                                                        R(0, 180 + (I - 1) * 7, 0));
+            for (int K = 0; K < 2; K++)
+            {
+                People[I].Arms[K]->SetRelativeRotation(R(2 * FMath::Sin(Time * 2 + I), 0, K ? -6 : 6));
+                People[I].Elbows[K]->SetRelativeRotation(R(6, 0, 0));
+            }
         }
-        Cam->GetCameraComponent()->SetFieldOfView(54);
-        Cam->SetActorLocationAndRotation({-824, 0, 117}, R(-.6f, 0, 0));
+        Cam->GetCameraComponent()->SetFieldOfView(47);
+        Cam->SetActorLocationAndRotation({151, 0, 151}, R(-2.5f, 0, 0));
         if (Press(EKeys::One) || Press(EKeys::Enter) || (Test && Time > 5))
             BeginRound(0);
         else if (Press(EKeys::Two))
@@ -631,9 +814,27 @@ void AWardHUD::DrawHUD()
             Play(Dt);
         Shake = FMath::Max(0.f, Shake - Dt);
         auto P = People[0].P;
-        Cam->GetCameraComponent()->SetFieldOfView(78);
-        Cam->SetActorLocationAndRotation({-1040 + P.X * .81f, P.Y * .65f, 798 + Shake * 80 * FMath::Sin(Time * 93)},
-                                         R(-34, 0, 0));
+        if (Press(EKeys::Q))
+            ShoulderView = !ShoulderView;
+        if (Test)
+            ShoulderView = (Time > 11.2f && Time < 16.9f) || (Time > 20 && Time < 26);
+        if (ShoulderView)
+        {
+            if (People[0].Wait <= 0 && Mode == 1)
+                LookYaw = FMath::FixedTurn(LookYaw, float(People[0].Body->GetActorRotation().Yaw), Dt * 248);
+            R AimCamera(0, LookYaw, 0);
+            V Eye = P + AimCamera.RotateVector(V(-237, 64, 183));
+            Eye.X = FMath::Min(786., Eye.X);
+            Eye.Y = FMath::Clamp(Eye.Y, -1066., 1066.);
+            Cam->GetCameraComponent()->SetFieldOfView(74);
+            Cam->SetActorLocationAndRotation(Eye, (P + AimCamera.RotateVector(V(485, 0, 106)) - Eye).Rotation());
+        }
+        else
+        {
+            Cam->GetCameraComponent()->SetFieldOfView(72);
+            Cam->SetActorLocationAndRotation({-684 + P.X * .91f, P.Y * .70f, 427 + Shake * 55 * FMath::Sin(Time * 63)},
+                                             R(-23, 0, 0));
+        }
         if (Mode > 1 && Press(EKeys::B))
         {
             BeginRound(0);
@@ -646,10 +847,11 @@ void AWardHUD::DrawHUD()
             }
         }
     }
+    Ceiling->SetActorHiddenInGame(!Mode || !ShoulderView);
     Show();
     if (Test)
     {
-        for (int T : {4, 7, 9, 13, 15, 19, 22, 42})
+        for (int T : {4, 6, 7, 8, 9, 12, 13, 14, 15, 16, 19, 22, 24, 25, 42})
             if (Old < T && Time >= T)
                 FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Ward%d.png"), T), true, false);
         if (Old < 11 && Time >= 11)
