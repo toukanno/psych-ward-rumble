@@ -1,4 +1,4 @@
-"""Unreal 5.8 local release pipeline. Only --cloud can contact Epic for auto-rigging."""
+"""Unreal version-checked local release pipeline. Only --cloud can contact Epic for auto-rigging."""
 import argparse
 import datetime
 import hashlib
@@ -16,10 +16,10 @@ from PIL import Image,ImageStat
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / 'Dist'
 DIST.mkdir(exist_ok=True)
-from EnginePath import find_engine
+from EnginePath import find_engine, read_engine_version
 import shutil
 UE = None
-REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice PracticeToNormal FrozenSimulation DisableActiveCall ReplayPhase Elbows'.split())
+REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice PracticeToNormal FrozenSimulation DisableActiveCall ReplayPhase KeySettingsRestore Elbows'.split())
 STATUS = DIST / 'ReleaseStatus.txt'
 LOGS = ROOT / 'Saved' / 'Release'
 LOGS.mkdir(parents=True, exist_ok=True)
@@ -110,10 +110,11 @@ def release(args):
     global UE
     status('事前確認')
     UE = find_engine()
+    engine_version = read_engine_version(UE)
     preflight(args.cloud and not all(h.is_file() for h in HEADS))
     strict = args.cloud or args.verify_cloud
     if not args.verify_cloud and not args.test_local:
-        run('Build Editor', ['cmd.exe', '/d', '/c', 'Build.cmd'])
+        run('Build Editor', ['cmd.exe', '/d', '/c', 'Build.cmd'], {'WARD_ENGINE':str(UE)})
         if args.cloud and not all(h.is_file() for h in HEADS):
             run('AutoRig - complete Epic sign-in in the browser if prompted',
                 [UE / 'Binaries/Win64/UnrealEditor-Cmd.exe', ROOT / 'Ward.uproject',
@@ -132,13 +133,19 @@ def release(args):
              '-nullrhi', '-unattended', '-nosplash', '-nop4', '-stdout'])
         run('Resample expressions',[sys.executable,ROOT / 'Tools/Expressions.py'])
     run('CheckNeck geometry', [sys.executable, ROOT / 'Tools/CheckNeck.py'])
-    name = 'Ward03-MetaHuman' if strict else 'Ward03-Local'
+    name = archive_name(engine_version, strict)
     stage = Path(tempfile.mkdtemp(prefix=name+'-', dir=LOGS))
-    run('Package Shipping', ['cmd.exe','/d','/c','Package.cmd'], {'WARD_ARCHIVE': str(stage)})
-    verify_and_archive(stage, name, strict)
+    run('Package Shipping', ['cmd.exe','/d','/c','Package.cmd'], {'WARD_ARCHIVE': str(stage), 'WARD_ENGINE': str(UE)})
+    verify_and_archive(stage, name, strict, engine_version)
 
 
-def verify_and_archive(stage, name, strict):
+def archive_name(version, strict):
+    # Preserve the established 5.8 filenames and never overwrite them from 5.9.
+    prefix = 'Ward03' if version[:2] == (5, 8) else f'Ward03-UE{version[0]}.{version[1]}'
+    return prefix + ('-MetaHuman' if strict else '-Local')
+
+
+def verify_and_archive(stage, name, strict, engine_version):
     reports = test(stage, strict)
     status('Checking Windows archive')
     temp = stage / (name + '.zip')
@@ -157,7 +164,7 @@ def verify_and_archive(stage, name, strict):
     report = stage / (name + '.json')
     report.write_text(json.dumps({'sha256':sha.hexdigest(), 'rigs':reports,
         'cases':(stage/'Test/Saved/Cases.txt').read_text(encoding='utf-8-sig').splitlines(),
-        'cloudRequired':strict,'finished':datetime.datetime.now().isoformat()}, indent=2))
+        'cloudRequired':strict,'engineVersion':'.'.join(map(str,engine_version)),'finished':datetime.datetime.now().isoformat()}, indent=2))
     temp.replace(DIST / temp.name)
     report.replace(DIST / report.name)
     status(f'Passed: {name}.zip (6 rigs, game test, ZIP CRC). Build: {stage.name}')
