@@ -2,7 +2,11 @@
 void AWardHUD::SeriesStep(){
     static int Run=0;
     static FString Data=TEXT("Run,Variant,Job,Patient,Medical,Seconds,FirstPoint,PlayerDamage,CpuDamage,QuickKO,Calls,Knocks,PatientUses,PatientHits,CartUses,CartHits,StampUses,StampHits,Shots,PeakShots,EndHP,PrivateSeconds,CartSeconds,MemoryMiB\n");
-    if(Run>=90){
+    int Matches=90;
+#if WITH_EDITOR
+    if(FParse::Param(FCommandLine::Get(),TEXT("WardLongSeries")))Matches=120;
+#endif
+    if(Run>=Matches){
         FFileHelper::SaveStringToFile(Data,*(FPaths::ProjectSavedDir()/TEXT("Series.csv")));
         PlayerOwner->ConsoleCommand(TEXT("quit"));return;
     }

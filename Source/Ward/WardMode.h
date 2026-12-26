@@ -43,7 +43,10 @@ struct FContender
     TArray<FLinearColor> Complexion;
     TArray<float> NeckWeight;
     TArray<int32> RimVertices;
-    TArray<int> EyeIndices;
+    TArray<int> EyeIndices, TongueVertices, UpperArch, LowerArch;
+    float Lids[2]{};
+    float RunWeight=0,ForwardWeight=1,SideWeight=0,BreathPhase=0;
+    double ShoulderRest=0;
     TArray<FVector> EyeNormals, EyeCenters;
     TArray<FVector2D> IrisUV, WhiteUV;
     TArray<FLinearColor> EyeTint;

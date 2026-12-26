@@ -8,6 +8,9 @@ struct FWardRig
     struct FBone
     {
         int Parent = -1, Joint = -1;
+        // Positive for upper teeth, negative for lower teeth.
+        int8 Arch=0;
+        bool Tongue=false;
         FTransform Local, World, Inverse;
     };
     struct FLink
@@ -112,7 +115,10 @@ struct FWardRig
             B.Local = FTransform(FQuat(T[3], T[4], T[5], T[6]).GetNormalized(), FVector(T[0], T[1], T[2]));
             B.World = B.Parent < 0 ? B.Local : B.Local * Bones[B.Parent].World;
             B.Inverse = B.World.Inverse();
-            if (auto J = Names.Find(FName(UTF8_TO_TCHAR(Name))))
+            const FString JointName=UTF8_TO_TCHAR(Name);
+            B.Arch=JointName.EndsWith(TEXT("TeethUpper"))?1:JointName.EndsWith(TEXT("TeethLower"))?-1:0;
+            B.Tongue=JointName.Contains(TEXT("Tongue"));
+            if (auto J = Names.Find(FName(*JointName)))
             {
                 B.Joint = *J;
                 ++Mapped;
@@ -151,8 +157,29 @@ struct FWardRig
         Individual=CustomDNA;
         if(Individual)LoadCorrections();
     }
+    void PrepareMouth(FContender& Actor)const
+    {
+        for(int n=0;n<Actor.BindIndices.Num();++n){
+            const int Id=Actor.BindIndices[n];
+            if(Id<5999||Id>=7799||!Weights.IsValidIndex(Id))continue;
+            const auto& Q=Actor.BindPose[n];
+            double Arch=0,Tongue=0;
+            for(const auto& Link:Weights[Id]){
+                Arch+=Link.Weight*Bones[Link.Bone].Arch;
+                if(Bones[Link.Bone].Tongue)Tongue+=Link.Weight;
+            }
+            // The largest oral island includes both arches and the tongue.
+            // Never sample lip colour or enamel from the tongue.
+            const bool Crown=Arch>.28 ? Q.Z<=154.68 : Arch<-.28 && Q.Z>=152.46;
+            const bool Enamel=Crown && Tongue<.2;
+            Actor.DepthUV[n].Y=Enamel?1.:-1.;
+            if(Enamel)(Arch>0?Actor.UpperArch:Actor.LowerArch).Add(n);
+            if(!Enamel)Actor.DepthUV[n].X=FMath::Min(Q.Y,Tongue>.2?10.65:9.8);
+            if(Tongue>.55)Actor.TongueVertices.Add(n);
+        }
+    }
     bool Solve(FContender &F, TArray<FVector> &Pose, float Blink, float Brow, float Smile, float Jaw, float Hurt,
-               bool Player, bool ApplyMorph=true)
+               bool Player, bool ApplyMorph=true, const float* TestInputs=nullptr)
     {
         if (!Instance)
             return false;
@@ -171,6 +198,8 @@ struct FWardRig
             P[8] = P[3] * .3f;
             P[9] = Jaw * .26f;
         }
+        if(TestInputs)for(int I=0;I<21;++I)
+            Values[I]=FMath::IsFinite(TestInputs[I])?FMath::Clamp(TestInputs[I],0.f,1.f):0.f;
         bool Captured = false;
         if (Player && !Input.IsEmpty())
         {
@@ -189,11 +218,13 @@ struct FWardRig
         }
         F.Grin=FMath::Clamp((Values[4]+Values[14])*.5f,0.f,1.f);
         F.Brow=FMath::Clamp((Values[2]+Values[12])*.5f,0.f,1.f);
+        F.Lids[0]=FMath::Clamp(Values[1],0.f,1.f);
+        F.Lids[1]=FMath::Clamp(Values[11],0.f,1.f);
         F.Lid=FMath::Clamp((Values[1]+Values[11])*.5f,0.f,1.f);
         auto Set = [&](const FString &Key, float A) {
             if (auto Id = Controls.Find(FString(TEXT("CTRL_expressions.")) + Key))
             {
-                if(!Tested)BoundInputs.Add(*Id);
+                if(BoundInputs.Num()<21)BoundInputs.Add(*Id);
                 Instance->SetRawControl(*Id, FMath::Clamp(A, 0.f, 1.f));
             }
         };
@@ -248,6 +279,12 @@ struct FWardRig
             Peak = FMath::Max(Peak, Delta.Size());
             Pose[n] += FVector(Delta.Y, Delta.X, Delta.Z).GetClampedToMaxSize(4.) * F.FaceScale;
         }
+        // Align the visible incisor edges to the slightly longer photo lips.
+        // The offsets taper to zero on closure. Preserve the solved jaw drive.
+        const double Open=FMath::SmoothStep(.08,.54,double(Values[0]))*F.FaceScale;
+        for(int n:F.UpperArch)Pose[n].Z-=.34*Open;
+        for(int n:F.LowerArch)Pose[n].Z+=.12*Open;
+        for(int n:F.TongueVertices)Pose[n]+=FVector(-.11,0,-.15)*Open;
         if (!Tested && FParse::Param(FCommandLine::Get(), TEXT("WardTest")) && Peak > .001 && (Shapes.IsEmpty()||MorphPeak>0.00001) &&
             (!Player || Input.IsEmpty() || Captured))
         {

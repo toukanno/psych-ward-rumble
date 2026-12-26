@@ -829,23 +829,48 @@ bool FitFace(FContender &F, double Scale)
         }
     return true;
 }
-void ApplyMotion(FContender &F, int I, double Speed, float Dt, V Aim)
+void ApplyMotion(FContender &F, int I, double Speed, float Dt, V Aim, V Travel)
 {
-    bool Run = Speed > 300;
-    const auto Cycle = Run ? RunCycle : WalkCycle;
-    int Count = Run ? UE_ARRAY_COUNT(RunCycle) : UE_ARRAY_COUNT(WalkCycle);
+    // Use measured travel after collision, expressed in the actor's aim frame.
+    const V Heading=Aim.GetSafeNormal2D(),Motion=Travel.GetSafeNormal2D();
+    const float Forward=V::DotProduct(Heading,Motion);
+    const float Lateral=Heading.X*Motion.Y-Heading.Y*Motion.X;
     const float Heat=FMath::Clamp(float((Speed-90.)/300.),0.f,1.f);
     F.Flush=FMath::FInterpTo(F.Flush,Heat,Dt,Heat>F.Flush?.55f:.27f);
-    F.Blend = FMath::FInterpTo(F.Blend, Speed > 15 ? 1.f : 0.f, Dt, 11);
-    F.Walk = FMath::Fmod(F.Walk + Dt * 60 * FMath::Clamp(float(Speed / (Run ? 455. : 165.)), 0.f, 1.65f), float(Count));
-    int N = int(F.Walk);
-    auto Channel = [&](int K) { return FMath::Lerp(Cycle[N][K], Cycle[(N + 1) % Count][K], F.Walk - N) * F.Blend; };
+    F.Blend=FMath::FInterpTo(F.Blend,FMath::SmoothStep(12.f,116.f,float(Speed)),Dt,11);
+    F.RunWeight=FMath::FInterpTo(F.RunWeight,FMath::SmoothStep(185.f,365.f,float(Speed)),Dt,8);
+    F.ForwardWeight=FMath::FInterpTo(F.ForwardWeight,Forward,Dt,12);
+    F.SideWeight=FMath::FInterpTo(F.SideWeight,Lateral,Dt,12);
+    F.BreathPhase=FMath::Fmod(F.BreathPhase+Dt*(1.7f+.8f*F.Flush),2.f*float(PI));
+    const float Rate=FMath::Lerp(165.f,455.f,F.RunWeight);
+    const float Frames=FMath::Lerp(float(UE_ARRAY_COUNT(WalkCycle)),float(UE_ARRAY_COUNT(RunCycle)),F.RunWeight);
+    const float SignStep=F.ForwardWeight<-.35f?-1.f:1.f;
+    const float Advance=Speed<12.?0.f:SignStep*Dt*60.f*FMath::Clamp(float(Speed)/Rate,0.f,1.65f)/Frames;
+    F.Walk=FMath::Frac(F.Walk+Advance+1.f);
+    auto Sample=[&](const auto& Cycle,int K){
+        const int Count=UE_ARRAY_COUNT(Cycle);
+        const float Phase=F.Walk*Count;
+        const int N=FMath::Clamp(int(Phase),0,Count-1);
+        return FMath::Lerp(Cycle[N][K], Cycle[(N+1)%Count][K],Phase-N);
+    };
+    auto Channel=[&](int K){
+        return FMath::Lerp(Sample(WalkCycle,K),Sample(RunCycle,K),F.RunWeight)*F.Blend;
+    };
     double Drop = 0;
     for (int K = 0; K < 2; K++)
     {
         int J = 4 * (1 - K);
         double Thigh = Channel(J), Shin = Channel(J + 1) * .89;
-        F.Legs[K]->SetRelativeRotation(R(Thigh, 0, (K ? -1 : 1) * 5. * F.Blend));
+        // Shorten the forward stride during lateral movement. Each leg can
+        // open independently without the feet crossing the sagittal plane.
+        const double Support=K?-1.:1.;
+        const double Sweep=F.SideWeight*FMath::Sin(F.Walk*2.*PI);
+        const double Abduction=F.Blend*(2.+13.*FMath::Max(0.,Support*Sweep));
+        Thigh=FMath::Lerp(Thigh,-.54*Shin,FMath::Abs(double(F.SideWeight)));
+        F.Legs[K]->SetRelativeRotation(R(Thigh,0,-Support*Abduction));
+        V Shoulder=F.Arms[K]->GetRelativeLocation();
+        Shoulder.Z=F.ShoulderRest+.42*(1.-F.Blend)*FMath::Sin(F.BreathPhase+I*.71);
+        F.Arms[K]->SetRelativeLocation(Shoulder);
         F.Knees[K]->SetRelativeRotation(R(Shin, 0, 0));
         double Length =
             36 * FMath::Cos(FMath::DegreesToRadians(Thigh)) + 46 * FMath::Cos(FMath::DegreesToRadians(Thigh + Shin));
@@ -880,9 +905,21 @@ void ApplyMotion(FContender &F, int I, double Speed, float Dt, V Aim)
     F.SkinArms();
     double Z = FMath::Max(-9., Drop - 82) + Channel(8) * .31;
     F.Body->SetActorLocationAndRotation(F.P + V(0, 0, Z),
-                                        R(0, Aim.Rotation().Yaw + Channel(10) * .6, Channel(9) * .16));
+                                        R(-2.6*F.ForwardWeight*F.Blend,Aim.Rotation().Yaw+Channel(10)*.6,
+                                          Channel(9)*.16-1.6*F.SideWeight*F.Blend));
 }
 } // namespace
+#if WITH_EDITOR
+namespace
+{
+    struct FStudyFrame
+    {
+        bool Enabled=false;
+        double Smile=0.,Brow=0.,Jaw=0.,Lid=0.;
+    };
+    FStudyFrame StudyFrame;
+}
+#endif
 void AWardHUD::AnimateFace(int I, const FRotator* Probe)
 {
     auto &F = People[I];
@@ -907,10 +944,20 @@ void AWardHUD::AnimateFace(int I, const FRotator* Probe)
         Rig = MakeShared<FWardRig>(F.Portrait);
     if (!F.Fitted)
     {
+        Rig->PrepareMouth(F);
         for (auto &Ref : F.BindPose)
             Ref = Rig->FitRest(Ref);
         F.Fitted = true;
     }
+#if WITH_EDITOR
+    if(StudyFrame.Enabled){
+        Squint=StudyFrame.Lid;
+        Smile=StudyFrame.Smile/.59;
+        Jaw=StudyFrame.Jaw/.47;
+        BrowLift=StudyFrame.Brow;
+        Hurt=Exert=0;
+    }
+#endif
     bool Solved =
         Rig->Solve(F, Pose, Squint, BrowLift - .54 * Exert, Smile * .59, Jaw * .47, Hurt, I == 0 && !CaptureOff);
     if (!Solved)
@@ -954,7 +1001,7 @@ void AWardHUD::AnimateFace(int I, const FRotator* Probe)
     {
         int N = F.EyeIndices[K];
         // Preserve the iris under the closing lid even on extreme blink input.
-        const double Close=FMath::SmoothStep(.65,1.,double(F.Lid));
+        const double Close=FMath::SmoothStep(.65,1.,double(F.Lids[F.BindPose[N].X>0?0:1]));
         Globes.Add(F.EyeCenters[K] + Look.RotateVector(Pose[N] - F.EyeCenters[K]) - V(.12*Close,0,0));
         Glints.Add(Look.RotateVector(F.EyeNormals[K]));
     }
@@ -1020,7 +1067,7 @@ void AWardHUD::Make(int I, int Job)
         Scale *= .975;
     if (F.Portrait == 4)
         Scale *= 1.018;
-    F.Walk = I * 7.05f;
+    F.Walk = I * 7.05f / UE_ARRAY_COUNT(WalkCycle);
     F.Head = Joint(A, BodyRoot, V(0, 0, 1036 * Scale));
     bool Ready = FitFace(F, Scale);
     AnatomySection(A, BodyRoot, Job, F.Portrait, 0, Ready ? 200 : 0, 800, V::ZeroVector, Scale, Ready?&F:nullptr);
@@ -1031,6 +1078,7 @@ void AWardHUD::Make(int I, int Job)
         V Elbow = V(0, SignSide * 172, 1231 - 443) * Scale;
         V Hip = V(0, SignSide * 62, 1231 - 654) * Scale;
         V Knee = V(0, SignSide * 77, 1231 - 905) * Scale;
+        F.ShoulderRest=Shoulder.Z;
         F.Arms[K] = Joint(A, BodyRoot, Shoulder);
         F.Elbows[K] = Joint(A, F.Arms[K], Elbow - Shoulder);
         F.Legs[K] = Joint(A, BodyRoot, Hip);
@@ -1432,7 +1480,7 @@ void AWardHUD::Play(float Dt)
             PopSound(this, 320, 55, .13f);
         }
         if (!Series)
-            ApplyMotion(F, I, FMath::Min(Speed, V::Dist2D(Previous, F.P) / FMath::Max(.0001f, Dt)), Dt, Aim);
+            ApplyMotion(F, I, FMath::Min(Speed, V::Dist2D(Previous, F.P) / FMath::Max(.0001f, Dt)), Dt, Aim, F.P-Previous);
     }
     for (int N = Shots.Num() - 1; N >= 0; N--)
     {
@@ -1866,6 +1914,131 @@ void AWardHUD::DrawHUD()
         SeriesStep();
         return;
     }
+#if WITH_EDITOR
+    if(FParse::Param(FCommandLine::Get(),TEXT("WardGait"))){
+        static int Sample=0;
+        static FString Record=TEXT("Rate,Frame,Seconds,PositionCm,SpeedCmSec,Phase,WalkWeight,RunWeight,LegGapCm,Foot0Z,Foot1Z\n");
+        Test=true;
+        const int Rate=FParse::Param(FCommandLine::Get(),TEXT("WardSixty"))?60:30;
+        const float Delta=1.f/Rate;
+        const double T=double(Sample)/Rate;
+        if(Sample==0){
+            Lead=3;
+            BeginRound(0);
+            Dividers->SetActorHiddenInGame(true);
+            Ceiling->SetActorHiddenInGame(true);
+            for(int K=1;K<6;K++)People[K].Body->SetActorHiddenInGame(true);
+            People[0].P=V(0,-142,0);
+        }
+        if(Sample>=6*Rate){
+            FFileHelper::SaveStringToFile(Record,*(FPaths::ProjectSavedDir()/TEXT("Gait.csv")));
+            PlayerOwner->ConsoleCommand(TEXT("quit"));return;
+        }
+        auto& F=People[0];
+        double Speed=T<.8?0.:T<2.?155.+(T-.8)*135:T<3.4?-185.:T<4.25?170.:T<5.1?-170.:0.;
+        V Aim=T<3.4?V::RightVector:-V::ForwardVector;
+        V Travel(0,Speed*Delta,0);
+        Time+=Delta;
+        F.P+=Travel;
+        ApplyMotion(F,0,FMath::Abs(Speed),Delta,Aim,Travel);
+        F.LastFace=-1;AnimateFace(0);
+        const auto Foot=[&](int K){
+            return F.Knees[K]->GetComponentTransform().TransformPosition(V(0,0,-46));
+        };
+        V A=Foot(0),B=Foot(1);
+        const auto Inverse=F.Body->GetActorTransform().Inverse();
+        const double Gap=Inverse.TransformPosition(A).Y-Inverse.TransformPosition(B).Y;
+        Record+=FString::Printf(TEXT("%d,%d,%.4f,%.4f,%.2f,%.7f,%.6f,%.6f,%.5f,%.4f,%.4f\n"),Rate,
+            Sample,T,F.P.Y,Speed,F.Walk,F.Blend,F.RunWeight,Gap,A.Z,B.Z);
+        Cam->GetCameraComponent()->SetFieldOfView(55);
+        Cam->SetActorLocationAndRotation(V(-465,0,184),R(-12,0,0));
+        for(int Y=-200;Y<=200;Y+=25){
+            V Begin=Project(V(-42,Y,1)),End=Project(V(Y%100==0?46:12,Y,1));
+            if(Begin.Z>0&&End.Z>0)DrawLine(Begin.X,Begin.Y,End.X,End.Y,FLinearColor(.3f,1.f,.85f,.64f),2);
+        }
+        DrawText(FString::Printf(TEXT("%d FPS    %.2f s    25 cm"),Rate,T),FLinearColor::White,28,24,GEngine->GetLargeFont(),1.14f);
+        if(Sample>=3)
+            FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Step%d.png"),Sample),true,false);
+        Sample++;
+        return;
+    }
+    // Use the real wardrobe, lighting, rig and pose update. Inject only the
+    // facial input and camera for repeatable comparisons in the editor.
+    if(FParse::Param(FCommandLine::Get(),TEXT("WardStudy"))){
+        static int Frame=0;
+        static FString Timing=TEXT("Frame,Style,View,Smile,Brow,Jaw,Lid,PoseAndMeshMs\n");
+        Test=true;
+        if(Frame==0){
+            Lead=3;
+            BeginRound(1);
+            Dividers->SetActorHiddenInGame(true);
+            Ceiling->SetActorHiddenInGame(true);
+        }
+        if(Frame>0 && GShaderCompilingManager && GShaderCompilingManager->IsCompiling())return;
+        const int Shot=Frame/30;
+        const bool Clinic=Shot>=18;
+        const bool Sequence=Shot>=36;
+        const int PersonId=Sequence?(Frame-1080)/40:Shot/3%6;
+        if(PersonId>=6){
+            StudyFrame=FStudyFrame{};
+            FFileHelper::SaveStringToFile(Timing,*(FPaths::ProjectSavedDir()/TEXT("ExpressionTiming.csv")));
+            PlayerOwner->ConsoleCommand(TEXT("quit"));
+            return;
+        }
+        StudyFrame=FStudyFrame{};
+        StudyFrame.Enabled=true;
+        if(!Sequence){
+            StudyFrame.Smile=Shot%3==1?.76:0.;
+            StudyFrame.Brow=Shot%3==2?.85:0.;
+            StudyFrame.Jaw=Shot%3==2?.68:.025;
+            StudyFrame.Lid=Shot%3==1?.24:Shot%3==2?0.:.17;
+        }else{
+            double Clock=(Frame-1080)%40;
+            StudyFrame.Lid=.17+.83*FMath::Max(0.,1.-FMath::Abs(Clock-12.)/5.);
+            StudyFrame.Jaw=.025+.69*FMath::Max(0.,1.-FMath::Abs(Clock-27.)/10.);
+            StudyFrame.Smile=.55*FMath::Max(0.,1.-FMath::Abs(Clock-21.)/14.);
+        }
+        Time+=1.f/30;
+        Dividers->SetActorHiddenInGame(!Clinic||Sequence);
+        for(int I=0;I<6;++I){
+            auto& Actor=People[I];
+            const bool Active=Actor.Portrait==PersonId;
+            Actor.Body->SetActorHiddenInGame(!Active);
+            if(!Active)continue;
+            Actor.Body->SetActorLocationAndRotation(Clinic&&!Sequence?V(35,946,0):V(460,0,0),
+                                                    R(0,Sequence?166.:180.,0));
+            R Pose=R::ZeroRotator;
+            Actor.LastFace=-1;
+            const double Start=FPlatformTime::Seconds();
+            AnimateFace(I,&Pose);
+            const double Elapsed=1000.*(FPlatformTime::Seconds()-Start);
+            Timing+=FString::Printf(TEXT("%d,%d,%d,%.4f,%.4f,%.4f,%.4f,%.5f\n"),
+                Frame,PersonId,Sequence?2:Clinic?1:0,Actor.Grin,Actor.Brow,StudyFrame.Jaw,Actor.Lid,Elapsed);
+            V Center=Actor.Head->GetComponentLocation()+V(-3,0,11.5);
+            Cam->GetCameraComponent()->SetFieldOfView(18);
+            Cam->SetActorLocationAndRotation(Center-V(184,0,0),R::ZeroRotator);
+        }
+        if(Sequence)
+            FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Blink%d.png"),Frame-1080),true,false);
+        else if(Frame%30==26)
+            FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Study%d.png"),Shot),true,false);
+        if(Frame==550){
+            FString Measures=TEXT("Sample,Style,SolveMs\n");
+            for(int Repeat=0;Repeat<64;Repeat++)for(int I=0;I<6;I++){
+                auto& Actor=People[I];
+                auto& Rig=Rigs[Actor.Portrait];
+                TArray<V> Positions=Actor.Neutral;
+                const double Start=FPlatformTime::Seconds();
+                const bool Solved=Rig&&Rig->Solve(Actor,Positions,.2f,.5f,.35f,.36f,0,false);
+                const double Ms=1000.*(FPlatformTime::Seconds()-Start);
+                if(Solved)Measures+=FString::Printf(TEXT("%d,%d,%.6f\n"),Repeat,Actor.Portrait,Ms);
+            }
+            FFileHelper::SaveStringToFile(Measures,*(FPaths::ProjectSavedDir()/TEXT("RigTiming.csv")));
+        }
+        Frame++;
+        return;
+    }
+#endif
     if(FParse::Param(FCommandLine::Get(),TEXT("WardPortrait"))){
         static int Frame=0;
         Test=true;

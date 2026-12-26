@@ -383,6 +383,7 @@ void AWardHUD::RecordQA(){
     bool MorphOK=true;
     FString Measurements=TEXT("Style,Expression,ChangedVertices,PeakDeltaCm\n");
     Fresh(0);
+    for(int K=0;K<6;K++)AnimateFace(K);
     for(auto& Person:People){
         const int Style=Person.Portrait;
         auto& Rig=Rigs[Style];
@@ -441,6 +442,77 @@ void AWardHUD::RecordQA(){
     }
     FFileHelper::SaveStringToFile(SurfaceReport,*(FPaths::ProjectSavedDir()/TEXT("Collar.csv")));
     Check(TEXT("CollarContinuity"),Matching);
+    bool Winks=true,TongueFollows=true,Contact=true,NoSlip=true,Reverse=true,SideStep=true,Gradual=true,Lean=true,Breath=true;
+    FString MotionReport=TEXT("Style,TongueVertices,AvgMouthTravelCm,IdleShoulderCm,MinLegSeparationCm,MaxRunningBlendStep\n");
+    for(int PersonIndex=0;PersonIndex<6;++PersonIndex){
+        auto& Subject=People[PersonIndex];
+        auto& Solver=Rigs[Subject.Portrait];
+        if(!Solver||!Subject.Skin){Winks=TongueFollows=Contact=false; continue;}
+        TArray<V> Relax=Subject.Neutral,Opened=Subject.Neutral;
+        TongueFollows&=Solver->Solve(Subject,Relax,0,0,0,0,0,false);
+        TongueFollows&=Solver->Solve(Subject,Opened,0,0,0,.74f,0,false);
+        double Sum=0;
+        for(int Vtx:Subject.TongueVertices){
+            Sum+=V::Dist(Opened[Vtx],Relax[Vtx]);
+            TongueFollows&=Subject.DepthUV[Vtx].Y<0;
+        }
+        const double Mean=Sum/FMath::Max(1,Subject.TongueVertices.Num());
+        TongueFollows&=Mean>.02 && Mean<4.5;
+        for(int EyeIndex=0;EyeIndex<2;EyeIndex++){
+            float Controls[21]{};
+            Controls[1+10*EyeIndex]=1.f;
+            TArray<V> Wink=Subject.Neutral;
+            Winks&=Solver->Solve(Subject,Wink,0,0,0,0,0,false,true,Controls);
+            Winks&=Subject.Lids[EyeIndex]==1 && Subject.Lids[1-EyeIndex]==0;
+            double Shift[2]{};
+            for(int n=0;n<Relax.Num();++n){
+                const V Q=Subject.BindPose[n];
+                if(FMath::Abs(Q.Z-160.7)<1.3 && FMath::Abs(FMath::Abs(Q.X)-3.2)<1.65 && Q.Y>10)
+                    Shift[Q.X>0?0:1]+=V::Dist(Relax[n],Wink[n]);
+            }
+            Winks&=Shift[EyeIndex]>Shift[1-EyeIndex]+.01;
+        }
+        const V Facing(1,0,0);
+        double High=-1.e6,Low=1.e6,MinGap=1.e6,MaxMix=0;
+        Subject.Fire=0;
+        Subject.Blend=Subject.RunWeight=0;
+        for(int Tick=0;Tick<50;Tick++){
+            ApplyMotion(Subject,PersonIndex,0,.05f,Facing,V::ZeroVector);
+            const double Y=Subject.Arms[0]->GetRelativeLocation().Z;
+            Low=FMath::Min(Low,Y); High=FMath::Max(High,Y);
+        }
+        Breath&=High-Low>.35&&High-Low<.86;
+        for(int Tick=0;Tick<154;Tick++){
+            V Direction=Tick<25?Facing:Tick<50?-Facing:Tick<97?V(0,1,0):Tick<132?V(1,-1,0):V::ZeroVector;
+            const float Before=Subject.Walk,OldMix=Subject.RunWeight;
+            ApplyMotion(Subject,PersonIndex,Direction.IsNearlyZero()?0.:385.,1.f/30,Facing,Direction);
+            MaxMix=FMath::Max(MaxMix,FMath::Abs(double(Subject.RunWeight-OldMix)));
+            if(Tick==19)Lean&=Subject.Body->GetActorRotation().Pitch < -1.;
+            if(Tick==48)Reverse&=Subject.ForwardWeight<-.96f&&FMath::Frac(Subject.Walk-Before+1.f)>.8;
+            if(Tick==90)SideStep&=Subject.SideWeight>.97f;
+            if(Tick>131)NoSlip&=FMath::Abs(Before-Subject.Walk)<1.e-5;
+            V Feet[2];
+            for(int Foot=0;Foot<2;Foot++){
+                V Floor=Subject.Knees[Foot]->GetComponentTransform().TransformPosition(V(0,0,-46));
+                Feet[Foot]=Subject.Body->GetActorTransform().InverseTransformPosition(Floor);
+            }
+            MinGap=FMath::Min(MinGap,Feet[0].Y-Feet[1].Y);
+        }
+        Gradual&=MaxMix<.28&&MaxMix>.1;
+        Contact&=MinGap>1.;
+        MotionReport+=FString::Printf(TEXT("%d,%d,%.5f,%.4f,%.5f,%.4f\n"),
+            Subject.Portrait,Subject.TongueVertices.Num(),Mean,High-Low,MinGap,MaxMix);
+    }
+    FFileHelper::SaveStringToFile(MotionReport,*(FPaths::ProjectSavedDir()/TEXT("Motion.csv")));
+    Check(TEXT("WinkSides"),Winks);
+    Check(TEXT("TongueJaw"),TongueFollows);
+    Check(TEXT("IdleBreath"),Breath);
+    Check(TEXT("WallStop"),NoSlip);
+    Check(TEXT("FootSeparation"),Contact);
+    Check(TEXT("ReverseStride"),Reverse);
+    Check(TEXT("SideStep"),SideStep);
+    Check(TEXT("GaitBlend"),Gradual);
+    Check(TEXT("StartLean"),Lean);
     bool NeckOK=true;
     FString Seam=TEXT("Style,Motion,UniqueRim,PeakGapCm,Frame,NormalError\n");
     const R Poses[]={R(0,60,0),R(28,0,0),R(-34,0,0),R(6,8,5),R(18,42,15),R(-25,17,9),R(34,10,25)};
@@ -494,7 +566,7 @@ void AWardHUD::RecordQA(){
         EyeOK&=P.EyeIndices.Num()==444&&P.Skin->GetMaterial(1)&&P.Skin->GetMaterial(1)->GetName()==TEXT("M_WardEye");
         int Teeth=0,Gums=0;
         for(const auto& UV:P.DepthUV){Teeth+=UV.Y>0;Gums+=UV.Y<0;}
-        Regions&=Teeth>=220&&Gums>=1500&&P.DepthUV.Num()==P.Neutral.Num();
+        Regions&=Teeth==1503&&Gums==297&&P.TongueVertices.Num()==135&&P.DepthUV.Num()==P.Neutral.Num();
     }
     Check(TEXT("RigBindings"),Bindings);
     Check(TEXT("SurfaceParams"),Surfaces);
