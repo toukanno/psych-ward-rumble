@@ -25,7 +25,8 @@ REAL = (SCANS + ["M_" + name for name in SCANS] + PROFILES +
         ["WardDNA", "M_Cornea_V2", "MisakiBob_V2", "Hair6_V2", "WardWear", "T_SkinMicroNormal",
          "T_Iris001_01_D", "T_EyeSclera_D"] +
         ["M_WardInstancedV1", "M_WardGlassV1", "M_WardDropletV2", "M_WardCurtainV1", "M_WardWearV1"] +
-        [f"M_Neck{i}" for i in range(3)] + [f"Hair{i}_V2" for i in range(5)] +
+        [f"M_Neck{i}" for i in range(3)] + [f"M_WardCollarV2_{i}" for i in range(3)] +
+        [f"Hair{i}_V2" for i in range(5)] +
         [f"M_Fibre{i}_V2" for i in range(6)] + AssetAudit.FACE_MATERIALS + AssetAudit.FALLBACK_MATERIALS)
 GENERATORS = {"Surfaces.py", "Head.py", "Portrait.py", "Women.py", "Atmosphere.py", "WearTexture.py",
               "BakeFaces.py", "Expressions.py", "WardHair.inl", "WardHairProfile.h", "WardGroomBinding.h",

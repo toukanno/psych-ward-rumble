@@ -52,6 +52,9 @@ def find_engine(project=PROJECT, env=None):
         except (OSError, ValueError, KeyError, TypeError):
             pass
         paths.append(str(Path(env.get("ProgramFiles", "C:/Program Files")) / "Epic Games" / f"UE_{desired}"))
+        # The new Epic launcher also offers a per-user install outside Program Files.
+        if env.get("USERPROFILE"):
+            paths.append(str(Path(env["USERPROFILE"]) / "Epic Games" / f"UE_{desired}"))
         if os.name == 'nt' and env is os.environ:
             paths.extend(str(Path(base) / f"UE_{desired}") for base in
                          ("D:/Epic Games", "D:/Program Files/Epic Games", "D:/"))

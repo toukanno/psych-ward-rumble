@@ -82,7 +82,7 @@ struct FWardSurface
     TArray<FVector> Vertices, Normals;
     TArray<FLinearColor> Tint;
     TArray<FVector2D> UV, BlendUV, FrontUV, SideUV;
-    UMaterialInterface *PortraitMaterial=nullptr;
+    UMaterialInterface *BlendMaterial=nullptr;
     TArray<int32> Indices;
     void Row(int Width)
     {
@@ -97,12 +97,12 @@ struct FWardSurface
         auto Mesh = NewObject<UProceduralMeshComponent>(Owner);
         Mesh->SetupAttachment(Parent);
         Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        // 予備モデルだけ表裏の写真を2回サンプルする。未生成の旧環境でも従来素材に戻せる。
-        if (PortraitMaterial)
+        // 顔一体型とリグ付きの胴は表裏の写真を別のUVでサンプルする。
+        if (BlendMaterial)
         {
             Mesh->CreateMeshSection_LinearColor(0,Vertices,Indices,Normals,UV,BlendUV,FrontUV,SideUV,Tint,
                                                 TArray<FProcMeshTangent>(),false,false);
-            Mesh->SetMaterial(0,PortraitMaterial);
+            Mesh->SetMaterial(0,BlendMaterial);
         }
         else
         {
@@ -138,14 +138,20 @@ FVector2D WardBackUV(int ID,double Row,double Side)
     return {Sample.U,Sample.V};
 }
 #include "WardDetails.inl"
+// Both halves of the neck sample bare skin. The rear photo already shows the shirt here.
+double WardThroatU(int Job, double S)
+{
+    constexpr double Center[]={345.,343.,326.};
+    return Center[Job] - S * (Job == 2 ? 21. : 24.);
+}
 // Share collar shading between the torso and face rim.
 FLinearColor WardCollarTint(int Portrait, double Y, double S)
 {
-    double Shade = 1. - FMath::SmoothStep(190., 232., Y);
+    double Shade = 1. - FMath::SmoothStep(191., 246., Y);
     double CenterSkin = 1. - FMath::SmoothStep(.35, .91, FMath::Abs(S));
     double Chest = (1. - FMath::SmoothStep(221., 290., Y)) * CenterSkin;
-    double Dark = Portrait == 3 ? .37 : Portrait == 4 ? .20 : .10;
-    float Gain = (1. - Shade * .31) * (1. - Dark * FMath::Max(Shade, Chest));
+    double Dark = Portrait == 3 ? .37 : Portrait == 4 ? .20 : Portrait == 5 ? .025 : .10;
+    float Gain = (1. - Shade * .24) * (1. - Dark * FMath::Max(Shade, Chest));
     double Wear = 1. - .022 * FMath::SmoothStep(315., 500., Y) *
                               (.5 + .5 * FMath::Sin(Y * .043 + S * 13.));
     return FLinearColor(Gain * Wear, Gain * Wear * (1. - .06 * Shade), Gain * Wear * (1. - .05 * Shade), 1);
@@ -173,10 +179,12 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
             }
         }
     }
+    auto CollarMaterial = !Section && Lo == 200 ? LoadObject<UMaterialInterface>(nullptr,
+        *FString::Printf(TEXT("/Game/Real/M_WardCollarV2_%d.M_WardCollarV2_%d"),Job,Job)) : nullptr;
     for (int Back = 0; Back <= 1; Back++)
     {
         FWardSurface Surface;
-        Surface.PortraitMaterial=PortraitMaterial;
+        Surface.BlendMaterial=CollarMaterial ? CollarMaterial : PortraitMaterial;
         for (std::size_t Slice = 0; Slice < UE_ARRAY_COUNT(Anatomy); ++Slice)
         {
             const auto &Row = Anatomy[Slice];
@@ -207,14 +215,31 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
             }
             else
                 Depth = WardBody::WristDepth(Y, Width);
-            if (!Section && Lo > 0 && Y < 236)
+            double ScanFit=0., PhotoRadius=Width;
+            if (!Section && Lo > 0 && Y < 300)
             {
-                // 接合部50点から鎖骨の高さまで徐々に原画の肩幅・奥行きに戻す。
-                double T = FMath::SmoothStep(200., 236., Y);
-                Middle *= T;
-                Width = FMath::Lerp(Portrait == 3 ? 32. : 28., Width, T);
-                Depth = FMath::Lerp(30., Depth, T);
-                Shift = -6 * (1 - T);
+                // The scan includes the upper arms through row 265, then drops them in one step.
+                // Fit the shoulder cap separately so neither the silhouette nor its normals jump.
+                const auto Rim=WardBody::CollarFor(Portrait);
+                const double Chest=FMath::SmoothStep(200.,280.,Y);
+                const double Shoulder=FMath::SmoothStep(200.,251.,Y);
+                const double Torso=FMath::SmoothStep(273.,300.,Y);
+                const double Cap=FMath::Lerp(Job==2?134.:121.,Job==2?125.:110.,FMath::SmoothStep(245.,294.,Y));
+                Middle *= Torso;
+                Width = FMath::Lerp(FMath::Lerp(Rim.Width,Cap,Shoulder),Width,Torso);
+                Depth = FMath::Lerp(FMath::Lerp(Rim.Depth,Job==2?87.:81.,Chest),Depth,Torso);
+                Shift = -6 * (1 - Chest);
+                // Keep lapels, stripes and stethoscope continuous across the arm cutout.
+                PhotoRadius=Width;
+                ScanFit=FMath::SmoothStep(223.,247.,Y)*(1.-Torso);
+            }
+            if ((Section==1 || Section==2) && Y<260.)
+            {
+                // Tuck the flat top of each sleeve inside the rounded shoulder.
+                const double Top=1.-FMath::SmoothStep(241.,260.,Y);
+                Middle*=1.-.055*Top;
+                Width*=1.-.36*Top;
+                Depth*=1.-.22*Top;
             }
             double Breadth=Section ? WardBody::Select(WardBody::Breadths,Portrait) :
                                      WardBody::TorsoBreadth(Portrait,Y);
@@ -267,6 +292,16 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                         const float ChestMix = float(FMath::SmoothStep(170., 198., Y));
                         BaseTint = FLinearColor::White * (1.f - ChestMix) + BaseTint * ChestMix;
                     }
+                    if (CollarMaterial)
+                    {
+                        // Use both islands in the same order on either side of the torso seam.
+                        // At the joint only the front skin sample contributes, as on the head.
+                        const double Rear=(1.-FMath::SmoothStep(-.42,.42,C))*FMath::SmoothStep(200.,216.,Y);
+                        BaseTint.A=float(Rear);
+                        const double RearU=.5*(Row[5]+Row[6])+S*(.5*(Row[6]-Row[5])-6.);
+                        const double Center=Job==2?924.:Job==1?911.:907.;
+                        Surface.BlendUV.Add({FMath::Lerp(RearU,Center+S*(PhotoRadius-6.),ScanFit)/1254.,(Y+.5)/1254.});
+                    }
                     if (PortraitMaterial)
                     {
                         // UV自体は補間せず、反対面の同じ行で採った色を側面だけ混ぜる。
@@ -304,8 +339,14 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                 }
                 double Up = !Section && Y < 78 ? (78 - Y) / 47. : 0.;
                 Surface.Normals.Add(V(C, S * Depth / FMath::Max(1., Width), Up).GetSafeNormal());
-                Surface.UV.Add({((U0+U1)*.5+(Back ? TextureSide : -TextureSide)*(U1-U0)*.5)/1254.,
-                                (Y + .5) / 1254.});
+                double PhotoU=(U0+U1)*.5+(Back ? TextureSide : -TextureSide)*(U1-U0)*.5;
+                if (CollarMaterial)
+                {
+                    const double Front=FMath::Lerp(.5*(Row[3]+Row[4])-S*(.5*(Row[4]-Row[3])-6.),
+                                                    WardBody::Center(Job)-S*(PhotoRadius-6.),ScanFit);
+                    PhotoU=FMath::Lerp(WardThroatU(Job,S),Front,FMath::SmoothStep(200.,216.,Y));
+                }
+                Surface.UV.Add({PhotoU/1254., (Y + .5) / 1254.});
             }
             Surface.Row(Cols + 1);
         }
@@ -320,8 +361,8 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                 int Index = Row * Ring + Col;
                 V Across = Surface.Vertices[Row * Ring + FMath::Min(Col + 1, Cols)] -
                            Surface.Vertices[Row * Ring + FMath::Max(Col - 1, 0)];
-                // 頭を含む予備モデルの両端で、前後から同じ接線を使う。
-                if (!Section && !Lo && (Col==0 || Col==Cols))
+                // Share the side tangent on both halves.
+                if (!Section && (Col==0 || Col==Cols))
                     Across=V((Col==0)!=(Back!=0) ? 1. : -1.,0.,0.);
                 V Along = Surface.Vertices[FMath::Min(Row + 1, Rows - 1) * Ring + Col] -
                           Surface.Vertices[FMath::Max(Row - 1, 0) * Ring + Col];
@@ -355,7 +396,12 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                     Surface.SideUV.Add(FVector2D(Surface.SideUV[At]));
                     Surface.Tint.Add(FLinearColor(Surface.Tint[At]));
                 }
-                else Surface.Tint.Add(FLinearColor::White);
+                else
+                {
+                    if (CollarMaterial)
+                        Surface.BlendUV.Add(FVector2D(Surface.BlendUV[Offset+Cols/2]));
+                    Surface.Tint.Add(FLinearColor(1,1,1,CollarMaterial ? float(Back) : 1.f));
+                }
             }
             for (int I = 0; I < Cols; I++)
             {
@@ -709,7 +755,7 @@ void AWardHUD::Build()
             {
                 V Start = FMath::Lerp(A, D, double(Weather.FRandRange(.04f, .96f))) + Normal * 1.2;
                 float Phase = Weather.FRandRange(0.f, 1.f);
-                RainDrops.Add({Start, Normal.Rotation(), Phase, Weather.FRandRange(.11f, .31f)});
+                RainDrops.Add({Start, Normal.Rotation(), Phase, static_cast<float>(Weather.FRandRange(.11f, .31f))});
                 RainMesh->AddInstance(FTransform(Normal.Rotation(), Start + V(0, 0, 320 * Phase), V(.008, .014, .035)));
             }
         }
@@ -1015,12 +1061,7 @@ bool FitFace(FContender &F, double Scale)
     TMap<int, int> Loop;
     for (int K = 0; K < 50; K++)
         Loop.Add(Rim[K], (K + 12) % 50);
-    const int *Collar = nullptr;
-    for (const auto &Row : Anatomy)
-        if (Row[0] == F.Job && !Row[1] && Row[2] == 200)
-            Collar = Row;
-    if (!Collar)
-        return false;
+    const auto Base=WardBody::CollarFor(ID);
     // The portrait defines the face; the actual job defines the torso scan.
     auto SeamMaterial = LoadObject<UMaterialInterface>(
         nullptr, *FString::Printf(TEXT("/Game/Real/M_WardFaceSeamV4_%d.M_WardFaceSeamV4_%d"), ID, ID));
@@ -1087,9 +1128,9 @@ bool FitFace(FContender &F, double Scale)
                 EyeTris.Add(J);
                 EyeSeen.Add(N, J);
                 F.EyeNormals.Add(Norm);
-                double Radius = ID == 3 ? .50 : ID == 1 ? .54 : .525;
+                double Radius = ID == 3 ? .585 : ID == 1 ? .61 : .60;
                 double D = FMath::Sqrt(Delta.X * Delta.X + Delta.Z * Delta.Z);
-                F.IrisUV.Add({.5 - Delta.X / (2. * Radius), .5 - Delta.Z / (2. * Radius)});
+                F.IrisUV.Add({.5 - Delta.X / (2. * Radius), .5 - (Delta.Z - .035) / (2. * Radius)});
                 F.WhiteUV.Add({.5 - Delta.X * .28, .5 - Delta.Z * .28});
                 double White = FMath::SmoothStep(Radius - .115, Radius + .08, D);
                 float G = FMath::Lerp(ID == 3 ? .75 : .53, .65, White) *
@@ -1121,22 +1162,18 @@ bool FitFace(FContender &F, double Scale)
             if (Locked)
             {
                 A = PI * (Loop[N] / 25. - .5);
-                P = V(30 * FMath::Cos(A) - 6, (ID == 3 ? 32. : 28.) * FMath::Sin(A), -NeckFit.Pivot) * .145;
+                P = V(Base.Depth * FMath::Cos(A) - 6, Base.Width * FMath::Sin(A), -NeckFit.Pivot) * .145;
             }
             double C = FMath::Cos(A), S = FMath::Sin(A);
             // Keep both sides of each triangle inside the same photograph.
-            double L = Collar[Back ? 5 : 3], H = Collar[Back ? 6 : 4];
             double Mix = Locked ? 1. : 1. - FMath::SmoothStep(147.7, 151.4, Z);
             Mix *= Locked ? 1. : 1. - FMath::SmoothStep(5.8, 9.8, Q.Y);
-            double SampleWidth = (H - L) * .5 - FMath::Min(6., (H - L) * .32);
-            F.CollarUV.Add(
-                {((H + L) * .5 + (Back ? S : -S) * SampleWidth * FMath::Lerp(.5, 1., double(Locked))) / 1254.,
-                 200.5 / 1254.});
+            F.CollarUV.Add({WardThroatU(F.Job,S)/1254.,200.5/1254.});
             if (!Locked)
             {
                 double Taper = (1. - FMath::SmoothStep(147., 151.3, Z)) * (1. - FMath::SmoothStep(5.2, 8., Q.Y));
-                P.Y = FMath::Lerp(P.Y, (ID == 3 ? 4.5 : 3.96) * NeckFit.Thickness * S, Taper);
-                P.X = FMath::Lerp(P.X, 4.1 * NeckFit.Thickness * C - .96, Taper);
+                P.Y = FMath::Lerp(P.Y, Base.Width * .139 * NeckFit.Thickness * S, Taper);
+                P.X = FMath::Lerp(P.X, Base.Depth * .139 * NeckFit.Thickness * C - .96, Taper);
                 P.Z += NeckFit.LocalZ(Z, Q.Y);
                 P.X += WardBody::NeckRelief(Z,Q.Y,Side);
                 if (Study && N<5999) P.X += WardOrbits::LipProjection(Side,Q.Y,Z);
@@ -1230,7 +1267,7 @@ bool FitFace(FContender &F, double Scale)
             Indices.Add(Index);
             auto Radial = V(Depth, Lateral * 1.34, (Z - 160) * .72).GetSafeNormal();
             F.Normal.Add(
-                FMath::Lerp(Radial, V(C, S * 30 / (ID == 3 ? 32. : 28.), 0).GetSafeNormal(), Mix).GetSafeNormal());
+                FMath::Lerp(Radial, V(C, S * Base.Depth / Base.Width, 0).GetSafeNormal(), Mix).GetSafeNormal());
             double Eye = FMath::Exp(-FMath::Square((FMath::Abs(Side) - 3.15) / 1.94)) * Face;
             double Brow = Eye * FMath::Exp(-FMath::Square((Z - 162.6) / 1.16));
             double Lip =
@@ -2629,7 +2666,7 @@ void AWardHUD::Show()
         Label(Here < 0 ? FString(RoundArena?TEXT("談話室"):TEXT("中央ホール")) : FString::Printf(TEXT("%d号室"), 301 + Here), .87, .92, .9,
               Amber);
     }
-    if (User.Wait > 0)
+    if (ShowRespawn())
     {
         Label(FString::Printf(TEXT("復帰まで %.1f秒"), User.Wait), .5f, .43f, 1.5f);
         Label(FString::Printf(TEXT("復帰時の必殺技待ち %.1f秒"),FMath::Max(0.f,User.Power-User.Wait)),.5f,.49f,.83f,Amber);

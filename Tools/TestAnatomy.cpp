@@ -26,7 +26,8 @@ void checkSurface(const Section &mesh)
         assert(std::abs(mesh.Normals[i].Size()-1.)<1.e-6);
         {
             const auto &t=mesh.Tint[i];
-            assert((mesh.BlendUV.Num()?t.A>=0.f && t.A<=.5f:t.A==1.f) && t.R>0.f && t.R<=1.f && t.G>=0.f && t.G<=1.f && t.B>=0.f && t.B<=1.f);
+            const float maxBlend=mesh.FrontUV.Num()?.5f:1.f;
+            assert((mesh.BlendUV.Num()?t.A>=0.f && t.A<=maxBlend:t.A==1.f) && t.R>0.f && t.R<=1.f && t.G>=0.f && t.G<=1.f && t.B>=0.f && t.B<=1.f);
         }
     }
     for(int t=0;t<mesh.ProcIndexBuffer.Num();t+=3)
@@ -44,27 +45,22 @@ void checkRim(const Section &m,int job,int profile,int back)
 {
     const double scale=WardBody::BodyScale(profile);
     const auto neck=WardBody::FitNeck(Anatomy,profile);
-    const double width=profile==3?32.:28.;
-    const int *collar=nullptr;
-    for(const auto &r:Anatomy)
-        if(r[0]==job && r[1]==0 && r[2]==200)collar=r;
-    assert(collar);
-    const double l=collar[back?5:3],h=collar[back?6:4];
-    const double span=(h-l)*.5-std::min(6.,(h-l)*.32);
+    const auto rim=WardBody::CollarFor(profile);
     // 頭部から見た50点の閉路。左右の端を両面で検査、実メッシュの存在は仮定しない。
     for(int i=0;i<26;++i)
     {
         const int slot=(i+25*back)%50;
         const double angle=PI*(slot/25.-.5),c=std::cos(angle),s=std::sin(angle);
-        const V head=V(30.*c-6.,width*s,-neck.Pivot)*scale+V(0.,0.,neck.Height()*scale);
-        const V normal=V(c,s*30./width,0.).GetSafeNormal();
-        const FVector2D texture((.5*(l+h)+(back?s:-s)*span)/1254.,200.5/1254.);
+        const V head=V(rim.Depth*c-6.,rim.Width*s,-neck.Pivot)*scale+V(0.,0.,neck.Height()*scale);
+        const V normal=V(c,s*rim.Depth/rim.Width,0.).GetSafeNormal();
+        const FVector2D texture(WardThroatU(job,s)/1254.,200.5/1254.);
+        assert(texture.X*1254.>=(job==2?304.:318.) && texture.X*1254.<=370.);
         const auto color=WardCollarTint(profile,200.,s);
         separation=std::max(separation,(m.ProcVertexBuffer[i]-head).Size());
         lowestDot=std::min(lowestDot,V::DotProduct(normal,m.Normals[i]));
         assert(std::abs(m.UV[i].X-texture.X)<1.e-7 && std::abs(m.UV[i].Y-texture.Y)<1.e-7);
         assert(std::abs(m.Tint[i].R-color.R)<1.e-6 && std::abs(m.Tint[i].G-color.G)<1.e-6 &&
-               std::abs(m.Tint[i].B-color.B)<1.e-6 && m.Tint[i].A==color.A);
+               std::abs(m.Tint[i].B-color.B)<1.e-6 && m.Tint[i].A==0.f);
         ++ringChecks;
     }
 }
@@ -122,7 +118,17 @@ void run(int job,int profile)
             assert(mesh->Registered && mesh->NoCollision && mesh->Parent==&parent);
             assert(mesh->GetMaterial(0)!=nullptr && !mesh->GetProcMeshSection(1));
             auto *part=mesh->GetProcMeshSection(0);
-            assert(part && part->bSectionVisible && !part->BlendUV.Num() && !part->FrontUV.Num());
+            assert(mesh->GetMaterial(0)->Path.find("M_WardCollarV2_"+std::to_string(job)+".")!=std::string::npos);
+            assert(part && part->bSectionVisible && part->BlendUV.Num()==part->UV.Num() && !part->FrontUV.Num());
+            const auto &other=*actor.TorsoRimMeshes[1-back]->GetProcMeshSection(0);
+            for(int row=0;row+26<=part->UV.Num();row+=26)
+                for(int col:{0,25}){
+                    const int a=row+col,b=row+25-col;
+                    assert(std::abs(part->UV[a].X-other.UV[b].X)<1.e-7);
+                    assert(std::abs(part->BlendUV[a].X-other.BlendUV[b].X)<1.e-7);
+                    assert(std::abs(part->Tint[a].A-other.Tint[b].A)<1.e-6);
+                    assert(V::DotProduct(part->Normals[a],other.Normals[b])>.999999);
+                }
             assert(part->ProcIndexBuffer==(far?actor.TorsoFarIndices:nearIndices));
             if(far)assert(part->ProcIndexBuffer.Num()<nearIndices.Num());
             checkSurface(*part);

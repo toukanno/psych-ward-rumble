@@ -235,7 +235,8 @@ void AWardHUD::RecordQA(){
             if(Frame%30!=29)continue;
             Data+=FString::Printf(TEXT("%d,%d,%d,%d,%d,%d"),Frame,Mode,Points[0],Points[1],CallState,Shots.Num());
             for(const auto &P:People)Data+=FString::Printf(TEXT(",%d:%d:%d:%d:%d"),
-                FMath::RoundToInt(P.P.X*10),FMath::RoundToInt(P.P.Y*10),FMath::RoundToInt(P.HP*10),P.Target,
+                static_cast<int32>(FMath::RoundToInt(P.P.X*10)),static_cast<int32>(FMath::RoundToInt(P.P.Y*10)),
+                FMath::RoundToInt(P.HP*10),P.Target,
                 FMath::RoundToInt(P.Wait*100));
             Data+=TEXT("\n");
         }
@@ -349,7 +350,20 @@ void AWardHUD::RecordQA(){
     Check(TEXT("MatchLabel"),FString(WardOutcome(2,2))==TEXT("引き分け")&&FString(WardOutcome(7,6))==TEXT("勝利！")&&FString(WardOutcome(3,5))==TEXT("敗北"));
     Fresh(0);
     People[0].Wait=.002f;People[0].HP=0;Left=.001f;Play(.02f);
-    Check(TEXT("FinalRespawn"),Mode==2&&People[0].HP==0&&People[0].Wait>0);
+    Check(TEXT("FinalRespawn"),Mode==2&&People[0].HP==0&&People[0].Wait>0&&!ShowRespawn());
+    // Keep the standard clock and target. Delay attacks, then KO the player in the last second.
+    Fresh(0);
+    for(auto &P:People){P.Fire=95;P.Power=95;}
+    for(int Step=0;Step<356;++Step)AdvanceMatch(.25f);
+    Damage(3,0,120,V(0,-1,0));
+    const bool LastSecond=Mode==1&&FMath::Abs(Left-1.)<.001&&ShowRespawn();
+    for(int Step=0;Step<4;++Step)AdvanceMatch(.25f);
+    const bool TimedOut=Mode==2&&Left==0&&People[0].Wait>0&&!ShowRespawn();
+    AdvanceMatch(.25f);
+    Check(TEXT("FullTimeout"),LastSecond&&TimedOut&&Mode==2&&Points[0]==0&&Points[1]==1&&
+          FMath::Abs(RoundTime-90.f)<.005f);
+    Fresh(0);Points[1]=6;Damage(3,0,120,V(0,-1,0));
+    Check(TEXT("FinalScoreRespawn"),Mode==2&&Points[1]==7&&People[0].Wait>0&&!ShowRespawn());
     Fresh(0);
     People[0].Wait=.001f;People[0].Power=3;
     People[3].P=SpawnLane(0,false);People[4].P=People[3].P+V(100,0,0);

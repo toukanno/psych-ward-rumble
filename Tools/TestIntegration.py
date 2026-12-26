@@ -40,6 +40,10 @@ class Integration(unittest.TestCase):
             self.assertIn("M_WardFaceSeamV4_",text)
         for i in range(6):
             self.assertIn("M_WardFaceSeamV4_"+str(i),VerifyGraphics59.REAL)
+        for text in (game,build,(ROOT/"Tools/Surfaces.py").read_text(encoding="utf8")):
+            self.assertIn("M_WardCollarV2_",text)
+        for i in range(3):
+            self.assertIn("M_WardCollarV2_"+str(i),VerifyGraphics59.REAL)
         groom=(SOURCE/"WardHair.inl").read_text(encoding="utf8")
         updated={"M_Cornea_V2","MisakiBob_V2","Hair6_V2"}
         updated.update(f"Hair{i}_V2" for i in range(5))
