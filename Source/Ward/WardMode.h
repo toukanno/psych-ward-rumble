@@ -43,7 +43,9 @@ struct FContender
     TArray<uint32> TorsoNearIndices, TorsoFarIndices;
     bool ReducedTorso = false;
     double FaceScale = 1, BodyScale = .145;
-    TArray<FVector2D> FaceUV, CollarUV, Pores, FaceMasks; // UV3のXは歯、Yは頬と耳
+    bool ProfileUV = false;
+    // V4のUV2は横顔、UV3のXは歯、Yは横顔の混合率。V3以前のUV2は肌の微細な凹凸。
+    TArray<FVector2D> FaceUV, CollarUV, DetailUV, FaceMasks;
     TArray<FLinearColor> Complexion;
     TArray<int> EyeIndices;
     TArray<FVector> EyeNormals;

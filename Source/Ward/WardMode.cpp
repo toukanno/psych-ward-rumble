@@ -2,6 +2,7 @@
 #include "WardBodyData.h"
 #include "WardFinishes.h"
 #include "WardFaceLOD.h"
+#include "WardPortrait.h"
 #include "WardFaceStudy.h"
 #include "WardOrbits.h"
 #include "WardLens.h"
@@ -903,6 +904,29 @@ bool FitFace(FContender &F, double Scale)
             Collar = Row;
     if (!Collar)
         return false;
+    // The portrait defines the face; the actual job defines the torso scan.
+    auto SeamMaterial = LoadObject<UMaterialInterface>(
+        nullptr, *FString::Printf(TEXT("/Game/Real/M_WardFaceSeamV4_%d.M_WardFaceSeamV4_%d"), ID, ID));
+    const bool SkinPreview=FParse::Param(FCommandLine::Get(),TEXT("WardVisualQA")) &&
+                           FParse::Param(FCommandLine::Get(),TEXT("WardSkinSSSPreview"));
+    if(SkinPreview)
+        SeamMaterial=LoadObject<UMaterialInterface>(nullptr,*FString::Printf(
+            TEXT("/Game/Real/M_WardFaceSSSPreviewV4_%d.M_WardFaceSSSPreviewV4_%d"),ID,ID));
+    auto CollarScan = LoadObject<UTexture2D>(
+        nullptr, *FString::Printf(TEXT("/Game/Real/Scan%d.Scan%d"), F.Job, F.Job));
+    const bool CurrentFace = SeamMaterial != nullptr;
+    F.ProfileUV = CurrentFace && CollarScan;
+    if (!CurrentFace && !SkinPreview)
+        SeamMaterial = LoadObject<UMaterialInterface>(
+            nullptr, *FString::Printf(TEXT("/Game/Real/M_WardFaceSeamV3_%d.M_WardFaceSeamV3_%d"), ID, ID));
+    if (!SeamMaterial && !SkinPreview)
+        SeamMaterial = LoadObject<UMaterialInterface>(
+            nullptr, *FString::Printf(TEXT("/Game/Real/M_WardFaceSeamV2_%d.M_WardFaceSeamV2_%d"), ID, ID));
+    auto RimSlot = [&Loop](int N)
+    {
+        const int* Slot = Loop.Find(N);
+        return Slot ? *Slot : -1;
+    };
     F.Skin = NewObject<UProceduralMeshComponent>(F.Body);
     F.Skin->SetupAttachment(F.Head);
     F.Skin->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -914,7 +938,9 @@ bool FitFace(FContender &F, double Scale)
         const V Midpoint=(Source.Positions[Triangle.X]+Source.Positions[Triangle.Y]+Source.Positions[Triangle.Z])/3.;
         const double TempleBand=FMath::SmoothStep(4.6,6.,FMath::Abs(Midpoint.X))*
             FMath::SmoothStep(150.,153.,Midpoint.Z)*(1.-FMath::SmoothStep(159.,162.,Midpoint.Z));
-        const bool Back=Midpoint.Y<2.+2.7*TempleBand;
+        // 新版は真横を横顔だけで覆い、三角形の途中で写真が切り替わらないようにする。
+        const bool Back=WardPortrait::BackOfTriangle(RimSlot(Triangle.X),RimSlot(Triangle.Y),RimSlot(Triangle.Z),
+                                                    Midpoint.Y < (F.ProfileUV ? 2. : 2.+2.7*TempleBand));
         for (int N : {Triangle.X, Triangle.Z, Triangle.Y})
         {
             if (Globe)
@@ -935,7 +961,7 @@ bool FitFace(FContender &F, double Scale)
                 F.Muscles.Add(FVector4f(0, 0, 0, Q.Z));
                 F.FaceUV.Add({0, 0});
                 F.CollarUV.Add({0, 0});
-                F.Pores.Add({0, 0});
+                F.DetailUV.Add({0, 0});
                 F.Complexion.Add(FLinearColor::White);
                 F.FaceMasks.Add(FVector2D(0., 0.));
                 F.NeckAnchor.Add(0.f);
@@ -998,24 +1024,66 @@ bool FitFace(FContender &F, double Scale)
                 P.X += WardBody::NeckRelief(Z,Q.Y,Side);
                 if (Study && N<5999) P.X += WardOrbits::LipProjection(Side,Q.Y,Z);
             }
-            F.Pores.Add({.5 + Side * .055, (Z - 145.) * .043});
             FLinearColor CollarTint = WardCollarTint(ID, 200., S);
-            // 頬の側面と耳の境界では撮影素材の引き伸ばしを抑える。首の拘束は別に扱う。
-            const double Patch=Locked ? 0. : FMath::SmoothStep(4.2,6.,FMath::Abs(Side))*
-                FMath::SmoothStep(2.6,4.35,Q.Y)*(1.-FMath::SmoothStep(5.4,8.8,Q.Y))*
-                FMath::SmoothStep(148.,152.,Z)*(1.-FMath::SmoothStep(159.,162.,Z));
-            const double Ear=Locked ? 0. : FMath::SmoothStep(6.35,7.35,FMath::Abs(Side))*
-                FMath::SmoothStep(153.,155.3,Z)*(1.-FMath::SmoothStep(160.5,162.4,Z))*
-                (1.-FMath::SmoothStep(3.7,5.6,Q.Y))*FMath::SmoothStep(-2.,-.2,Q.Y);
-            // 襟のUVは頭と胴の接合だけに使う。耳は頬よりわずかに赤くする。
-            const double SkinWeight = FMath::Max(Patch, Ear) * (1. - Mix);
-            if (SkinWeight > 0.)
+            if (F.ProfileUV)
             {
-                const auto SideColor = Cheek * FLinearColor(1.f, 1.f - .14f * float(Ear), 1.f - .10f * float(Ear));
-                CollarTint = FMath::Lerp(CollarTint, SideColor, float(1. - Mix));
+                const auto Photo = WardPortrait::Rig(ID, Side, Q.Y, Z);
+                if (Back)
+                {
+                    const auto Rear = WardPortrait::Rear(ID, Side, Z, Portraits[ID]);
+                    F.FaceUV.Add({Rear.U, Rear.V});
+                }
+                else
+                    F.FaceUV.Add({Photo.FrontU, Photo.FrontV});
+                F.DetailUV.Add({Photo.SideU, Photo.SideV});
+                F.FaceMasks.Add({0., Photo.Side});
+            }
+            else
+            {
+                // 旧マテリアルではUV2の用途と顔写真の寸法が異なる。
+                F.DetailUV.Add({.5 + Side * .055, (Z - 145.) * .043});
+                // 頬の側面と耳の境界では撮影素材の引き伸ばしを抑える。首の拘束は別に扱う。
+                const double Patch=Locked ? 0. : FMath::SmoothStep(4.2,6.,FMath::Abs(Side))*
+                    FMath::SmoothStep(2.6,4.35,Q.Y)*(1.-FMath::SmoothStep(5.4,8.8,Q.Y))*
+                    FMath::SmoothStep(148.,152.,Z)*(1.-FMath::SmoothStep(159.,162.,Z));
+                const double Ear=Locked ? 0. : FMath::SmoothStep(6.35,7.35,FMath::Abs(Side))*
+                    FMath::SmoothStep(153.,155.3,Z)*(1.-FMath::SmoothStep(160.5,162.4,Z))*
+                    (1.-FMath::SmoothStep(3.7,5.6,Q.Y))*FMath::SmoothStep(-2.,-.2,Q.Y);
+                // 襟のUVは頭と胴の接合だけに使う。耳は頬よりわずかに赤くする。
+                const double SkinWeight = FMath::Max(Patch, Ear) * (1. - Mix);
+                if (SkinWeight > 0.)
+                {
+                    const auto SideColor = Cheek * FLinearColor(1.f, 1.f - .14f * float(Ear), 1.f - .10f * float(Ear));
+                    CollarTint = FMath::Lerp(CollarTint, SideColor, float(1. - Mix));
+                }
+                F.FaceMasks.Add(FVector2D(0., SkinWeight));
+                const int *Row = Portraits[ID][FMath::Clamp(FMath::RoundToInt((171.8 - Z) * 5.), 0, 129)];
+                double Left = Row[Back ? 3 : 1], Right = Row[Back ? 4 : 2];
+                double Center = (Right + Left) * .5;
+                double U = Center + (Back ? 1 : -1) * Side *
+                                        (ID == 3   ? 32.8
+                                         : ID == 4 ? 29.5
+                                         : ID == 1 ? 28.8
+                                         : ID == 5 ? 30.5
+                                         : ID == 2 ? 7.1
+                                                   : 6.95);
+                double Blend = FMath::Clamp((FMath::Abs(Side) - 4.5) * .38, 0., 1.);
+                if (Back || Z > 164 || Z < 149)
+                    Blend = 1;
+                double Span = FMath::Max(
+                    1., FMath::Min(7.7, 8.2 * FMath::Sqrt(FMath::Max(.02, 1 - FMath::Square((Z - 160.) / 11.97)))));
+                double Outer = Center + (Back ? 1 : -1) * Side / Span * (Right - Left) * .5;
+                U = FMath::Clamp(FMath::Lerp(U, Outer, Blend), Left, Right);
+                // Use depth on the sides of the face instead of stretching one column over the ear.
+                double Temple = FMath::SmoothStep(5.1, 7.15, FMath::Abs(Side)) * FMath::SmoothStep(148., 154., Z) *
+                                (1. - FMath::SmoothStep(161., 165., Z));
+                double Arc = FMath::Clamp((Back ? Q.Y + 6.8 : 10.8 - Q.Y) / (Back ? 11.55 : 8.8), 0., 1.);
+                double Profile = Center + (Back ? 1. : -1.) * FMath::Sign(Side) * (Right - Left) * (.30 + .174 * Arc);
+                U = FMath::Lerp(U, Profile, Temple);
+                F.FaceUV.Add(
+                    {U / ((ID > 2 || ID == 1) ? 1774. : 1254.), (Row[0] + .5) / ((ID > 2 || ID == 1) ? 887. : 1254.)});
             }
             CollarTint.A = float(Mix);
-            F.FaceMasks.Add(FVector2D(0., SkinWeight));
             if (Study && !Locked && !Back && Mix == 0.)
             {
                 const double BrowMask = WardFaceStudy::Brow(ID,Side,Q.Y,Z);
@@ -1037,29 +1105,6 @@ bool FitFace(FContender &F, double Scale)
             F.FaceRimSlots.Add(Locked ? Loop[N] : -1);
             if (Locked) F.RimVertices.Add(F.Neutral.Num());
             P *= Scale / .145;
-            const int *Row = Portraits[ID][FMath::Clamp(FMath::RoundToInt((171.8 - Z) * 5.), 0, 129)];
-            double Left = Row[Back ? 3 : 1], Right = Row[Back ? 4 : 2];
-            double Center = (Right + Left) * .5;
-            double U = Center + (Back ? 1 : -1) * Side *
-                                    (ID == 3   ? 32.8
-                                     : ID == 4 ? 29.5
-                                     : ID == 1 ? 28.8
-                                     : ID == 5 ? 30.5
-                                     : ID == 2 ? 7.1
-                                               : 6.95);
-            double Blend = FMath::Clamp((FMath::Abs(Side) - 4.5) * .38, 0., 1.);
-            if (Back || Z > 164 || Z < 149)
-                Blend = 1;
-            double Span = FMath::Max(
-                1., FMath::Min(7.7, 8.2 * FMath::Sqrt(FMath::Max(.02, 1 - FMath::Square((Z - 160.) / 11.97)))));
-            double Outer = Center + (Back ? 1 : -1) * Side / Span * (Right - Left) * .5;
-            U = FMath::Clamp(FMath::Lerp(U, Outer, Blend), Left, Right);
-            // Use depth on the sides of the face instead of stretching one column over the ear.
-            double Temple = FMath::SmoothStep(5.1, 7.15, FMath::Abs(Side)) * FMath::SmoothStep(148., 154., Z) *
-                            (1. - FMath::SmoothStep(161., 165., Z));
-            double Arc = FMath::Clamp((Back ? Q.Y + 6.8 : 10.8 - Q.Y) / (Back ? 11.55 : 8.8), 0., 1.);
-            double Profile = Center + (Back ? 1. : -1.) * FMath::Sign(Side) * (Right - Left) * (.30 + .174 * Arc);
-            U = FMath::Lerp(U, Profile, Temple);
             F.BindPose.Add(Q);
             F.BindIndices.Add(N);
             F.FaceScale = Scale / .145;
@@ -1069,8 +1114,6 @@ bool FitFace(FContender &F, double Scale)
             auto Radial = V(Depth, Lateral * 1.34, (Z - 160) * .72).GetSafeNormal();
             F.Normal.Add(
                 FMath::Lerp(Radial, V(C, S * 30 / (ID == 3 ? 32. : 28.), 0).GetSafeNormal(), Mix).GetSafeNormal());
-            F.FaceUV.Add(
-                {U / ((ID > 2 || ID == 1) ? 1774. : 1254.), (Row[0] + .5) / ((ID > 2 || ID == 1) ? 887. : 1254.)});
             double Eye = FMath::Exp(-FMath::Square((FMath::Abs(Side) - 3.15) / 1.94)) * Face;
             double Brow = Eye * FMath::Exp(-FMath::Square((Z - 162.6) / 1.16));
             double Lip =
@@ -1106,22 +1149,8 @@ bool FitFace(FContender &F, double Scale)
             F.Normal[K] = FMath::Lerp(F.Normal[K], N, Weight * (1. - F.NeckAnchor[K])).GetSafeNormal();
         }
     }
-    F.Skin->CreateMeshSection_LinearColor(0, F.Neutral, Indices, F.Normal, F.FaceUV, F.CollarUV, F.Pores, F.FaceMasks,
+    F.Skin->CreateMeshSection_LinearColor(0, F.Neutral, Indices, F.Normal, F.FaceUV, F.CollarUV, F.DetailUV, F.FaceMasks,
                                           F.Complexion, TArray<FProcMeshTangent>(), false);
-    // The portrait defines the face; the actual job defines the torso scan.
-    auto SeamMaterial = LoadObject<UMaterialInterface>(
-        nullptr, *FString::Printf(TEXT("/Game/Real/M_WardFaceSeamV3_%d.M_WardFaceSeamV3_%d"), ID, ID));
-    const bool SkinPreview=FParse::Param(FCommandLine::Get(),TEXT("WardVisualQA")) &&
-                           FParse::Param(FCommandLine::Get(),TEXT("WardSkinSSSPreview"));
-    if(SkinPreview)
-        SeamMaterial=LoadObject<UMaterialInterface>(nullptr,*FString::Printf(
-            TEXT("/Game/Real/M_WardFaceSSSPreviewV3_%d.M_WardFaceSSSPreviewV3_%d"),ID,ID));
-    auto CollarScan = LoadObject<UTexture2D>(
-        nullptr, *FString::Printf(TEXT("/Game/Real/Scan%d.Scan%d"), F.Job, F.Job));
-    const bool CurrentFace = SeamMaterial != nullptr;
-    if (!CurrentFace && !SkinPreview)
-        SeamMaterial = LoadObject<UMaterialInterface>(
-            nullptr, *FString::Printf(TEXT("/Game/Real/M_WardFaceSeamV2_%d.M_WardFaceSeamV2_%d"), ID, ID));
     if (SeamMaterial && CollarScan)
     {
         auto FaceMaterial = UMaterialInstanceDynamic::Create(SeamMaterial, F.Skin);
@@ -1347,7 +1376,16 @@ void AWardHUD::AnimateFace(int I, const FRotator* Probe)
             {
                 double Fold = W.X * Squint;
                 Pose[N].Z -= EyeZ * Fold * F.EyeAxes.Z;
-                UV[N].Y -= Fold * (F.Portrait > 2 ? .054 : .009);
+                if (F.ProfileUV)
+                {
+                    // まぶたの上下で別の肌色を取り、瞳の画像が閉じた目に残るのを避ける。
+                    const double SkinZ = 171.8 - (EyeZ >= 0. ? 52. : 61.) * .2;
+                    const double SkinV = WardPortrait::Rig(F.Portrait,0.,9.,SkinZ).FrontV;
+                    if ((EyeZ >= 0. && SkinV < UV[N].Y) || (EyeZ < 0. && SkinV > UV[N].Y))
+                        UV[N].Y = FMath::Lerp(UV[N].Y, SkinV, Fold);
+                }
+                else
+                    UV[N].Y -= Fold * (F.Portrait > 2 ? .054 : .009);
             }
         }
     // Keep the shared contour fixed in torso space during head turns.
@@ -1361,7 +1399,7 @@ void AWardHUD::AnimateFace(int I, const FRotator* Probe)
         Pose[N] = FMath::Lerp(Pose[N], Undo.RotateVector(F.Neutral[N]), Mix);
         Normals[N] = FMath::Lerp(Normals[N], Undo.RotateVector(F.Normal[N]), Mix).GetSafeNormal();
     }
-    F.Skin->UpdateMeshSection_LinearColor(0, Pose, Normals, UV, F.CollarUV, F.Pores, F.FaceMasks, F.Complexion, {}, false);
+    F.Skin->UpdateMeshSection_LinearColor(0, Pose, Normals, UV, F.CollarUV, F.DetailUV, F.FaceMasks, F.Complexion, {}, false);
     TArray<V> Globes, Glints;
     const auto Look = R(FacePose.EyePitch, FacePose.EyeYaw, 0).Quaternion();
     for (int K = 0; K < F.EyeIndices.Num(); K++)

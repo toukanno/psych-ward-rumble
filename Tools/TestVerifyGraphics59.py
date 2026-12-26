@@ -24,7 +24,7 @@ class Runner(unittest.TestCase):
         self.engine = self.root / "Engine"
         for folder in ("Art", "Content/Real", "Content/WardData", "Tools", "Source", "Engine/Build"):
             (self.root / folder).mkdir(parents=True)
-        for name in verify.SCANS:
+        for name in verify.SCANS + verify.PROFILES:
             (self.root / f"Art/{name}.png").write_bytes(b"art")
         (self.root / "Ward.uproject").write_text("{}")
         (self.engine / "Build/Build.version").write_text("fixture")
@@ -143,10 +143,17 @@ class Runner(unittest.TestCase):
         self.assertFalse(self.verify()["refreshGeneratedAssets"])
         self.scan.unlink()
         self.assertTrue(self.verify()["refreshGeneratedAssets"])
-        for path in ("Tools/Portrait.py", "Art/Scan1.png", "Source/WardHair.inl", "Engine/Build/Build.version"):
+        for path in ("Tools/Portrait.py", "Art/Scan1.png", "Art/WardWomenV1.png", "Source/WardHair.inl", "Engine/Build/Build.version"):
             (self.root / path).write_text("updated")
             self.assertTrue(self.verify()["refreshGeneratedAssets"], path)
-        self.assertEqual(self.release.call_count, 8)
+        self.assertEqual(self.release.call_count, 9)
+
+    def test_missing_profile_stops_before_build(self):
+        (self.root / "Art/WardMenV2.png").unlink()
+        result = self.verify()
+        self.assertEqual(result["state"], "failed")
+        self.assertIn("WardMenV2.png", result["error"]["message"])
+        self.release.assert_not_called()
 
     def test_rollback_keeps_originals_and_rigs(self):
         def fail(args, on_stage):

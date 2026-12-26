@@ -19,13 +19,14 @@ from ReleaseEvidence import rows, integer, number, validate_replay
 
 ROOT = Release.ROOT
 SCANS = list(AssetAudit.DIMENSIONS)
+PROFILES = list(AssetAudit.PROFILE_DIMENSIONS)
 # 自動生成が確実なパスだけを列挙。個別の WardCast*_Head や手作り素材は対象外。
-REAL = (SCANS + ["M_" + name for name in SCANS] +
+REAL = (SCANS + ["M_" + name for name in SCANS] + PROFILES +
         ["WardDNA", "M_Cornea_V2", "MisakiBob_V2", "Hair6_V2", "WardWear", "T_SkinMicroNormal",
          "T_Iris001_01_D", "T_EyeSclera_D"] +
         ["M_WardInstancedV1", "M_WardGlassV1", "M_WardDropletV2", "M_WardCurtainV1", "M_WardWearV1"] +
         [f"M_Neck{i}" for i in range(3)] + [f"Hair{i}_V2" for i in range(5)] +
-        [f"M_Fibre{i}_V2" for i in range(6)] + [f"M_WardFaceSeamV3_{i}" for i in range(6)])
+        [f"M_Fibre{i}_V2" for i in range(6)] + [f"M_WardFaceSeamV4_{i}" for i in range(6)])
 GENERATORS = {"Surfaces.py", "Head.py", "Portrait.py", "Atmosphere.py", "WearTexture.py",
               "BakeFaces.py", "Expressions.py", "WardHair.inl", "WardHairProfile.h", "WardGroomBinding.h",
               "WardMode.cpp", "WardMode.h",
@@ -172,7 +173,7 @@ def verify_once(root, baseline=None):
         if version[:2] != (5, 9):
             raise RuntimeError("UE 5.9 is required")
         Release.preflight(False)
-        for name in SCANS:
+        for name in SCANS + PROFILES:
             if not (root / "Art" / (name + ".png")).is_file():
                 raise RuntimeError(f"Missing source image Art/{name}.png")
         report["assets"]=AssetAudit.scans(root)
