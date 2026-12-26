@@ -2,8 +2,14 @@
 import csv,subprocess,statistics,tempfile,sys
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-exe=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else root/'Dist/Windows/Ward.exe'
-folder=Path(tempfile.mkdtemp(prefix='Frames-',dir=root/'Saved/Release'))
+from EnginePath import project_version
+version=project_version()
+output=root/'Dist' if version=='5.8' else root/'Dist'/f'UE_{version}'
+output.mkdir(parents=True,exist_ok=True)
+exe=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else output/'Windows/Ward.exe'
+logs=root/'Saved/Release'
+logs.mkdir(parents=True,exist_ok=True)
+folder=Path(tempfile.mkdtemp(prefix='Frames-',dir=logs))
 summary=[]
 for i in range(3):
     for hair in ([1,0] if i%2==0 else [0,1]):
@@ -19,5 +25,5 @@ for i in range(3):
         item=[i+1,hair,len(rows),round(statistics.median(times),3),median,round(1000/statistics.mean(times),2),round(1000/statistics.mean(times[-3:]),2)]
         summary.append(item)
         print(item,flush=True)
-with (root/'Dist/Groom1080.csv').open('w',newline='',encoding='utf-8-sig') as f:
+with (output/'Groom1080.csv').open('w',newline='',encoding='utf-8-sig') as f:
     w=csv.writer(f);w.writerow(['Run','Hair','Frames','MedianFrameMs','MedianGPUMs','MeanFPS','Low1PctFPS']);w.writerows(summary)
