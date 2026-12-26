@@ -721,6 +721,15 @@ void AWardHUD::RecordQA(){
     TArray<uint8> Bytes;
     Bytes.Append(reinterpret_cast<const uint8*>(Stream),sizeof(Stream));
     bool RouteOK=true,DetachOK=true,NoFile=true;
+    bool Precision=true;
+    for(int SampleIndex=0;SampleIndex<12;++SampleIndex){
+        const auto BeforeStamp=FDateTime::UtcNow();
+        Precision&=FFileHelper::SaveArrayToFile(Bytes,*TestPath);
+        const auto Actual=FWardRig::CaptureTimestamp(TestPath);
+        Precision&=(Actual-BeforeStamp).GetTotalMilliseconds()>-50.
+                 && FWardRig::FreshCapture(FDateTime::UtcNow(),Actual);
+    }
+    Check(TEXT("CapturePrecision"),Precision);
     FString CaptureReport=TEXT("Player,Slot,Style,Smile,LeftEye,RightEye\n");
     for(int JobIndex:{0,1,2,0}){
         Fresh(JobIndex);

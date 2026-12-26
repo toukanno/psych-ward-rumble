@@ -1,3 +1,6 @@
+#if PLATFORM_WINDOWS
+#include "Windows/WindowsHWrapper.h"
+#endif
 #include "DNA.h"
 #include "RigInstance.h"
 #include "SharedRigRuntimeContext.h"
@@ -24,6 +27,22 @@ struct FWardRig
     TArray<TArray<FLink>> Weights;
     TMap<FString, int> Controls;
     FString Input;
+    static FDateTime CaptureTimestamp(const FString& File){
+#if PLATFORM_WINDOWS
+        // UE rounds the Windows file timestamp down to whole seconds.
+        // A 750 ms expiry needs the original 100 ns FILETIME ticks.
+        const FString Path=IFileManager::Get().ConvertToAbsolutePathForExternalAppForRead(*File);
+        WIN32_FILE_ATTRIBUTE_DATA Info{};
+        if(!::GetFileAttributesExW(*Path,GetFileExInfoStandard,&Info))return FDateTime::MinValue();
+        const auto Stamp=Info.ftLastWriteTime;
+        const uint64 Ticks=(uint64(Stamp.dwHighDateTime)<<32)|Stamp.dwLowDateTime;
+        const FDateTime Epoch(1601,1,1);
+        if(Ticks>uint64(FDateTime::MaxValue().GetTicks()-Epoch.GetTicks()))return FDateTime::MinValue();
+        return FDateTime(Epoch.GetTicks()+int64(Ticks));
+#else
+        return IFileManager::Get().GetTimeStamp(*File);
+#endif
+    }
     static bool FreshCapture(const FDateTime& Now,const FDateTime& Stamp){
         const double Age=(Now-Stamp).GetTotalSeconds();
         // On Windows the file timestamp can lead the clock read by a timer tick.
@@ -234,7 +253,7 @@ struct FWardRig
         if (Player && !Input.IsEmpty())
         {
             TArray<uint8> Buf;
-            if (FreshCapture(FDateTime::UtcNow(),IFileManager::Get().GetTimeStamp(*Input)) && FFileHelper::LoadFileToArray(Buf, *Input) && Buf.Num() == sizeof(Values))
+            if (FreshCapture(FDateTime::UtcNow(),CaptureTimestamp(Input)) && FFileHelper::LoadFileToArray(Buf, *Input) && Buf.Num() == sizeof(Values))
             {
                 Captured = true;
                 for (int i = 0; i < 21; i++)
