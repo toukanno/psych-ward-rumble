@@ -107,6 +107,38 @@ class Runner(unittest.TestCase):
         self.assertEqual(result["archive"], "bundle.zip")
         self.bundle.assert_called_once()
         self.replay.assert_called_once_with(self.stage/"Test/Saved/ReplayTrace.txt")
+        self.assertIsNone(result["sourceCommit"])
+        self.assertIsNone(result["sourceWorkingTreeDirty"])
+
+    def test_git_source_is_in_reports_and_bundle_inputs(self):
+        commit = "c" * 40
+        with patch.object(verify, "git_source", return_value=(commit, True)):
+            result = self.verify()
+        self.assertEqual(result["sourceCommit"], commit)
+        self.assertIs(result["sourceWorkingTreeDirty"], True)
+        self.assertEqual(self.bundle.call_args.args[2]["sourceCommit"], commit)
+
+    def test_git_head_change_prevents_zip(self):
+        with patch.object(verify, "git_source", side_effect=[("a" * 40, False), ("b" * 40, False)]):
+            result = self.verify()
+        self.assertEqual(result["state"], "failed")
+        self.assertIn("Git HEAD changed", result["error"]["message"])
+        self.bundle.assert_not_called()
+
+    def test_git_source_records_dirty_and_ignores_outer_repos(self):
+        commit = "c" * 40
+        with patch.object(verify.subprocess, "check_output",
+                          side_effect=[f"{self.root}\n{commit}\n", "?? Source/Edit.cpp\n",
+                                       f"{self.root.parent}\n{commit}\n", FileNotFoundError()]):
+            self.assertEqual(verify.git_source(self.root), (commit, True))
+            self.assertEqual(verify.git_source(self.root), (None, None))
+            self.assertEqual(verify.git_source(self.root), (None, None))
+
+    def test_git_status_failure_keeps_known_head(self):
+        commit = "c" * 40
+        with patch.object(verify.subprocess, "check_output",
+                          side_effect=[f"{self.root}\n{commit}\n", OSError("unavailable")]):
+            self.assertEqual(verify.git_source(self.root), (commit, None))
 
     def test_replay_failure_prevents_zip(self):
         self.replay.side_effect = ValueError("bad trace")

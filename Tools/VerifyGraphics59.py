@@ -123,6 +123,26 @@ def write_json(path, value):
     temp.replace(path)
 
 
+def git_source(root):
+    # 展開したソースが外側のGitリポジトリ内にあっても、そのコミットは記録しない。
+    def git(*args):
+        return subprocess.check_output(["git", "--no-optional-locks", *args], cwd=root,
+                                       stderr=subprocess.DEVNULL, encoding="utf-8", timeout=10).strip()
+
+    try:
+        top, commit = git("rev-parse", "--show-toplevel", "HEAD").splitlines()
+        if Path(top).resolve() != root.resolve():
+            return None, None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None, None
+
+    try:
+        dirty = bool(git("status", "--porcelain", "--untracked-files=normal"))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        dirty = None
+    return commit, dirty
+
+
 def benchmark(stage):
     output = stage / "GraphicsBenchmark.csv"
     cmd = [sys.executable, ROOT / "Tools/Benchmark.py", stage / "Windows/Ward.exe",
@@ -155,8 +175,10 @@ def verify_once(root, baseline=None):
     folder = root / "Saved/Graphics59"
     destination = folder / datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     destination.mkdir(parents=True)
+    source_commit, source_dirty = git_source(root)
     report = {"run": destination.name, "visualReviewRequired": True, "cloud": False,
-              "baseline": str(baseline) if baseline else None, "state": "running"}
+              "baseline": str(baseline) if baseline else None, "state": "running",
+              "sourceCommit": source_commit, "sourceWorkingTreeDirty": source_dirty}
 
     def record(phase, **values):
         report.update(phase=phase, updated=datetime.datetime.now(datetime.timezone.utc).isoformat(), **values)
@@ -237,6 +259,8 @@ def verify_once(root, baseline=None):
         def verify_inputs():
             if fingerprints(root, baseline, engine) != (before, deps, generated):
                 raise RuntimeError("Inputs changed during verification. Rebuild required.")
+            if source_commit is not None and git_source(root)[0] != source_commit:
+                raise RuntimeError("Git HEAD changed during verification. Rebuild required.")
 
         verify_inputs()
         record("archive_test_build", reviewPage=page.name)

@@ -46,6 +46,7 @@ class Delivery(unittest.TestCase):
         return bundle.publish(self.root, self.stage, self.report, self.verify)
 
     def test_portable_archive(self):
+        self.report.update(sourceCommit="a"*40, sourceWorkingTreeDirty=False)
         result = self.publish()
         self.verify.assert_called_once_with()
         archive = Path(result["archive"])
@@ -56,7 +57,10 @@ class Delivery(unittest.TestCase):
                 "Windows/Ward.exe", "Windows/Ward/Binaries/Win64/Ward-Win64-Shipping.exe",
                 "Windows/Engine/Binaries/Win64/runtime.dll", "Windows/Ward/Content/Paks/main.pak",
                 "Windows/README-JA.txt"})
-            self.assertIn("1234", z.read("Windows/README-JA.txt").decode("utf-8-sig"))
+            instructions = z.read("Windows/README-JA.txt").decode("utf-8-sig")
+            self.assertIn("1234", instructions)
+            self.assertIn(self.report["sourceCommit"], instructions)
+            self.assertIn("ゲームパッド", instructions)
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         self.assertEqual(result["sha256"], digest)
         self.assertEqual((archive.parent/(archive.name+".sha256")).read_text().split(), [digest, archive.name])
@@ -66,8 +70,16 @@ class Delivery(unittest.TestCase):
         self.assertEqual(data["assets"],self.report["assets"])
         self.assertEqual(data["generatedSHA256"],self.report["generatedSHA256"])
         self.assertEqual(data["profileUassetBytes"],dict.fromkeys(self.packages,7))
+        self.assertEqual(data["sourceCommit"], self.report["sourceCommit"])
+        self.assertIs(data["sourceWorkingTreeDirty"], False)
         self.assertNotIn(str(self.root), json.dumps(data))
         self.assertTrue((self.win/"FaceTrack.py").exists())
+
+    def test_source_archive_records_unavailable_git_metadata(self):
+        path = Path(self.publish()["archive"]).parent/"Build.json"
+        data = json.loads(path.read_text(encoding="utf8"))
+        self.assertIsNone(data["sourceCommit"])
+        self.assertIsNone(data["sourceWorkingTreeDirty"])
 
     def test_previous_build_survives_and_partial_directory_is_cleaned(self):
         first = Path(self.publish()["archive"])

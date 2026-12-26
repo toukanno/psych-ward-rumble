@@ -156,7 +156,7 @@ class AWardHUD : public AHUD
     void ChangeKeys();
     FString KeyName(int i) const;
     bool CaptureOff = false;
-    bool Pad = false;
+    bool Pad = false, InputMethodKnown = false;
     bool ReadyToKnock() const;
     void Settings();
     float ShakeLevel = 1, ViewFov = 74, Zoom = 1, ShoulderSide = 1, SoundLevel = 1, TurnRate = 248, TextSize = 1;
