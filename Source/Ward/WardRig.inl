@@ -67,6 +67,8 @@ struct FWardRig
     }
     bool Individual = false;
     bool Tested = false;
+    TArray<FString> MissingJoints;
+    TSet<int> BoundInputs;
     explicit FWardRig(int32 Portrait)
     {
         FParse::Value(FCommandLine::Get(), TEXT("WardFace="), Input);
@@ -74,10 +76,11 @@ struct FWardRig
         auto DNA = LoadObject<UDNA>(nullptr, *Path, nullptr, LOAD_NoWarn);
         const bool CustomDNA = DNA != nullptr;
         if (!DNA)
+            UE_LOG(LogTemp,Warning,TEXT("Ward missing individual DNA for %s (%s)"),WardNames[Portrait],*Path);
+        if (!DNA)
             DNA = LoadObject<UDNA>(nullptr, TEXT("/Game/Real/WardDNA.WardDNA"));
         if (!DNA)
             return;
-        Individual = CustomDNA;
         Context = DNA->GetRigRuntimeContext();
         if (!Context || !Context->RigLogic || !Context->DNAReader)
             return;
@@ -114,6 +117,7 @@ struct FWardRig
                 B.Joint = *J;
                 ++Mapped;
             }
+            else MissingJoints.Add(UTF8_TO_TCHAR(Name));
             Bones.Add(B);
         }
         Style = Portrait;
@@ -144,6 +148,7 @@ struct FWardRig
             return;
         Instance = MakeUnique<FRigInstance>(Context->RigLogic.Get());
         Instance->SetLOD(0);
+        Individual=CustomDNA;
         if(Individual)LoadCorrections();
     }
     bool Solve(FContender &F, TArray<FVector> &Pose, float Blink, float Brow, float Smile, float Jaw, float Hurt,
@@ -182,9 +187,15 @@ struct FWardRig
                 }
             }
         }
+        F.Grin=FMath::Clamp((Values[4]+Values[14])*.5f,0.f,1.f);
+        F.Brow=FMath::Clamp((Values[2]+Values[12])*.5f,0.f,1.f);
+        F.Lid=FMath::Clamp((Values[1]+Values[11])*.5f,0.f,1.f);
         auto Set = [&](const FString &Key, float A) {
             if (auto Id = Controls.Find(FString(TEXT("CTRL_expressions.")) + Key))
+            {
+                if(!Tested)BoundInputs.Add(*Id);
                 Instance->SetRawControl(*Id, FMath::Clamp(A, 0.f, 1.f));
+            }
         };
         Set(TEXT("jawOpen"), Values[0]);
         const TCHAR *Keys[] = {

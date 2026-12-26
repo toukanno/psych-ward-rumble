@@ -22,7 +22,7 @@ DIST.mkdir(exist_ok=True)
 from EnginePath import find_engine
 import shutil
 UE = None
-REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice Elbows KOBodyWall CameraHide CameraRecover CorrectiveDelta MatchLabel FinalRespawn SafeLane AimStable AimReplace AimShield ExcludePrivate AllyShot ShotDistance SlowClock BedCorners LockerCorners DoorGap WallSlide WindowLimit SeatLimit NeckRim FriendlyPush AimFade PillowRadius ThinWall WallImpact ImpactReset RoundTrips RoomTransfer BehindBed RetargetRoom'.split())
+REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice Elbows KOBodyWall CameraHide CameraRecover CorrectiveDelta MatchLabel FinalRespawn SafeLane AimStable AimReplace AimShield ExcludePrivate AllyShot ShotDistance SlowClock BedCorners LockerCorners DoorGap WallSlide WindowLimit SeatLimit NeckRim FriendlyPush AimFade PillowRadius ThinWall WallImpact ImpactReset RoundTrips RoomTransfer BehindBed RetargetRoom KnockNotice TimeoutNotice ViewPrivacy NoStaleHint KnockOnce InterventionDelay ReliefNurse CameraCurtain CameraBed CameraSide CameraTurn CameraCeiling KnockReach Arrival DoorLanes Detour StableTurn CartClearance ParticipantNames LineupRoster SelectionFocus ResetRoute RigBindings SurfaceParams EyeShader OralRegions CollarContinuity'.split())
 STATUS = DIST / 'ReleaseStatus59.txt'
 LOGS = ROOT / 'Saved' / 'Release'
 LOGS.mkdir(parents=True, exist_ok=True)
@@ -191,6 +191,12 @@ def release(args):
              '-run=pythonscript', f'-script={ROOT / "Tools/BakeFaces.py"}',
              '-nullrhi', '-unattended', '-nosplash', '-nop4', '-stdout'])
         run('Resample expressions',[sys.executable,ROOT / 'Tools/Expressions.py'])
+    detail=['M_WardSkin'+str(i) for i in range(6)]+['M_WardEye']
+    if not all((ROOT/'Content'/'Real'/(name+'.uasset')).is_file() for name in detail):
+        run('PortraitDetail 表情と肌のマテリアル', [
+            UE / 'Binaries/Win64/UnrealEditor-Cmd.exe', ROOT / 'Ward.uproject',
+            '-run=pythonscript', f'-script={ROOT / "Tools/PortraitDetail.py"}',
+            '-AllowCommandletRendering','-RenderOffscreen','-d3d11','-unattended','-nop4','-nosplash','-stdout'])
     run('CheckNeck geometry', [sys.executable, ROOT / 'Tools/CheckNeck.py'])
     name = 'Ward03-UE59-MetaHuman' if strict else 'Ward03-UE59-Local'
     stage = Path(tempfile.mkdtemp(prefix=name+'-', dir=LOGS))

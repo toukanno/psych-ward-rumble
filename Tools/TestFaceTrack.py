@@ -101,4 +101,29 @@ class Inputs(unittest.TestCase):
         self.cap.release.assert_called_once()
         self.assertFalse(self.file.exists())
 
+    def test_two_faces_suspend_and_recover(self):
+        self.cap.read.side_effect=[(True,i) for i in range(4)]+[(False,None)]
+        data=[]
+        def two(img,stamp):
+            data.append(struct.unpack('<21f',self.file.read_bytes())[0] if self.file.exists() else None)
+            return Obj(face_blendshapes=[[Obj(category_name="jawOpen",score=1. if len(data)>2 else 0.)]]*(2 if len(data)==2 else 1))
+        self.detector.detect_for_video.side_effect=two
+        app.track(self.params,self.file)
+        self.assertEqual(data,[None,0,None,1])
+
+    def test_stop_while_reading(self):
+        def stopped():
+            self.file.with_suffix('.stop').touch()
+            return True,1
+        self.cap.read.side_effect=stopped
+        with self.assertRaisesRegex(RuntimeError,'No face'):app.track(self.params,self.file)
+        self.assertFalse(self.file.exists())
+        self.cap.release.assert_called_once()
+
+    def test_independent_expressions(self):
+        for i,key in enumerate(app.CHANNELS):
+            values=app.sample({key:1})
+            self.assertEqual([n for n,v in enumerate(values) if v],
+                             [n for n,name in enumerate(app.CHANNELS) if name==key])
+
 if __name__=='__main__':unittest.main()

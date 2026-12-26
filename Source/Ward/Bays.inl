@@ -88,6 +88,68 @@ V Constrain(V Start, V End)
     }
     return Start;
 }
+// Preserve a clear lane for each approaching member of a pair. Keep a
+// detour long enough to round the obstruction instead of flipping each tick.
+V FollowRoute(FWardRoute& Path,V Pos,V Target,float Dt,int Lane)
+{
+    if(!Path.Active || V::Dist2D(Target,Path.Goal)>95 || Bay(Target)!=Bay(Path.Goal)){
+        Path=FWardRoute{};
+        Path.Active=true;
+        Path.Anchor=Pos;
+    }
+    Path.Goal=Target;
+    double Remaining=V::Dist2D(Pos,Target);
+    Path.Arrived=Remaining<(Path.Arrived?20.:7.);
+    if(Path.Arrived){
+        Path.Blocked=Path.Hold=0;
+        Path.Anchor=Pos;
+        return V::ZeroVector;
+    }
+    V Point=ViaDoor(Pos,Target);
+    if(Bay(Pos)!=Bay(Target) && FMath::Abs(FMath::Abs(Point.Y)-Threshold)<165 &&
+       FMath::Abs(Point.X-530.*FMath::RoundToInt(Point.X/530.))<10)
+        Point.X+=Lane*43;
+    Path.Hold-=Dt;
+    if(Path.Hold>0 && V::Dist2D(Pos,Path.Detour)>12)Point=Path.Detour;
+    else {
+        Path.Hold=0;
+        if(V::Dist2D(Pos,Path.Anchor)>14){
+            Path.Anchor=Pos;
+            Path.Blocked=0;
+        }
+        Path.Blocked+=Dt;
+        if(Path.Blocked>.32f){
+            V Forward=(Point-Pos).GetSafeNormal2D();
+            double Best=0;
+            for(double Angle:{45.,-45.,90.,-90.,132.,-132.,180.}){
+                V Step=Forward.RotateAngleAxis(Angle*(Lane<0?-1:1),V::UpVector)*138.;
+                V Candidate=Constrain(Pos,Pos+Step);
+                if(V::Dist2D(Pos,Candidate)<62 || !Sight(Pos,Candidate,28))continue;
+                double Score=V::Dist2D(Candidate,Pos)-.28*FMath::Abs(Angle)
+                           +(Sight(Candidate,Point,29)?100.:0.);
+                if(Score>Best){Path.Detour=Candidate; Best=Score;}
+            }
+            if(Best>0){Point=Path.Detour; Path.Hold=.49f;}
+            Path.Blocked=0;
+            Path.Anchor=Pos;
+        }
+    }
+    return (Point-Pos).GetClampedToMaxSize(35)/35.;
+}
+// Test the full cart footprint throughout a dash, including its front corners.
+bool CartPath(V Start,V End,V Heading)
+{
+    int Steps=FMath::Max(1,FMath::CeilToInt(V::Dist2D(Start,End)/10.));
+    V Forward=Heading.GetSafeNormal2D(),Right(-Forward.Y,Forward.X,0);
+    for(int J=0;J<=Steps;J++){
+        V Origin=FMath::Lerp(Start,End,double(J)/Steps);
+        for(int I=0;I<=4;I++)for(int K=-2;K<=2;K++){
+            V Edge=Origin+Forward*(32.+15.*I)+Right*(K*17.);
+            if(FMath::Abs(Edge.X)>735 || FMath::Abs(Edge.Y)>1307 || WallHit(Edge,7))return false;
+        }
+    }
+    return !Forward.IsNearlyZero();
+}
 // The character root is at the soles. Keep the rotated torso and legs inside the free floor area.
 double KnockScale(V P, float Wait, const FQuat& Attitude)
 {
@@ -102,7 +164,21 @@ double KnockScale(V P, float Wait, const FQuat& Attitude)
     }
     return FMath::Max(.001,Low);
 }
-V BehindPlayer(V P,R Direction,double Side,float Dt,float& Length)
+constexpr float NurseDelay=4.1f;
+bool KnockInput(bool Automatic,bool Pressed,bool& Consumed,float Remaining){
+    if(Automatic)return Remaining<=7.f-NurseDelay;
+    if(!Pressed||Consumed)return false;
+    Consumed=true;
+    return true;
+}
+float TrackFacing(float From,float To,float Speed,float Dt,bool ChargingCart){
+    // A charge locks the direction of play. Limit the transition on release.
+    return FMath::FixedTurn(From,To,FMath::Min(Speed,ChargingCart?84.f:215.f)*Dt);
+}
+double OverheadHeight(double Shake,double Level,double Clock){
+    return FMath::Clamp(725.+Shake*55.*Level*FMath::Sin(Clock*63.),600.,948.);
+}
+V BehindPlayer(V P,R Direction,double Side,float Dt,float& Length,int ClosedRoom=-1)
 {
     const V Pivot=P+V(0,0,173);
     V End=P+Direction.RotateVector(V(-237,64*Side,183));
@@ -112,6 +188,10 @@ V BehindPlayer(V P,R Direction,double Side,float Dt,float& Length)
     float Limit=1;
     for(int step=1;step<=64;step++){
         V Sample=Pivot+Ray*(step/64.);
+        if(ClosedRoom>=0 && Bay(P)!=ClosedRoom && Bay(Sample)==ClosedRoom){
+            Limit=(step-1)/64.f;
+            break;
+        }
         if(WallHit(Sample,16)&&(FMath::Abs(Sample.Y)<1050||
              FMath::Abs(Sample.X-530*FMath::RoundToInt(Sample.X/530.))>224)){
             Limit=(step-1)/64.f;
@@ -126,6 +206,13 @@ bool CameraOverlap(V P,V Eye,bool Self,float Length)
     return (Self && Length<.32f)||V::DistSquared2D(P,Eye)<78.*78.;
 }
 } // namespace
+void AWardHUD::UpdateVisibility(const V& Eye){
+    for(int i=0;i<6;i++){
+        auto& Actor=People[i];
+        const bool Obscures=ShoulderView && CameraOverlap(Actor.P,Eye,i==0,ArmLength);
+        Actor.Body->SetActorHiddenInGame(Private(i)||Obscures);
+    }
+}
 void AWardHUD::BuildBays()
 {
     Dividers = Root();
@@ -204,10 +291,17 @@ void AWardHUD::EndCall(int Side)
         }
     Curtain->SetActorHiddenInGame(true);
     CallState = 0;
+    Responder=-1;
+    CallTime=0;
+    KnockConsumed=false;
+    NoticeSide=Side;
     NextCall = Left - MatchRandom.FRandRange(11.f, 19.f);
-    if (Side < 0)
+    if (Side < 0){
+        Notice.Reset();
+        NoticeTime=0;
         return;
-    Notice = Side ? TEXT("ノック成功！  ご歓談は談話室で   医療 +1") : TEXT("消灯後の密会成功！  患者 +1");
+    }
+    Notice = Side ? TEXT("ノック成功！  ご歓談は談話室で   医療 +1") : TEXT("時間切れ！  ノックが間に合わず患者 +1");
     NoticeTime = 2.6f;
     PopSound(this, Side ? 200 : 680, Side ? 870 : 240, .27f);
     Award(Side);
@@ -283,11 +377,13 @@ void AWardHUD::UpdateCall(float Dt)
     else
     {
         Curtain->SetActorLocation(D + V(0, 0, 3 * FMath::Sin(Time * 4)));
-        if(Responder>=0&&People[Responder].Wait>0 && Responder!=0){
+        if(Responder>=0&&People[Responder].Wait>0){
             for(int k=0;k<6;++k)if(People[k].Job==1&&People[k].Wait<=0){Responder=k;break;}
         }
+        const bool Pressed=PlayerOwner->WasInputKeyJustPressed(Bound[8]) ||
+                           PlayerOwner->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Left);
         if ((Responder||!IdleTrial)&&ReadyToKnock() &&
-            ((Responder || Test) ? CallTime < 2.9 : (PlayerOwner->WasInputKeyJustPressed(Bound[8])||PlayerOwner->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Left))))
+            KnockInput(Responder!=0 || Test,Pressed,KnockConsumed,CallTime))
         {
             People[Responder].Knocks++;
             EndCall(1);

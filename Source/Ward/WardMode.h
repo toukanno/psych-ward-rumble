@@ -16,8 +16,15 @@ class AWardMode : public AGameModeBase
     static bool BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial);
 };
 
+struct FWardRoute
+{
+    FVector Goal{}, Anchor{}, Detour{};
+    float Blocked=0, Hold=0;
+    bool Active=false, Arrived=false;
+};
 struct FContender
 {
+    FWardRoute Route;
     AActor *Body = nullptr;
     USceneComponent *Knees[2]{}, *Elbows[2]{};
     USceneComponent *Legs[2]{};
@@ -29,7 +36,10 @@ struct FContender
     TArray<FVector> Neutral, Normal, BindPose;
     TArray<int32> BindIndices;
     double FaceScale = 1;
-    TArray<FVector2D> FaceUV, CollarUV, Pores;
+    TArray<FVector2D> FaceUV, CollarUV, Pores, DepthUV;
+    class UMaterialInstanceDynamic *SkinDetail=nullptr;
+    UProceduralMeshComponent* Torso[2]{};
+    float Flush=0, Grin=0, Brow=0, Lid=0;
     TArray<FLinearColor> Complexion;
     TArray<float> NeckWeight;
     TArray<int32> RimVertices;
@@ -92,6 +102,9 @@ class AWardHUD : public AHUD
     int CallState = 0, CallBay = 0, Responder = -1, Couple[2] = {1, 2};
     float CallTime = 0, NextCall = 85, NoticeTime = 0;
     FString Notice;
+    int NoticeSide=-1;
+    void UpdateVisibility(const FVector& Eye);
+    bool KnockConsumed=false;
     void BuildBays();
     void UpdateCall(float Dt);
     void EndCall(int Side);

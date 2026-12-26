@@ -10,7 +10,52 @@ void AWardHUD::RecordQA(){
         NextCall=-1;
         for(auto &P:People){P.Fire=10;P.Power=10;}
     };
+    FWardRoute Guide,LeftPath,RightPath;
+    V Goal(0,880,0);
+    const V NearGoal(0,875,0);
+    bool Quiet=FollowRoute(Guide,NearGoal,Goal,.05f,0).IsNearlyZero();
+    Quiet&=FollowRoute(Guide,NearGoal-V(0,11,0),Goal,.05f,0).IsNearlyZero();
+    Quiet&=!FollowRoute(Guide,NearGoal-V(0,30,0),Goal,.05f,0).IsNearlyZero();
+    Check(TEXT("Arrival"),Quiet);
+    const V Jam(0,600,0);
+    const auto L=FollowRoute(LeftPath,Jam,Goal,.05f,-1);
+    const auto Rhs=FollowRoute(RightPath,Jam,Goal,.05f,1);
+    Check(TEXT("DoorLanes"),L.X<0&&Rhs.X>0&&Rhs.Y>0&&L.Y>0);
+    FWardRoute Block;
+    V JammedPos(0,1038,0), Beyond(0,1230,0);
+    for(int Tick=0;Tick<8;++Tick)FollowRoute(Block,JammedPos,Beyond,.05f,0);
+    Check(TEXT("Detour"),Block.Hold>0&&FMath::Abs(Block.Detour.X)>60&&Sight(JammedPos,Block.Detour,28));
+    V Committed=Block.Detour;
+    for(int Tick=0;Tick<5;++Tick)FollowRoute(Block,JammedPos,Beyond,.05f,0);
+    Check(TEXT("StableTurn"),Block.Hold>0&&Block.Detour.Equals(Committed));
+    bool Clearance=true;
+    for(int SideSign:{-1,1}){
+        V Along(SideSign,0,0);
+        Clearance&=!CartPath(Along*612,Along*680,Along)&&CartPath(Along*680,Along*550,-Along);
+        Clearance&=!CartPath(V(170,552*SideSign,0),V(170,703*SideSign,0),V(0,SideSign,0));
+        Clearance&=CartPath(V(0,552*SideSign,0),V(0,803*SideSign,0),V(0,SideSign,0));
+    }
+    Check(TEXT("CartClearance"),Clearance);
+    bool Roster=true,Names=true,FocusOK=true;
+    int OldLead=Lead;
+    for(Lead=0;Lead<4;Lead++){
+        Fresh(0);
+        TSet<FString> Unique;
+        for(auto& A:People)Unique.Add(WardNames[A.Portrait]);
+        Names&=Unique.Num()==6;
+        for(int k=0;k<3;k++)Roster&=People[k].Portrait==PatientTeams[Lead][k];
+        const V Active=DisplaySpot(Lead,Lead,true,140,0),Other=DisplaySpot(Lead,(Lead+1)%4,true,140,0);
+        FocusOK&=Active.X<Other.X&&FMath::IsNearlyEqual(Active.Y/(Active.X-184),Other.Y/(Other.X-184),.0001);
+        FocusOK&=FMath::Abs(Active.Z+140-DisplaySpot(Lead,Lead,true,155,0).Z-155)<5;
+    }
+    Lead=OldLead;
+    Check(TEXT("ParticipantNames"),Names);
+    Check(TEXT("LineupRoster"),Roster);
+    Check(TEXT("SelectionFocus"),FocusOK);
     Fresh(0);
+    People[1].Route=Block;
+    Damage(3,1,35,V(0,1,0));
+    Check(TEXT("ResetRoute"),!People[1].Route.Active&&People[1].Route.Hold==0);
     for(int SlotRole=0;SlotRole<3;SlotRole++){
         Fresh(SlotRole);
         TSet<int> Faces;
@@ -43,9 +88,10 @@ void AWardHUD::RecordQA(){
     }
     Check(TEXT("DoorBoundary"),Rooms);
     auto Travel=[](V Pos,V Goal){
+        FWardRoute Path;
         for(int Tick=0;Tick<540;Tick++){
             if(V::Dist2D(Pos,Goal)<18)return true;
-            V Direction=RightLane(Pos,(ViaDoor(Pos,Goal)-Pos).GetSafeNormal());
+            V Direction=RightLane(Pos,FollowRoute(Path,Pos,Goal,.0281f,0));
             Pos=Constrain(Pos,Pos+Direction.GetClampedToMaxSize(1)*8.66);
             if(WallHit(Pos,29))return false;
         }
@@ -108,6 +154,7 @@ void AWardHUD::RecordQA(){
     CallState=2; CallBay=4; CallTime=1;Couple[0]=4;Couple[1]=5;Responder=0;
     People[0].P=Door(4)-V(0,100,0);Points[1]=6;
     Play(.016f);
+    Check(TEXT("KnockNotice"),NoticeSide==1&&Notice.Contains(TEXT("医療 +1"))&&NoticeTime>0);
     Check(TEXT("KnockWin"),Mode==2&&Points[1]==7&&People[0].Knocks==1&&!CallState&&Shots.Num()==12);
     Damage(0,3,200,V(1,0,0));
     Check(TEXT("FrozenScore"),Points[1]==7&&People[3].HP==100);
@@ -115,6 +162,7 @@ void AWardHUD::RecordQA(){
     Check(TEXT("Restart"),Shots.IsEmpty()&&Points[0]==0&&Points[1]==0&&Left==90);
     CallState=2;CallTime=.001f;CallBay=4;Couple[0]=1;Couple[1]=2;Responder=3;
     Play(.016f);
+    Check(TEXT("TimeoutNotice"),NoticeSide==0&&Notice.Contains(TEXT("時間切れ"))&&Notice.Contains(TEXT("患者 +1")));
     Check(TEXT("Timeout"),Points[0]==1&&!Private(1)&&!Private(2));
     Fresh(0);Left=.001f;Play(.016f);
     Check(TEXT("Draw"),Mode==2&&Points[0]==Points[1]&&Left==0);
@@ -160,6 +208,17 @@ void AWardHUD::RecordQA(){
     UpdateCall(.02f);
     Check(TEXT("SevenSeconds"),CallState==2&&CallTime==7&&!Curtain->IsHidden());
     Damage(0,A,150,V(0,1,0));
+    bool Hidden=true;
+    const bool OldView=ShoulderView;
+    for(bool View:{true,false}){
+        ShoulderView=View;
+        for(auto Spot:{Door(4),V::ZeroVector,People[A].P}){
+            UpdateVisibility(Spot);
+            Hidden &= People[A].Body->IsHidden() && People[B].Body->IsHidden();
+        }
+    }
+    ShoulderView=OldView;
+    Check(TEXT("ViewPrivacy"),Hidden);
     Check(TEXT("HiddenSafe"),People[A].HP==100&&People[A].Body->IsHidden()&&People[B].Body->IsHidden());
     Mode=3;Play(.05f);Check(TEXT("Pause"),Left==90&&CallTime==7);
     Mode=1;EndCall(-1);
@@ -172,6 +231,7 @@ void AWardHUD::RecordQA(){
     People[0].P=Door(4)-V(0,100,0);Points[1]=6;Play(.016f);
     Check(TEXT("FinalFrame"),Points[0]==0&&Points[1]==7&&Mode==2);
     Fresh(0);
+    Check(TEXT("NoStaleHint"),Responder==-1&&NoticeTime<=0&&Notice.IsEmpty()&&CallTime==0);
     Check(TEXT("Cleanup"),Curtain->IsHidden()&&Shots.Num()==0&&!CallState&&Points[1]==0);
     Practice=true;Left=.01f;Points[0]=6;Award(0);Play(.02f);
     Check(TEXT("Practice"),Mode==1&&Left==.01f&&Points[0]==7);
@@ -238,6 +298,50 @@ void AWardHUD::RecordQA(){
     AdvanceMatch(.5f);
     Check(TEXT("SlowClock"),ClockOK&&Mode==2&&Left==0);
     Fresh(0);
+    bool Used=false;
+    bool EdgeOK=!KnockInput(false,false,Used,6.f) && KnockInput(false,true,Used,5.f) &&
+                !KnockInput(false,true,Used,4.f) && !KnockInput(false,false,Used,3.f);
+    Check(TEXT("KnockOnce"),EdgeOK);
+    Check(TEXT("InterventionDelay"),!KnockInput(true,false,Used,3.01f)&&KnockInput(true,false,Used,2.89f));
+    Fresh(1);
+    CallState=2;CallBay=4;CallTime=5;Couple[0]=4;Couple[1]=5;Responder=0;
+    People[0].Wait=1;
+    UpdateCall(.01f);
+    Check(TEXT("ReliefNurse"),Responder==2 && People[Responder].Job==1);
+    EndCall(-1);
+    bool CurtainSafe=true,AboveBed=true,Shoulders=true,LimitOK=true,SafeHeight=true,ReachOK=true;
+    for(int RoomId=0;RoomId<6;++RoomId){
+        V Entry=Door(RoomId);
+        int Sy=Entry.Y<0?-1:1;
+        for(int Dir:{-1,1}){
+            float Len=1;
+            V Eye=BehindPlayer(Entry-V(0,80*Sy,0),R(0,-90*Sy,0),Dir,.016,Len,RoomId);
+            CurtainSafe &= Bay(Eye)<0 && Len<1;
+            Len=1;
+            V High=BehindPlayer(Entry+V(0,244*Sy,0),R(0,-90*Sy,0),Dir,.016,Len);
+            AboveBed &= High.Z>160 && Len>.9f;
+            Len=1;
+            V Lateral=BehindPlayer(V::ZeroVector,R::ZeroRotator,Dir,.016,Len);
+            Shoulders &= FMath::Abs(Lateral.Y-Dir*64)<.001;
+            ReachOK &= InReach(Entry+V(0,Dir*166,0),RoomId) && !InReach(Entry+V(0,Dir*167,0),RoomId);
+        }
+    }
+    for(int Frame=0;Frame<180;Frame++){
+        double Z=OverheadHeight(5,2,Frame/60.);
+        SafeHeight &= Z<=948 && Z>=600;
+        const float From=Frame*2.f;
+        for(bool Charge:{false,true}){
+            float Next=TrackFacing(From,From+179,492,1.f/30,Charge);
+            LimitOK &= FMath::Abs(FMath::FindDeltaAngleDegrees(From,Next))<=(Charge?84.01f:215.01f)/30.f;
+        }
+    }
+    Check(TEXT("CameraCurtain"),CurtainSafe);
+    Check(TEXT("CameraBed"),AboveBed);
+    Check(TEXT("CameraSide"),Shoulders);
+    Check(TEXT("CameraTurn"),LimitOK);
+    Check(TEXT("CameraCeiling"),SafeHeight);
+    Check(TEXT("KnockReach"),ReachOK);
+    Fresh(0);
     bool ClearBodies=true,Recover=true,Hide=true;
     for(int RoomIndex=0;RoomIndex<6;RoomIndex++){
         V Entry=Door(RoomIndex);
@@ -301,6 +405,42 @@ void AWardHUD::RecordQA(){
         }
     }
     Check(TEXT("CorrectiveDelta"),MorphOK);
+    bool Matching=true;
+    FString SurfaceReport=TEXT("Style,Role,Shared,PositionCm,NormalError,FrontUVError,ColorByteDelta\n");
+    for(auto& Actor:People){
+        if(!Actor.Skin || !Actor.Torso[0] || !Actor.Torso[1] || !Actor.SkinDetail){Matching=false; continue;}
+        auto Atlas=Actor.SkinDetail->K2_GetTextureParameterValue(TEXT("Uniform"));
+        bool Shared=Atlas && Atlas->GetName()==FString::Printf(TEXT("Scan%d"),Actor.Job);
+        double PositionGap=0,NormalGap=0,UvGap=0;
+        int TintGap=0;
+        auto HeadSection=Actor.Skin->GetProcMeshSection(0);
+        for(int Rear=0;Rear<2;Rear++){
+            auto BodySection=Actor.Torso[Rear]->GetProcMeshSection(0);
+            Shared&=Actor.Torso[Rear]->GetMaterial(0)==Actor.SkinDetail;
+            if(!HeadSection || !BodySection || BodySection->ProcVertexBuffer.Num()<26){Matching=false;continue;}
+            for(int K=0;K<26;K++){
+                const auto& Rib=BodySection->ProcVertexBuffer[K];
+                double Best=1.e9;
+                int Match=-1;
+                for(int Vertex:Actor.RimVertices){
+                    double Gap=V::Dist(Actor.Neutral[Vertex]+Actor.Head->GetRelativeLocation(),Rib.Position);
+                    if(Gap<Best){Best=Gap;Match=Vertex;}
+                }
+                if(Match<0){Matching=false;continue;}
+                const auto& Skull=HeadSection->ProcVertexBuffer[Match];
+                PositionGap=FMath::Max(PositionGap,Best);
+                NormalGap=FMath::Max(NormalGap,V::Dist(Actor.Normal[Match],Rib.Normal));
+                if(!Rear)UvGap=FMath::Max(UvGap,(Skull.UV1-Rib.UV1).Size());
+                TintGap=FMath::Max(TintGap,FMath::Max3(FMath::Abs(int(Skull.Color.R)-Rib.Color.R),
+                    FMath::Abs(int(Skull.Color.G)-Rib.Color.G),FMath::Abs(int(Skull.Color.B)-Rib.Color.B)));
+            }
+        }
+        SurfaceReport+=FString::Printf(TEXT("%d,%d,%d,%.8f,%.8f,%.8f,%d\n"),
+            Actor.Portrait,Actor.Job,int(Shared),PositionGap,NormalGap,UvGap,TintGap);
+        Matching&=Shared && PositionGap<.001 && NormalGap<.001 && UvGap<.00001 && TintGap<=1;
+    }
+    FFileHelper::SaveStringToFile(SurfaceReport,*(FPaths::ProjectSavedDir()/TEXT("Collar.csv")));
+    Check(TEXT("CollarContinuity"),Matching);
     bool NeckOK=true;
     FString Seam=TEXT("Style,Motion,UniqueRim,PeakGapCm,Frame,NormalError\n");
     const R Poses[]={R(0,60,0),R(28,0,0),R(-34,0,0),R(6,8,5),R(18,42,15),R(-25,17,9),R(34,10,25)};
@@ -334,6 +474,34 @@ void AWardHUD::RecordQA(){
         }
     }
     Check(TEXT("NeckRim"),NeckOK);
+    bool Surfaces=true,EyeOK=true,Regions=true,Bindings=true;
+    FString Inventory=TEXT("Style,Bones,Mapped,Missing,Controls,Driven,Unused\n"),Details;
+    for(auto& P:People){
+        const int Id=P.Portrait;
+        const auto& Rig=Rigs[Id];
+        if(!Rig||!Rig->Individual||!P.Skin){Bindings=Surfaces=false;continue;}
+        Inventory+=FString::Printf(TEXT("%d,%d,%d,%d,%d,%d,%d\n"),Id,Rig->Bones.Num(),Rig->Mapped,
+            Rig->MissingJoints.Num(),Rig->Controls.Num(),Rig->BoundInputs.Num(),Rig->Controls.Num()-Rig->BoundInputs.Num());
+        Bindings&=Rig->Mapped+Rig->MissingJoints.Num()==Rig->Bones.Num()&&Rig->BoundInputs.Num()==21;
+        for(const auto& Name:Rig->MissingJoints)
+            Details+=FString::Printf(TEXT("%d,joint,%s\n"),Id,*Name);
+        for(const auto& Item:Rig->Controls)if(!Rig->BoundInputs.Contains(Item.Value))
+            Details+=FString::Printf(TEXT("%d,control,%s\n"),Id,*Item.Key);
+        Surfaces&=P.SkinDetail && P.Skin->GetMaterial(0)==P.SkinDetail &&
+            FMath::IsNearlyEqual(P.SkinDetail->K2_GetScalarParameterValue(TEXT("Smile")),P.Grin,.001f)&&
+            FMath::IsNearlyEqual(P.SkinDetail->K2_GetScalarParameterValue(TEXT("Flush")),P.Flush,.001f)&&
+            FMath::IsNearlyEqual(P.SkinDetail->K2_GetScalarParameterValue(TEXT("Brow")),P.Brow,.001f);
+        EyeOK&=P.EyeIndices.Num()==444&&P.Skin->GetMaterial(1)&&P.Skin->GetMaterial(1)->GetName()==TEXT("M_WardEye");
+        int Teeth=0,Gums=0;
+        for(const auto& UV:P.DepthUV){Teeth+=UV.Y>0;Gums+=UV.Y<0;}
+        Regions&=Teeth>=220&&Gums>=1500&&P.DepthUV.Num()==P.Neutral.Num();
+    }
+    Check(TEXT("RigBindings"),Bindings);
+    Check(TEXT("SurfaceParams"),Surfaces);
+    Check(TEXT("EyeShader"),EyeOK);
+    Check(TEXT("OralRegions"),Regions);
+    FFileHelper::SaveStringToFile(Inventory,*(FPaths::ProjectSavedDir()/TEXT("RigBindings.csv")));
+    FFileHelper::SaveStringToFile(Details,*(FPaths::ProjectSavedDir()/TEXT("Unassigned.csv")));
     FFileHelper::SaveStringToFile(Seam,*(FPaths::ProjectSavedDir()/TEXT("NeckRim.csv")));
     FFileHelper::SaveStringToFile(Measurements,*(FPaths::ProjectSavedDir()/TEXT("ExpressionDelta.csv")));
     FFileHelper::SaveStringToFile(Result,*(FPaths::ProjectSavedDir()/TEXT("Cases.txt")));

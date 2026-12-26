@@ -19,8 +19,14 @@ def inspect(path):
     restored=[line.split('language ')[-1] for line in lines if 'LogTemp: Display: Ward restored language ' in line]
     if len(original)!=3 or original!=restored:
         raise ValueError(f'Language mismatch {original} -> {restored}')
-    return dict(results=results,errors=len(errors),restored=restored,
-                timingWarnings=[line.split('Warning: ')[-1] for line in lines if 'Warning: Smoke tests took' in line])
+    timing=[line for line in lines if 'Warning: Smoke tests took' in line]
+    if timing:raise ValueError(timing[0])
+    load=[re.search(r'Ward reference keys (\d+) in ([\d.]+) ms',line) for line in lines if 'Ward reference keys' in line]
+    if len(load)!=1 or not load[0] or int(load[0][1])==0:raise ValueError('Missing localization fixture data')
+    durations={k:float(re.search(r'\(([\d.]+)ms\)',v)[1]) for k,v in results.items()}
+    return dict(results=results,errors=len(errors),editorLanguage=restored[0],
+                referenceKeys=int(load[0][1]),resourceReadMs=float(load[0][2]),
+                fixtureMs=round(sum(durations.values()),3),timingWarnings=timing)
 
 if __name__=='__main__':
     print(json.dumps(inspect(Path(sys.argv[1])),indent=2))

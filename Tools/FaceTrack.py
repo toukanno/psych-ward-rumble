@@ -32,7 +32,7 @@ def track(args, dst):
     vision = mp.tasks.vision
     options = vision.FaceLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(model_asset_buffer=model(args.model)),
-        running_mode=vision.RunningMode.VIDEO, output_face_blendshapes=True, num_faces=1)
+        running_mode=vision.RunningMode.VIDEO, output_face_blendshapes=True, num_faces=2)
     with vision.FaceLandmarker.create_from_options(options) as detector:
         cap = cv2.VideoCapture(args.device if args.camera else str(args.video))
         game = None
@@ -41,13 +41,17 @@ def track(args, dst):
                 raise RuntimeError("カメラの使用中のアプリを閉じ、Windows の権限を確認してください。" if args.camera else "動画を開けませんでした。")
             if args.camera:print(f"使用中のカメラ #{args.device} ({cap.getBackendName()})   F8 で停止",flush=True)
             fps = min(120, max(1, cap.get(cv2.CAP_PROP_FPS) or 30))
+            multiple=False
             start = time.monotonic()
             old, count, found, previous = -1, 0, 0, None
             last_sample, repeats = None, 0
             while game is None or game.poll() is None:
                 if dst.with_suffix(".stop").exists():break
                 ok, frame = cap.read()
+                if dst.with_suffix(".stop").exists():break
                 if not ok:
+                    if args.camera:
+                        print("カメラの入力が途切れました。通常の表情に戻します。",flush=True)
                     if args.camera or args.once or not found:
                         break
                     previous = None
@@ -62,7 +66,12 @@ def track(args, dst):
                 old, count = stamp, count+1
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 result = detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), stamp)
-                if result.face_blendshapes:
+                # Never transfer a second person's expressions to the player.
+                nfaces=len(result.face_blendshapes)
+                if nfaces>1 and not multiple:
+                    print("顔が複数映っています。1人になるまで表情入力を一時停止します。",flush=True)
+                multiple=nfaces>1
+                if nfaces==1:
                     scores = {s.category_name:s.score for s in result.face_blendshapes[0]}
                     values = sample(scores)
                     repeats = repeats+1 if values==last_sample else 1
