@@ -60,7 +60,7 @@ class Runner(unittest.TestCase):
             (self.root / "Content/WardData" / name).write_bytes(b"generated")
         on_stage(self.stage)
         for suite, count in (("VisualQA", 180), ("EnvironmentQA", 28), ("PoseQA", 90),
-                             ("FacilityQA", 16), ("HandQA", 36)):
+                             ("FacilityQA", 16), ("HandQA", 36), ("Test", 20)):
             folder = self.stage / suite
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "manifest.json").write_text(json.dumps({
@@ -89,7 +89,7 @@ class Runner(unittest.TestCase):
     def test_local_release_and_evidence(self):
         result = self.verify()
         self.assertEqual(result["state"], "passed_pending_visual_review", result)
-        self.assertEqual(sum(result["screenshots"].values()), 350)
+        self.assertEqual(sum(result["screenshots"].values()), 370)
         self.assertEqual(result["seriesMatches"] + result["matrixMatches"], 180)
         self.assertEqual(result["benchmark"]["runs"], 12)
         self.assertFalse(result["benchmark"]["deviceWideSamplesAvailable"])

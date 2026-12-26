@@ -22,6 +22,14 @@ inline bool FreshCapture(double Age)
     // 不正な未来時刻の入力を永続的に使用しない。
     return std::isfinite(Age) && Age >= -0.1 && Age < .75;
 }
+// 音声プレビューは顎と下唇だけを動かし、瞬きや感情表現はゲーム側に残す。
+inline bool ApplySpeech(float (&Values)[21], float Open)
+{
+    if (!std::isfinite(Open) || Open < 0.f || Open > .56f) return false;
+    Values[0] = Open;
+    Values[10] = Values[20] = Open * .26f;
+    return true;
+}
 inline bool Normalizable(double Sum)
 {
     return std::isfinite(Sum) && Sum > 1e-6 && Sum <= 64.;

@@ -18,6 +18,14 @@ int main()
     assert(!ValidInfluence(1, 3, -0.1f) && !ValidInfluence(1, 3, 1.1f));
     assert(FreshCapture(0) && FreshCapture(.749) && FreshCapture(-.05));
     assert(!FreshCapture(.75) && !FreshCapture(-1) && !FreshCapture(Nan));
+    float values[21] = {};
+    for (int i = 0; i < 21; ++i) values[i] = float(i) * .01f;
+    assert(ApplySpeech(values, .56f) && values[0] == .56f);
+    assert(values[10] == values[20] && std::abs(values[10]-.1456f) < 1.e-6f);
+    assert(!ApplySpeech(values, -.01f) && !ApplySpeech(values, .57f));
+    assert(!ApplySpeech(values, Nan) && !ApplySpeech(values, Inf) && values[0] == .56f);
+    assert(ApplySpeech(values, 0.f));
+    for (int i = 0; i < 21; ++i) assert(values[i] == (i%10 ? float(i)*.01f : 0.f));
     assert(Normalizable(.8) && Normalizable(1) && !Normalizable(0));
     assert(!Normalizable(Inf) && !Normalizable(65));
     double a=.3,b=.6;

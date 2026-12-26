@@ -23,6 +23,7 @@ struct FWardRig
     TArray<TArray<FLink>> Weights;
     TMap<FString, int> Controls;
     FString Input;
+    bool SpeechPreview = false;
     int Mapped = 0;
     int Style = 0;
     // Warp the rest pose and bind points together, then recover parent-local offsets.
@@ -72,6 +73,7 @@ struct FWardRig
     explicit FWardRig(int32 Portrait)
     {
         FParse::Value(FCommandLine::Get(), TEXT("WardFace="), Input);
+        SpeechPreview = FParse::Param(FCommandLine::Get(), TEXT("WardSpeechPreview"));
         auto Path = FString::Printf(TEXT("/Game/Real/WardCast%d_Head.WardCast%d_Head"), Portrait, Portrait);
         auto DNA = LoadObject<UDNA>(nullptr, *Path, nullptr, LOAD_NoWarn);
         const bool CustomDNA = DNA != nullptr;
@@ -194,15 +196,26 @@ struct FWardRig
         if (Player && !Input.IsEmpty())
         {
             TArray<uint8> Buf;
-            if (WardRigValidation::FreshCapture((FDateTime::UtcNow()-IFileManager::Get().GetTimeStamp(*Input)).GetTotalSeconds()) && FFileHelper::LoadFileToArray(Buf, *Input) && Buf.Num() == sizeof(Values))
+            const int32 Bytes = SpeechPreview ? sizeof(float) : sizeof(Values);
+            if (WardRigValidation::FreshCapture((FDateTime::UtcNow()-IFileManager::Get().GetTimeStamp(*Input)).GetTotalSeconds()) &&
+                IFileManager::Get().FileSize(*Input) == Bytes && FFileHelper::LoadFileToArray(Buf, *Input) && Buf.Num() == Bytes)
             {
-                Captured = true;
-                for (int i = 0; i < 21; i++)
+                if (SpeechPreview)
                 {
-                    float A;
-                    FMemory::Memcpy(&A, Buf.GetData() + 4 * i, 4);
-                    if (FMath::IsFinite(A))
-                        Values[i] = FMath::Clamp(A, 0.f, 1.f);
+                    float Open;
+                    FMemory::Memcpy(&Open, Buf.GetData(), sizeof(Open));
+                    Captured = WardRigValidation::ApplySpeech(Values, Open);
+                }
+                else
+                {
+                    Captured = true;
+                    for (int i = 0; i < 21; i++)
+                    {
+                        float A;
+                        FMemory::Memcpy(&A, Buf.GetData() + 4 * i, 4);
+                        if (FMath::IsFinite(A))
+                            Values[i] = FMath::Clamp(A, 0.f, 1.f);
+                    }
                 }
             }
         }

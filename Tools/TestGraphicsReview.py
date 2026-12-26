@@ -60,6 +60,26 @@ class Review(unittest.TestCase):
             self.assertIn(item["src"], index.links)
             self.assertTrue((self.stage / unquote(item["src"])).is_file())
 
+    def test_gameplay_review_and_matching_conditions(self):
+        from Release import gameplay_manifest
+        from TestRelease import Gates
+        case = Gates()
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        saved = self.stage / "Test/Saved"
+        shutil.copytree(case.saved, saved)
+        (saved.parent / "manifest.json").write_text(json.dumps(gameplay_manifest(saved)))
+        page = review.generate(self.stage)
+        self.assertEqual(len(Index(page).images), 370)
+        self.assertIn("カーテン", page.read_text(encoding="utf8"))
+        shutil.copytree(self.stage, self.previous)
+        self.assertEqual(len(Index(review.generate(self.stage, self.previous)).images), 740)
+        (saved / "Runtime.txt").write_text("5.9.0 D3D12")
+        with self.assertRaisesRegex(ValueError, "Capture manifest mismatch: Test"):
+            review.generate(self.stage)
+        (saved.parent / "manifest.json").write_text(json.dumps(gameplay_manifest(saved)))
+        self.assertEqual(len(Index(review.generate(self.stage, self.previous)).images), 720)
+
     def test_matching_previous_views(self):
         shutil.copytree(self.stage, self.previous)
         page = review.generate(self.stage, self.previous)

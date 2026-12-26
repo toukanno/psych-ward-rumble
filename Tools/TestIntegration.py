@@ -36,9 +36,22 @@ class Integration(unittest.TestCase):
             self.assertIn("M_WardFaceSeamV2_",text)
         for i in range(6):
             self.assertIn("M_WardFaceSeamV2_"+str(i),VerifyGraphics59.REAL)
-        self.assertIn("Hair6",VerifyGraphics59.REAL)
-        self.assertIn("Hair6",build)
-        self.assertIn("Hair6",portrait)
+        groom=(SOURCE/"WardHair.inl").read_text(encoding="utf8")
+        updated={"M_Cornea_V2","MisakiBob_V2","Hair6_V2"}
+        updated.update(f"Hair{i}_V2" for i in range(5))
+        updated.update(f"M_Fibre{i}_V2" for i in range(6))
+        required=re.search(r'set "WARD_PORTRAITS=([^"]+)"',build)
+        self.assertIsNotNone(required)
+        self.assertEqual(set(required.group(1).split()),updated)
+        self.assertEqual(build.count("%WARD_PORTRAITS%"),2)
+        self.assertTrue(updated.issubset(VerifyGraphics59.REAL))
+        self.assertTrue({name[:-3] for name in updated}.isdisjoint(VerifyGraphics59.REAL))
+        self.assertIn("Hair6_V2",portrait)
+        self.assertIn("M_Cornea_V2.M_Cornea_V2",game)
+        self.assertIn("WardGroomName(HairStyle)",game)
+        self.assertIn("WardGroomName(Style)",groom)
+        for name in ("Hair%d_V2","MisakiBob_V2"):
+            self.assertIn(name,groom)
         self.assertEqual(game.count("F.CollarUV, F.Pores, F.ToothMask,"),2)
         self.assertIn("WardSidePart",game)
 

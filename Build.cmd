@@ -6,7 +6,8 @@ if not defined UE exit /b 1
 call "%UE%\Build\BatchFiles\Build.bat" WardEditor Win64 Development -Project="%~dp0Ward.uproject" -WaitMutex -MaxParallelActions=4
 if errorlevel 1 exit /b 1
 set "WARD_REFRESH="
-for %%i in (WardDNA M_Cornea M_Neck0 M_Neck1 M_Neck2 Hair0 Hair1 Hair2 Hair3 Hair4 Hair6 MisakiBob) do if not exist "%~dp0Content\Real\%%i.uasset" set "WARD_REFRESH=1"
+set "WARD_PORTRAITS=M_Cornea_V2 Hair0_V2 Hair1_V2 Hair2_V2 Hair3_V2 Hair4_V2 Hair6_V2 MisakiBob_V2 M_Fibre0_V2 M_Fibre1_V2 M_Fibre2_V2 M_Fibre3_V2 M_Fibre4_V2 M_Fibre5_V2"
+for %%i in (WardDNA M_Neck0 M_Neck1 M_Neck2 %WARD_PORTRAITS%) do if not exist "%~dp0Content\Real\%%i.uasset" set "WARD_REFRESH=1"
 if not exist "%~dp0Content\WardData\Head.bin" set "WARD_REFRESH=1"
 if not exist "%~dp0Content\WardData\Bind.bin" set "WARD_REFRESH=1"
 for %%i in (0 1 2 3 4 5 6 8 9) do if not exist "%~dp0Content\Real\Scan%%i.uasset" set "WARD_REFRESH=1"
@@ -17,7 +18,7 @@ if defined WARD_REFRESH (
  "%UE%\Binaries\Win64\UnrealEditor-Cmd.exe" "%~dp0Ward.uproject" -run=pythonscript -script="%~dp0Tools\Surfaces.py" -nullrhi -unattended -nosplash -nop4 -stdout
  if errorlevel 1 exit /b 1
 )
-for %%i in (WardDNA M_Cornea M_Neck0 M_Neck1 M_Neck2 Hair0 Hair1 Hair2 Hair3 Hair4 Hair6 MisakiBob WardWear) do if not exist "%~dp0Content\Real\%%i.uasset" exit /b 1
+for %%i in (WardDNA M_Neck0 M_Neck1 M_Neck2 %WARD_PORTRAITS% WardWear) do if not exist "%~dp0Content\Real\%%i.uasset" exit /b 1
 for %%i in (0 1 2 3 4 5 6 8 9) do if not exist "%~dp0Content\Real\Scan%%i.uasset" exit /b 1
 for %%i in (0 1 2 3 4 5) do if not exist "%~dp0Content\Real\M_WardFaceSeamV2_%%i.uasset" exit /b 1
 for %%i in (Glass Droplet Curtain Wear) do if not exist "%~dp0Content\Real\M_Ward%%iV1.uasset" exit /b 1

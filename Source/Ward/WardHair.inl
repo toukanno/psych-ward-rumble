@@ -5,14 +5,32 @@
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "HairDescription.h"
 #include "UObject/SavePackage.h"
+#include "UObject/UnrealType.h"
+#include "WardGroomBinding.h"
+
+// 公開の書き込みAPIがない場合だけ、新規グルームの配列と要素型を確認して初期化する。
+template<class Element>
+static TArray<Element>* WardGroomArray(UGroomAsset &Asset, FName Name)
+{
+    auto *Array = FindFProperty<FArrayProperty>(Asset.GetClass(), Name);
+    auto *Inner = Array ? CastField<FStructProperty>(Array->Inner) : nullptr;
+    if (!Inner || Inner->Struct != Element::StaticStruct()) return nullptr;
+    return Array->ContainerPtrToValuePtr<TArray<Element>>(&Asset);
+}
 #endif
+
+// 旧版の生成済みアセットを残し、生成時と実行時で同じ名前を使う。
+static FString WardGroomName(int32 Style)
+{
+    return Style == 5 ? FString(TEXT("MisakiBob_V2")) : FString::Printf(TEXT("Hair%d_V2"), Style);
+}
 
 bool AWardMode::BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial)
 {
 #if WITH_EDITOR
     if (Style < 0 || Style > 6 || !HairMaterial)
         return false;
-    FString Name = Style==5 ? TEXT("MisakiBob") : FString::Printf(TEXT("Hair%d"), Style);
+    const FString Name = WardGroomName(Style);
     FString Path = TEXT("/Game/Real/") + Name;
     UPackage *Package = CreatePackage(*Path);
     auto Groom = NewObject<UGroomAsset>(Package, *Name, RF_Public | RF_Standalone);
@@ -103,12 +121,23 @@ bool AWardMode::BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial)
     }
     if (!Count)
         return false;
-    Groom->SetNumGroup(1);
+    Groom->SetNumGroup(1, true, true);
     FHairGroupsMaterial Mat;
     Mat.Material = HairMaterial;
     Mat.SlotName = TEXT("Fibres");
-    Groom->GetHairGroupsMaterials().Add(Mat);
-    Groom->GetHairGroupsRendering()[0].MaterialSlotName = Mat.SlotName;
+    const bool Bound = WardGroomBinding::Bind(*Groom, Mat, [](UGroomAsset &Asset, const FHairGroupsMaterial &Slot) {
+        auto *Materials = WardGroomArray<FHairGroupsMaterial>(Asset, FName(TEXT("HairGroupsMaterials")));
+        auto *Rendering = WardGroomArray<FHairGroupsRendering>(Asset, FName(TEXT("HairGroupsRendering")));
+        if (!Materials || !Rendering || !Rendering->IsValidIndex(0)) return false;
+        Materials->Add(Slot);
+        (*Rendering)[0].MaterialSlotName = Slot.SlotName;
+        return true;
+    });
+    if (!Bound)
+    {
+        UE_LOG(LogTemp, Error, TEXT("Ward: failed to bind material slot for %s"), *Name);
+        return false;
+    }
     Groom->CommitHairDescription(MoveTemp(Desc), EHairDescriptionType::Source);
     if (!Groom->CacheDerivedDatas())
         return false;

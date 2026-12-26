@@ -539,7 +539,7 @@ void AWardHUD::Build()
                     B({X + U * 42, W + H * 85, 48}, {6, 6, 69}, Steel, 2);
                 }
             B({X, W, 55}, {113, 220, 15}, Steel);
-            B({X, W - S * 35, 86}, {110, 136, 12}, 0x98b1b5);
+            // シーツは BuildBays で6床分の曲面をまとめて生成する。
             B({X, W + S * 70, 87}, {89, 54, 22}, Snow, 1);
             for (int U : {-1, 1})
             {
@@ -1128,13 +1128,14 @@ bool FitFace(FContender &F, double Scale)
     }
     F.Skin->CreateMeshSection_LinearColor(1, Globes, EyeTris, InitialNormals, F.IrisUV, F.WhiteUV, {}, {}, F.EyeTint, {},
                                           false);
-    F.Skin->SetMaterial(1, LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Real/M_Cornea.M_Cornea")));
+    F.Skin->SetMaterial(1, LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Real/M_Cornea_V2.M_Cornea_V2")));
     F.Skin->RegisterComponent();
     const int HairStyle = ID==0 && FParse::Param(FCommandLine::Get(),TEXT("WardSidePart")) ? 6 : ID;
     if (!FParse::Param(FCommandLine::Get(), TEXT("WardNoHair")))
-        if (auto Asset =
-                LoadObject<UGroomAsset>(nullptr, ID == 5 ? TEXT("/Game/Real/MisakiBob.MisakiBob")
-                                                         : *FString::Printf(TEXT("/Game/Real/Hair%d.Hair%d"), HairStyle, HairStyle)))
+    {
+        const FString GroomName = WardGroomName(HairStyle);
+        if (auto Asset = LoadObject<UGroomAsset>(
+                nullptr, *FString::Printf(TEXT("/Game/Real/%s.%s"), *GroomName, *GroomName)))
         {
             auto Hair = NewObject<UGroomComponent>(F.Body);
             Hair->SetupAttachment(F.Head);
@@ -1143,6 +1144,7 @@ bool FitFace(FContender &F, double Scale)
             Hair->RegisterComponent();
             F.GroomRoot = Hair;
         }
+    }
     return true;
 }
 void ApplyMotion(FContender &F, int I, double Speed, float Dt, V Aim, bool Reduced = false)
@@ -2256,6 +2258,8 @@ void AWardHUD::Show()
           .205f, .91f, 1.08f, Amber);
     if (!CaptureOff && FParse::Param(FCommandLine::Get(), TEXT("WardCaptureActive")))
         Label(TEXT("顔入力   F8 停止"), .88, .032, .8, Amber);
+    if (!CaptureOff && FParse::Param(FCommandLine::Get(), TEXT("WardSpeechPreview")))
+        Label(TEXT("音声連動   F8 停止"), .88, .032, .8, Amber);
     if (HitClock > 0 && Mode == 1 && !Options[19])
     {
         double Angle = FMath::DegreesToRadians(LastAngle - (ShoulderView ? LookYaw : 0));
@@ -2710,7 +2714,8 @@ void AWardHUD::DrawHUD()
             BeginRound(1);
         if (Old < 17 && Time >= 17)
             BeginRound(2);
-        if (CallState == 2 && Mode == 1 && !HasCallShot)
+        // 同フレームで時刻指定のスクリーンショットを上書きしない。
+        if (CallState == 2 && Mode == 1 && !HasCallShot && !FScreenshotRequest::IsScreenshotRequested())
         {
             HasCallShot = true;
             FScreenshotRequest::RequestScreenshot(TEXT("Curtain.png"), true, false);

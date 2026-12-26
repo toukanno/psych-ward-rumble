@@ -19,6 +19,8 @@ SUITES = {
     "HandQA": ("手のプレビュー", VisualQA.validate_hand),
 }
 LABELS = {
+    "Curtain": "カーテン", "Settings": "設定", "Keys": "操作キー",
+    **{f"Ward{n}": f"開始から {n} 秒" for n in range(1, 43)},
     "front": "正面", "left": "左", "right": "右", "rear": "背面", "high": "上から", "low": "下から",
     "full-idle": "全身・静止", "full-walk": "全身・歩行", "full-run": "全身・走行", "impact": "衝突",
     "night": "夜間", "brighter": "明るめ", "emergency": "非常灯", "dim": "薄暗い室内",
@@ -56,7 +58,7 @@ def baseline_dirs(baseline):
         path /= "Saved" if path.name.lower() == "visualqa" else "VisualQA/Saved"
     result = {"VisualQA": path}
     if path.parent.name.lower() == "visualqa":
-        for suite in list(SUITES)[1:]:
+        for suite in [*list(SUITES)[1:], "Test"]:
             folder = path.parent.parent / suite
             if (folder / "manifest.json").is_file():
                 result[suite] = folder / "Saved"
@@ -71,6 +73,8 @@ def files(saved, suite):
     paths = [saved.parent / "manifest.json", saved / (suite + "Complete.txt")]
     if suite == "VisualQA":
         paths.extend((saved / "VisualQAError.txt", saved / "VisualSeam.csv"))
+    if suite == "Test":
+        paths.append(saved / "Runtime.txt")
     paths.extend(sorted(folder.glob("*.png")))
     for path in paths:
         if path.resolve() != path:
@@ -96,7 +100,11 @@ def read_shots(saved, suite, previous=False):
         indexed[key] = dict(row, file=key)
     if not previous:
         # 現在のデータは完了マーカー、構図ごとの画像、SHA-256、撮影条件を照合する。
-        actual = SUITES[suite][1](saved)
+        if suite == "Test":
+            from Release import gameplay_manifest
+            actual = gameplay_manifest(saved)
+        else:
+            actual = SUITES[suite][1](saved)
         checked = [dict(row, file=row["file"].replace("\\", "/")) for row in actual["screenshots"]]
         if indexed != {row["file"]: row for row in checked}:
             raise ValueError(f"Capture manifest mismatch: {suite}")
@@ -169,7 +177,11 @@ def generate(stage, baseline=None):
     previous_dirs = baseline_dirs(baseline)
     nav, sections = [], []
     total = paired = 0
-    for suite, (title, _) in SUITES.items():
+    # 旧形式の専用撮影だけの実行先にも対応する。
+    groups = {key: value[0] for key, value in SUITES.items()}
+    if (stage / "Test/manifest.json").is_file():
+        groups["Test"] = "通常プレイ・設定"
+    for suite, title in groups.items():
         saved = stage / suite / "Saved"
         rows = read_shots(saved, suite)
         older = previous_dirs.get(suite)

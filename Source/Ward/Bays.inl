@@ -1,4 +1,5 @@
 #include "WardWing.h"
+#include "WardLinen.h"
 // Six bays. World-space dimensions are in centimetres.
 namespace
 {
@@ -238,7 +239,8 @@ void AWardHUD::BuildBays()
     Curtain = Root();
     Curtain->SetActorHiddenInGame(true);
     auto WearMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Real/M_WardWearV1.M_WardWearV1"));
-    for (int i = 0; i < 6; i++)
+    FWardSurface Sheets[WardLinen::Sections];
+    for (int i = 0; i < WardLinen::Beds; i++)
     {
         V D = Door(i);
         double S = i < 3 ? -1. : 1.;
@@ -297,16 +299,17 @@ void AWardHUD::BuildBays()
         // Bedside cabinet, slippers and folded linens.
         double X = D.X - 163, Y = D.Y + S * 496;
         // A matching bedside light, book stack and blanket make each bay easy to identify.
-        const int Palette[]={0x4e9491,0xe59955,0x697dbc,0xd2ac53,0xaf6991,0x5b9074};
-        int Accent=Palette[i];
-        Part(Room,{D.X,S*1150.,94},{107,55,4},Accent);
-        // Bed linen seams and rounded pillow edges; visual-only details.
+        const int Accent=WardLinen::Colors[i+2];
+        WardLinen::Build(i,D.X,S,
+            [&](int Section,const WardLinen::Vertex &P) {
+                auto &Sheet=Sheets[Section];
+                Sheet.Normals.Add(V(P.NX,P.NY,P.NZ));
+                Sheet.UV.Add({P.U,P.V});
+                return Sheet.Vertices.Add(V(P.X,P.Y,P.Z));
+            },
+            [&](int Section,int A,int B,int C) { Sheets[Section].Indices.Append({A,B,C}); });
         for (int k : {-1, 1})
-        {
-            Part(Room, {D.X + k * 51, S * 1150., 96}, {2, 53, 1}, 0xd2dcda);
             Part(Room, {D.X + k * 38, S * 1255., 86}, {11, 43, 13}, Snow, 1);
-        }
-        Part(Room, {D.X, S * 1124., 96}, {98, 2, 1}, 0xd2dcda);
         Box(242, 180, 200, {4, 45, 62}, 0xd6d7ce);
         Box(239, 180, 212, {2, 35, 37}, Snow);
         for (int k=0;k<4;++k)
@@ -330,6 +333,21 @@ void AWardHUD::BuildBays()
             Part(Room, {D.X + 130 + j * 14, D.Y + S * 333, 5}, {19, 39, 10}, Color, 1);
         Part(Room, D + V(0, -S * 46, 1), {204, 55, 1}, Color);
     }
+    // 帯と縁を別の箱で重ねない。同じ布面を色ごとに分割し、既存の寝具と本の塗りを共有する。
+    auto Bedding=NewObject<UProceduralMeshComponent>(Room);
+    Bedding->SetupAttachment(Room->GetRootComponent());
+    Bedding->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Bedding->SetCastShadow(false);
+    for (int Section=0; Section<WardLinen::Sections; ++Section)
+    {
+        const auto &Sheet=Sheets[Section];
+        Bedding->CreateMeshSection_LinearColor(Section,Sheet.Vertices,Sheet.Indices,Sheet.Normals,Sheet.UV,
+                                               Sheet.Tint,TArray<FProcMeshTangent>(),false,false);
+        const uint64 Key=WardFinishes::PaintKey(WardLinen::Colors[Section],0.f);
+        if (auto Paint=Paints.FindRef(Key))
+            Bedding->SetMaterial(Section,Paint);
+    }
+    Bedding->RegisterComponent();
     UMaterialInstanceDynamic *Fabric[2]{};
     if (auto Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Real/M_WardCurtainV1.M_WardCurtainV1")))
     {
