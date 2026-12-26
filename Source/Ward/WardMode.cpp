@@ -112,6 +112,7 @@ struct FWardSurface
     }
 };
 #include "Wardrobe.inl"
+#include "Fingers.inl"
 void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrait, int Section, int Lo, int Hi, V Pivot,
                     double Scale, FContender *Rigged = nullptr, V Elbow = V::ZeroVector)
 {
@@ -122,12 +123,16 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
     for (int Back = 0; Back <= 1; Back++)
     {
         FWardSurface Surface;
+        V PalmBase=V::ZeroVector;
+        double PalmU=0;
+        FContender::FArmSurface Limb;
         for (const auto &Row : Anatomy)
         {
             if (Row[0] != Job || Row[1] != Section || Row[2] < Lo || Row[2] > Hi)
                 continue;
             double Y = Row[2], L = Row[3 + 2 * Back], H = Row[4 + 2 * Back];
             if(!Section&&Job==2&&Y>725.)continue;
+            if(Section>0&&Section<3&&Y>675.)continue;
             double Middle = Center - (Row[3] + Row[4]) * .5;
             double Width = (Row[4] - Row[3]) * .5;
             double Depth = Width, Shift = 0;
@@ -194,10 +199,15 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                     Depth=FMath::Lerp(33.,Width*1.15,T);
                     Width=FMath::Lerp(19.,Width,T);
                 }
-                if(Y>609.){
-                    const double Palm=FMath::SmoothStep(609.,649.,Y);
-                    Width*=FMath::Lerp(1.,Rigged?Rigged->PalmFactor:1.,Palm);
-                    Depth=FMath::Min(24.,Width*1.22);
+                if(Y>=620.){
+                    const double Palm=FMath::SmoothStep(620.,660.,Y);
+                    const double Size=Rigged?Rigged->PalmFactor:1.;
+                    Width=FMath::Lerp(Width,9.5*Size,Palm);
+                    Depth=FMath::Lerp(FMath::Min(20.,Depth*1.17),25.*Size,Palm);
+                    if(Y==675.){
+                        PalmBase=V(0,Middle,1231.-Y)*Scale-Pivot;
+                        PalmU=(L+H)*.5;
+                    }
                 }
                 Width+=2.6*Rim;
                 Depth+=2.6*Rim;
@@ -241,12 +251,15 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                 double Up = !Section && Y < 78 ? (78 - Y) / 47. : 0.;
                 Surface.Normals.Add(V(C, S * Depth / FMath::Max(1., Width), Up).GetSafeNormal());
                 double Edge = FMath::Min(6., (H - L) * .32);
+                // The coat hem is a separate moving layer. Sample the dark
+                // trousers under the entire hem rather than painting it twice.
+                const double AtlasY=Job==2&&Section>=3&&Y<780.?770.+(Y-719.)*10./61.:Y;
                 // Share the head rim sample, then return to the uniform at
                 // the next body ring without spanning the atlas gutter.
                 if (!Section && Lo==200 && Y==200 && !Back)
                     Surface.UV.Add({((Row[3]+Row[4])*.5-S*(Row[4]-Row[3])*.24)/1254.,200.5/1254.});
                 else
-                    Surface.UV.Add({((H + L) * .5 + (Back ? S : -S) * ((H - L) * .5 - Edge)) / 1254., (Y + .5) / 1254.});
+                    Surface.UV.Add({((H + L) * .5 + (Back ? S : -S) * ((H - L) * .5 - Edge)) / 1254., (AtlasY + .5) / 1254.});
             }
             Surface.Row(Cols + 1);
         }
@@ -272,6 +285,8 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                     Surface.Indices.Append({Start, A + 1, A});
             }
         }
+        if(!Back&&Rigged&&Section>=1&&Section<=2&&PalmU>0)
+            MakeDigits(Surface,Limb,PalmBase,Scale,Rigged->PalmFactor,PalmU,Section-1);
         auto Mesh = Surface.Finish(Owner,Parent,Job,!Section&&Rigged?Rigged->SkinDetail:nullptr,Scale);
         if(!Section&&Rigged){
             Rigged->Torso[Back]=Mesh;
@@ -287,6 +302,7 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
         }else if (Rigged && Section)
         {
             auto &Arm = (Section>=3?Rigged->Trousers:Rigged->Sleeves).AddDefaulted_GetRef();
+            Arm=MoveTemp(Limb);
             Arm.Mesh = Mesh;
             Arm.Side = Section>=3?Section-3:Section-1;
             Arm.Pivot = Elbow - Pivot;
@@ -587,8 +603,14 @@ void FContender::SkinArms()
                 const FVector Axis=FVector(0.,Arm.Side?-.25:.25,-1.).GetSafeNormal();
                 Q=Q*FQuat(Axis,FMath::DegreesToRadians(Twist));
             }
-            Arm.Current[i] = Arm.Pivot + Q.RotateVector(Arm.Rest[i] - Arm.Pivot);
-            Arm.Directions[i] = Q.RotateVector(Arm.Normal[i]);
+            FVector Point=Arm.Rest[i],Direction=Arm.Normal[i];
+            if(Arm.FirstDigit!=INDEX_NONE&&i>=Arm.FirstDigit){
+                const float Weight=Grip[Arm.Side];
+                Point=FMath::Lerp(Point,Arm.Folded[i-Arm.FirstDigit],Weight);
+                Direction=FMath::Lerp(Direction,Arm.FoldNormals[i-Arm.FirstDigit],Weight).GetSafeNormal();
+            }
+            Arm.Current[i] = Arm.Pivot + Q.RotateVector(Point - Arm.Pivot);
+            Arm.Directions[i] = Q.RotateVector(Direction);
         }
         Arm.Mesh->UpdateMeshSection_LinearColor(0, Arm.Current, Arm.Directions, Arm.UV, {}, {}, false);
     }
@@ -996,6 +1018,8 @@ void ApplyMotion(FContender &F, int I, double Speed, float Dt, V Aim, V Travel)
     for(int K=0;K<2;++K){
         const float Sign=K?-1.f:1.f;
         const float Target=Sign*(9.f*F.Blend+16.f*FMath::Clamp(F.Fire*4.f,0.f,1.f));
+        const float Hold=F.Dash>0?.74f:K==0&&F.Charging?.92f:0.f;
+        F.Grip[K]=FMath::FInterpTo(F.Grip[K],Hold,Dt,Hold>0?20.f:32.f);
         F.WristTwist[K]=FMath::FInterpTo(F.WristTwist[K],Target,Dt,14.f);
     }
     F.SkinArms();
@@ -2253,6 +2277,31 @@ void AWardHUD::DrawHUD()
         }
         if(Frame%40==36)FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Portrait%d.png"),Stage),true,false);
         Frame++;
+        return;
+    }
+    if(FParse::Param(FCommandLine::Get(),TEXT("WardHands"))){
+        static int Frame=0;
+        Test=true;
+        if(Frame==0){
+            Lead=3;BeginRound(0);
+            Dividers->SetActorHiddenInGame(true);
+            Ceiling->SetActorHiddenInGame(true);
+        }
+        const int Slot=Frame/65,Tick=Frame%65;
+        if(Slot>=6){PlayerOwner->ConsoleCommand(TEXT("quit"));return;}
+        Time+=1.f/30;
+        for(int I=0;I<6;I++)People[I].Body->SetActorHiddenInGame(I!=Slot);
+        auto& Person=People[Slot];
+        Person.P=V(430,0,0);
+        Person.Fire=FMath::Max(0.,.68-(Tick-19.)/30.);
+        Person.Charging=Tick>=16&&Tick<26;
+        if(Tick<19)Person.Fire=0;
+        ApplyMotion(Person,0,0,1.f/30,V(-1,0,0),V::ZeroVector);
+        Person.LastFace=-1;AnimateFace(Slot);
+        Cam->GetCameraComponent()->SetFieldOfView(40);
+        Cam->SetActorLocationAndRotation(V(116,-82,103),R(0,14,0));
+        FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Hand%d.png"),Frame),true,false);
+        ++Frame;
         return;
     }
     if(FParse::Param(FCommandLine::Get(),TEXT("WardProfile"))){

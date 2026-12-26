@@ -50,7 +50,7 @@ struct FContender
     int TrimPieces=0;
     TArray<FVector> HemBind[2],HemPose[2];
     double PalmFactor=1.;
-    float WristTwist[2]{};
+    float WristTwist[2]{},Grip[2]{};
     float Flush=0, Grin=0, Brow=0, Lid=0;
     TArray<FLinearColor> Complexion;
     TArray<float> NeckWeight;
@@ -67,6 +67,9 @@ struct FContender
     {
         class UProceduralMeshComponent *Mesh = nullptr;
         TArray<FVector> Rest, Normal, Current, Directions;
+        int FirstDigit=INDEX_NONE;
+        TArray<FVector> Folded,FoldNormals;
+        TArray<int32> Tips;
         TArray<FVector2D> UV;
         TArray<float> Weights;
         FVector Pivot;

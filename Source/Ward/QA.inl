@@ -293,6 +293,39 @@ void AWardHUD::RecordQA(){
         Bends&=Sides==3;
     }
     Check(TEXT("Elbows"),Bends);
+    bool FingerCount=true,Grasp=true,LetGo=true;
+    FString HandReport=TEXT("Style,Tips,MinimumTipTravelCm,GripAtHold,GripAfterRelease\n");
+    for(int Slot=0;Slot<6;++Slot){
+        auto& Actor=People[Slot];
+        int TipCount=0;
+        double TravelMin=DBL_MAX;
+        for(int K=0;K<2;++K){
+            Actor.Elbows[K]->SetRelativeRotation(R::ZeroRotator);
+            Actor.Grip[K]=1.f;
+        }
+        Actor.SkinArms();
+        for(const auto& SleevePart:Actor.Sleeves){
+            for(int Id:SleevePart.Tips){
+                ++TipCount;
+                TravelMin=FMath::Min(TravelMin,V::Dist(SleevePart.Current[Id],SleevePart.Rest[Id]));
+                Grasp&=!SleevePart.Current[Id].ContainsNaN()&&SleevePart.Directions[Id].IsNormalized();
+            }
+        }
+        FingerCount&=TipCount==10;
+        Grasp&=TravelMin>1.;
+        Actor.Charging=true;
+        for(int K=0;K<8;K++)ApplyMotion(Actor,Slot,0,1.f/60,V::ForwardVector,V::ZeroVector);
+        const float Holding=Actor.Grip[0];
+        Grasp&=Holding>.85f;
+        Actor.Charging=false;
+        for(int K=0;K<8;K++)ApplyMotion(Actor,Slot,0,1.f/60,V::ForwardVector,V::ZeroVector);
+        LetGo&=Actor.Grip[0]<.01f;
+        HandReport+=FString::Printf(TEXT("%d,%d,%.4f,%.5f,%.5f\n"),Actor.Portrait,TipCount,TravelMin,Holding,Actor.Grip[0]);
+    }
+    FFileHelper::SaveStringToFile(HandReport,*(FPaths::ProjectSavedDir()/TEXT("Hands.csv")));
+    Check(TEXT("Fingers"),FingerCount);
+    Check(TEXT("Grasp"),Grasp);
+    Check(TEXT("ReleaseGrip"),LetGo);
     Check(TEXT("MatchLabel"),FString(WardOutcome(2,2))==TEXT("引き分け")&&FString(WardOutcome(7,6))==TEXT("勝利！")&&FString(WardOutcome(3,5))==TEXT("敗北"));
     Fresh(0);
     People[0].Wait=.002f;People[0].HP=0;Left=.001f;Play(.02f);
