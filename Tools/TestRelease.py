@@ -4,10 +4,25 @@ import io
 import re
 import json
 import unittest
+from functools import cache
 from pathlib import Path
 from unittest.mock import patch
 import Release
 from PIL import Image, ImageDraw
+
+FIXTURE_SIZE = (320, 180)
+
+
+@cache
+def gameplay_frame(index):
+    # 時刻ごとに異なる模擬画面を一度だけ生成。カメラ判定用に中央にも明暗を置く。
+    image = Image.new('L', FIXTURE_SIZE, 30 + index)
+    draw = ImageDraw.Draw(image)
+    for x in range(0, image.width, 16):
+        draw.rectangle((x, 0, x + 7, image.height - 1), fill=190)
+    fixture = io.BytesIO()
+    image.save(fixture, format='PNG', compress_level=1)
+    return fixture.getvalue()
 
 
 class Gates(unittest.TestCase):
@@ -35,16 +50,14 @@ class Gates(unittest.TestCase):
         stale=patch.object(Release,'require_fresh')
         stale.start();self.addCleanup(stale.stop)
         self.stale=stale
+        size = patch.object(Release, 'GAMEPLAY_SIZE', FIXTURE_SIZE)
+        size.start()
+        self.addCleanup(size.stop)
         shots = self.saved / 'Screenshots/Windows'
         shots.mkdir(parents=True)
         (self.saved/'Runtime.txt').write_text('5.9.0 D3D11')
-        self.image=Image.effect_noise((400,240),40).convert('RGB')
-        fixture=io.BytesIO()
-        self.image.save(fixture, format='PNG')
-        for n in (1,3,4,6,7,8,9,12,13,14,15,16,19,22,24,25,42):
-            (shots / f'Ward{n}.png').write_bytes(fixture.getvalue())
-        for name in ('Curtain','Settings','Keys'):
-            (shots/f'{name}.png').write_bytes(fixture.getvalue())
+        for index, name in enumerate(Release.GAMEPLAY_SHOTS):
+            (shots / f'{name}.png').write_bytes(gameplay_frame(index))
         (self.saved/'Cases.txt').write_text(''.join(f'{k}=1\n' for k in Release.REQUIRED))
         for n in range(6):
             self.write(n, 1, .25)
@@ -122,6 +135,39 @@ class Gates(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'Bad screenshot'):
             Release.test(self.root, True)
 
+    def test_rejects_blank_or_wrong_size_outside_camera_samples(self):
+        for name, size, message in [('Ward4', FIXTURE_SIZE, 'Blank'), ('Curtain', (640, 360), 'Bad')]:
+            with self.subTest(name=name):
+                path = self.saved / 'Screenshots/Windows' / f'{name}.png'
+                original = path.read_bytes()
+                Image.new('RGB', size, 'black').save(path)
+                with self.assertRaisesRegex(RuntimeError, f'{message} screenshot {name}'):
+                    Release.gameplay_manifest(self.saved)
+                path.write_bytes(original)
+
+    def test_ui_accepts_sparse_text_but_rejects_reencoded_duplicates(self):
+        shots = self.saved / 'Screenshots/Windows'
+        menu = Image.new('RGB', FIXTURE_SIZE, 'navy')
+        ImageDraw.Draw(menu).text((25, 15), 'Settings   Volume: 80%', fill='white')
+        menu.save(shots / 'Settings.png')
+        self.assertEqual(Release.gameplay_manifest(self.saved)['count'], 20)
+        menu.convert('RGBA').save(shots / 'Keys.png', compress_level=1)
+        with self.assertRaisesRegex(RuntimeError, 'Duplicate.*Settings and Keys'):
+            Release.gameplay_manifest(self.saved)
+
+    def test_rejects_undecodable_pixels_even_with_valid_png_crc(self):
+        import zlib
+        path = self.saved / 'Screenshots/Windows/Ward4.png'
+        data = bytearray(path.read_bytes())
+        chunk = data.index(b'IDAT')
+        end = chunk + 4 + int.from_bytes(data[chunk - 4:chunk], 'big')
+        data[chunk + 4] = 0  # 壊れた圧縮データに合わせてCRCだけを再計算する。
+        data[end:end + 4] = zlib.crc32(data[chunk:end]).to_bytes(4, 'big')
+        path.write_bytes(data)
+        with Image.open(path) as png:
+            png.verify()
+        with self.assertRaisesRegex(RuntimeError, 'Bad screenshot Ward4'):
+            Release.gameplay_manifest(self.saved)
 
     @patch.object(Release,'run')
     def test_ceiling_with_hud(self,runner):
@@ -131,7 +177,7 @@ class Gates(unittest.TestCase):
         draw.text((540,30),'Patient 0    89    0 Staff',fill='white')
         for x in [150,400,700,980]:
             draw.rectangle((x,310,x+80,320),fill='cyan')
-        cap.save(self.saved/'Screenshots/Windows/Ward6.png')
+        cap.resize(FIXTURE_SIZE).save(self.saved/'Screenshots/Windows/Ward6.png')
         with self.assertRaisesRegex(RuntimeError,'Obstructed'):
             Release.test(self.root,True)
 
@@ -169,6 +215,9 @@ class Gates(unittest.TestCase):
             (result/'Runtime.txt').write_text('5.9.0 '+rhi.upper())
             self.assertEqual(len(Release.test(self.root,True,rhi)),6)
             cmd=runner.call_args.args[1]
+            self.assertIn('-ForceRes', cmd)
+            self.assertIn(f'-ResX={FIXTURE_SIZE[0]}', cmd)
+            self.assertIn(f'-ResY={FIXTURE_SIZE[1]}', cmd)
             self.assertIn('-'+rhi,cmd)
             self.assertIn('-UserDir='+str(result.parent),cmd)
             self.assertEqual(sum(str(arg).startswith('-d3d') for arg in cmd),1)

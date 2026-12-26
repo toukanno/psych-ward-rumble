@@ -44,6 +44,45 @@ void TestNeck(int portrait)
     }
 }
 
+void TestProfiles(int job)
+{
+    double lastFront = 0., lastBack = 0.;
+    for (const auto &r : Anatomy)
+    {
+        if (r[0] != job || r[1] || r[2] > 225) continue;
+        const double width = .5 * (r[4] - r[3]);
+        const auto profile = FallbackHead(r[2], width, job);
+        const double front = profile.HalfDepth + profile.Offset;
+        const double back = profile.HalfDepth - profile.Offset;
+        assert(front > 0 && back > 0);
+        // 各スキャンで顎から喉にかけての反転や、うなじの段差を検出する。
+        if (r[2] >= 162 && r[2] <= 190)
+        {
+            assert(front <= lastFront + .01);
+            assert(std::abs(back - lastBack) < 2.);
+        }
+        if (r[2] == 225)
+        {
+            Near(profile.Offset, 0.);
+            Near(profile.HalfDepth, std::fmin(87., width * .76));
+        }
+        lastFront = front;
+        lastBack = back;
+    }
+    for (int row = 18; row <= 200; ++row)
+    {
+        double previous = -2.;
+        for (int k = -90; k <= 90; ++k)
+        {
+            const double angle = Pi * k / 180.;
+            const double u = HeadSample(row, std::sin(angle), std::cos(angle));
+            assert(u > previous && std::abs(u) <= 1.);
+            Near(u, -HeadSample(row, -std::sin(angle), -std::cos(angle)));
+            previous = u;
+        }
+    }
+}
+
 void TestLimb(int job, int section, int portrait)
 {
     // 元画像の補間結果を独立に固定し、左右反転と片方だけのずれを検出する。
@@ -100,6 +139,7 @@ void TestLimb(int job, int section, int portrait)
 
 int main()
 {
+    for (int job = 0; job < 3; ++job) TestProfiles(job);
     for(int p=0;p<6;++p)
     {
         TestNeck(p);

@@ -23,9 +23,9 @@ SCANS = list(AssetAudit.DIMENSIONS)
 REAL = (SCANS + ["M_" + name for name in SCANS] +
         ["WardDNA", "M_Cornea_V2", "MisakiBob_V2", "Hair6_V2", "WardWear", "T_SkinMicroNormal",
          "T_Iris001_01_D", "T_EyeSclera_D"] +
-        [f"M_Ward{name}V1" for name in ("Glass", "Droplet", "Curtain", "Wear")] +
+        ["M_WardInstancedV1", "M_WardGlassV1", "M_WardDropletV2", "M_WardCurtainV1", "M_WardWearV1"] +
         [f"M_Neck{i}" for i in range(3)] + [f"Hair{i}_V2" for i in range(5)] +
-        [f"M_Fibre{i}_V2" for i in range(6)] + [f"M_WardFaceSeamV2_{i}" for i in range(6)])
+        [f"M_Fibre{i}_V2" for i in range(6)] + [f"M_WardFaceSeamV3_{i}" for i in range(6)])
 GENERATORS = {"Surfaces.py", "Head.py", "Portrait.py", "Atmosphere.py", "WearTexture.py",
               "BakeFaces.py", "Expressions.py", "WardHair.inl", "WardHairProfile.h", "WardGroomBinding.h",
               "WardMode.cpp", "WardMode.h",
@@ -177,7 +177,7 @@ def verify_once(root, baseline=None):
                 raise RuntimeError(f"Missing source image Art/{name}.png")
         report["assets"]=AssetAudit.scans(root)
         if baseline:
-            VisualQA.validate(baseline)
+            VisualQA.validate(baseline, baseline=True)
         before, deps, outputs = fingerprints(root, baseline, engine)
         stamp = folder / "assets.json"
         try:
@@ -208,13 +208,18 @@ def verify_once(root, baseline=None):
         validate_replay(stage/"Test/Saved/ReplayTrace.txt")
         report["renderer"]=AssetAudit.render_info(stage / "Test/Saved/GraphicsCVars.csv")
         counts = {}
-        for name, expected in {"VisualQA": 180, "EnvironmentQA": 28, "PoseQA": 90,
+        for name, expected in {"VisualQA": len(VisualQA.expected()), "EnvironmentQA": 28, "PoseQA": 90,
                                "FacilityQA": 16, "HandQA": 36, "Test": 20}.items():
             manifest = json.loads((stage / name / "manifest.json").read_text(encoding="utf-8"))
             if (manifest["count"] != expected or len(manifest["screenshots"]) != expected
                     or manifest["captureValidated"] is not True):
                 raise RuntimeError(f"Incomplete capture: {name}")
             counts[name] = manifest["count"]
+        # 長時間の試合・性能測定を待たずに今回の原寸画像を確認できるようにする。
+        record("export_frames", screenshots=counts)
+        review_archive = GraphicsReview.export_frames(stage, destination, report)
+        report["reviewArchive"] = str(review_archive)
+        print(f"Review frames: {review_archive}", flush=True)
         if baseline:
             record("compare_screenshots", screenshots=counts)
             comparison = VisualQA.compare(baseline, stage / "VisualQA/Saved")

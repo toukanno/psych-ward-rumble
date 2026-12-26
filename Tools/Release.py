@@ -3,6 +3,7 @@ import argparse
 import csv
 import datetime
 import hashlib
+import io
 import json
 import math
 import os
@@ -21,6 +22,7 @@ DIST.mkdir(exist_ok=True)
 from EnginePath import find_engine, read_engine_version
 import shutil
 from ReleaseEvidence import GAMEPLAY_SHOTS, validate_groom1080, validate_matrix, validate_series
+GAMEPLAY_SIZE = (1280, 720)
 UE = None
 REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice PracticeToNormal FrozenSimulation DisableActiveCall ReplayPhase KeySettingsRestore Elbows Knees ReplayTrace SweptContact SweptWall LoungeCollision RoundPresets KOBodyWall CameraHide CameraRecover CorrectiveDelta MatchLabel FinalRespawn SafeLane AimStable AimReplace AimShield ExcludePrivate AllyShot ShotDistance SlowClock BedCorners LockerCorners DoorGap WallSlide WindowLimit SeatLimit NeckRim FriendlyPush AimFade PillowRadius ThinWall WallImpact ImpactReset RoundTrips RoomTransfer BehindBed RetargetRoom'.split())
 STATUS = DIST / 'ReleaseStatus59.txt'
@@ -83,17 +85,21 @@ def check_heads():
 
 
 def check_view(shot):
-    # Ignore score and action bars. Test tile detail across the field, not average HUD brightness.
     with Image.open(shot) as im:
         im.load()
-        w,h=im.size
-        if im.format!='PNG' or w<320 or h<180:
+        if im.format != 'PNG' or im.width < 320 or im.height < 180:
             raise RuntimeError(f'Bad screenshot {shot.name}')
-        gray=im.convert('L').crop((0,h//5,w,4*h//5)).resize((160,90))
-        textured=sum(ImageStat.Stat(gray.crop((x,y,x+20,y+15))).stddev[0]>6
-                     for y in range(0,90,15) for x in range(0,160,20))
-        if textured<9:
-            raise RuntimeError(f'Obstructed camera {shot.name}: {textured} detailed tiles')
+        check_camera_detail(im, shot.name)
+
+
+def check_camera_detail(image, name):
+    # スコアと操作バーを除き、画面中央の複数箇所に背景の細部が見えるか調べる。
+    w, h = image.size
+    gray = image.convert('L').crop((0, h // 5, w, 4 * h // 5)).resize((160, 90))
+    textured = sum(ImageStat.Stat(gray.crop((x, y, x + 20, y + 15))).stddev[0] > 6
+                   for y in range(0, 90, 15) for x in range(0, 160, 20))
+    if textured < 9:
+        raise RuntimeError(f'Obstructed camera {name}: {textured} detailed tiles')
 
 def require_fresh(user):
     if (user/'Saved').exists():
@@ -106,8 +112,9 @@ def test(build, require_cloud, rhi=None):
             raise RuntimeError(f'Missing {f.name}')
     user = build / ('Test' if not rhi else 'Test-'+rhi)
     require_fresh(user)
-    run('Test-'+(rhi or 'default')+' Windows build', [exe, '-unattended', '-RenderOffscreen', '-ResX=1280',
-        '-ResY=720', '-windowed', '-WardTest', '-NoSound', f'-UserDir={user}']+(['-'+rhi] if rhi else []), timeout=300)
+    width, height = GAMEPLAY_SIZE
+    run('Test-'+(rhi or 'default')+' Windows build', [exe, '-unattended', '-RenderOffscreen', f'-ResX={width}',
+        f'-ResY={height}', '-windowed', '-ForceRes', '-WardTest', '-NoSound', f'-UserDir={user}']+(['-'+rhi] if rhi else []), timeout=300)
     saved = user / 'Saved'
     runtime=(saved/'Runtime.txt').read_text(encoding='utf-8-sig').strip()
     engine, _, backend = runtime.partition(' ')
@@ -142,17 +149,33 @@ def gameplay_manifest(saved):
     # 通常プレイのスクリーンショットも比較時に撮影条件と内容を再照合する。
     _, _, rhi = (saved/"Runtime.txt").read_text(encoding="utf-8-sig").strip().partition(" ")
     rows = []
+    seen = {}
     for t in GAMEPLAY_SHOTS:
         shot = saved / 'Screenshots' / 'Windows' / f'{t}.png'
-        if not shot.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
-            raise RuntimeError(f'Bad screenshot {t}')
-        with Image.open(shot) as decoded:
-            size = decoded.size
-            decoded.verify()
+        data = shot.read_bytes()
+        try:
+            # verify はチャンクの整合性のみを検査する。全画素の復号には再オープンが必要。
+            with Image.open(io.BytesIO(data), formats=['PNG']) as png:
+                if png.size != GAMEPLAY_SIZE or png.n_frames != 1:
+                    raise RuntimeError(f'Bad screenshot {t}: expected one {GAMEPLAY_SIZE} frame, got {png.size}')
+                png.verify()
+            with Image.open(io.BytesIO(data)) as decoded:
+                decoded.load()
+                pixels = decoded.convert('RGB')
+        except (OSError, SyntaxError, ValueError) as error:
+            raise RuntimeError(f'Bad screenshot {t}: {error}') from error
+        # 設定・キー画面などの単純な構図も許可し、ほぼ単色の画像だけを除外する。
+        if max(ImageStat.Stat(pixels).stddev) < 2:
+            raise RuntimeError(f'Blank screenshot {t}')
         if t in ('Ward1','Ward3','Ward6','Ward19','Ward42'):
-            check_view(shot)
-        rows.append(dict(file=shot.relative_to(saved).as_posix(), sha256=hash_file(shot), mode=t,
-                         width=size[0], height=size[1], rhi=rhi.lower()))
+            check_camera_detail(pixels, shot.name)
+        # PNGの圧縮設定やアルファ値が違っても、見えている同一フレームを検出する。
+        digest = hashlib.sha256(pixels.tobytes()).digest()
+        if digest in seen:
+            raise RuntimeError(f'Duplicate gameplay screenshots: {seen[digest]} and {t}')
+        seen[digest] = t
+        rows.append(dict(file=shot.relative_to(saved).as_posix(), sha256=hashlib.sha256(data).hexdigest(), mode=t,
+                         width=pixels.width, height=pixels.height, rhi=rhi.lower()))
     return dict(count=len(rows), screenshots=rows, captureValidated=True, visualReviewRequired=True)
 
 

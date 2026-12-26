@@ -144,6 +144,36 @@ inline double WristDepth(double row,double width)
     const double palm=width*1.48<32.?width*1.48:32.;
     return width+(palm-width)*Smooth(580.,640.,row);
 }
+// 水平断面の前後を独立に決める。顎を引いた分だけうなじが前進する現象を防ぐ。
+struct Contour
+{
+    double HalfDepth, Offset;
+};
+inline Contour FallbackHead(double row, double width, int job)
+{
+    const double throat[] = {36., 33.5, 40.};
+    const double neck = throat[job];
+    const double crown = std::fmin(1., width / 54.);
+    const double jaw = Smooth(106., 162., row);
+    const double chin = Smooth(162., 191., row);
+    const double face = (66. - 6. * jaw) * crown;
+    const double front = face + (neck - 2. - face) * chin;
+    const double skull = (77. - 32. * Smooth(102., 164., row)) * crown;
+    const double nape = skull + (neck + 4. - skull) * Smooth(152., 181., row);
+    const double chest = Smooth(190., 225., row);
+    const double depth = (front + nape) * .5;
+    return {depth + (std::fmin(87., width * .76) - depth) * chest,
+            (front - nape) * .5 * (1. - chest)};
+}
+
+inline double HeadSample(double row, double sine, double cosine)
+{
+    // 真横では sin の傾きがゼロになる。耳の帯に限り奥行きも使ってUVを進める。
+    const double ear = Smooth(65., 98., row) * (1. - Smooth(140., 166., row));
+    const double edge = Smooth(.78, 1., std::abs(sine));
+    return sine * (1. - .18 * ear * edge * std::abs(cosine));
+}
+
 inline double CollarRelief(double row,double front,double side)
 {
     if(front<=0)return 0;

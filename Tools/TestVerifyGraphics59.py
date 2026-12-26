@@ -45,6 +45,7 @@ class Runner(unittest.TestCase):
         self.run_tool = mock(verify.Release, "run", side_effect=self.measure)
         mock(verify.AssetAudit, "scans", return_value={"level0RGBA8Bytes": 1024})
         mock(verify.AssetAudit, "render_info", return_value={"r.Nanite": None})
+        self.frames = mock(verify.GraphicsReview, "export_frames", return_value=self.logs / "Ward03-Review.zip")
         self.review = mock(verify.GraphicsReview, "generate", return_value=self.stage / "GraphicsReview.html")
         mock(verify.Release, "status")
         self.replay = mock(verify, "validate_replay")
@@ -63,7 +64,7 @@ class Runner(unittest.TestCase):
         for name in ("Head.bin", "Bind.bin", "Corrections0.bin"):
             (self.root / "Content/WardData" / name).write_bytes(b"generated")
         on_stage(self.stage)
-        for suite, count in (("VisualQA", 180), ("EnvironmentQA", 28), ("PoseQA", 90),
+        for suite, count in (("VisualQA", 216), ("EnvironmentQA", 28), ("PoseQA", 90),
                              ("FacilityQA", 16), ("HandQA", 36), ("Test", 20)):
             folder = self.stage / suite
             folder.mkdir(parents=True, exist_ok=True)
@@ -93,13 +94,15 @@ class Runner(unittest.TestCase):
     def test_local_release_and_evidence(self):
         result = self.verify()
         self.assertEqual(result["state"], "passed_pending_visual_review", result)
-        self.assertEqual(sum(result["screenshots"].values()), 370)
+        self.assertEqual(sum(result["screenshots"].values()), 406)
         self.assertEqual(result["seriesMatches"] + result["matrixMatches"], 180)
         self.assertEqual(result["benchmark"]["runs"], 12)
         self.assertFalse(result["benchmark"]["deviceWideSamplesAvailable"])
         self.preflight.assert_called_once_with(False)
         self.simulate.assert_called_once_with(self.stage)
         self.compare.assert_not_called()
+        self.frames.assert_called_once()
+        self.assertEqual(result["reviewArchive"], str(self.logs / "Ward03-Review.zip"))
         self.review.assert_called_once_with(self.stage, None)
         self.assertEqual(result["reviewPage"], "GraphicsReview.html")
         self.assertEqual(result["archive"], "bundle.zip")
@@ -128,7 +131,7 @@ class Runner(unittest.TestCase):
     def test_previous_capture_comparison(self):
         previous = self.root / "previous/VisualQA/Saved"
         result = self.verify(previous)
-        self.validate.assert_called_once_with(previous)
+        self.validate.assert_called_once_with(previous, baseline=True)
         self.compare.assert_called_once_with(previous, self.stage / "VisualQA/Saved")
         self.review.assert_called_once_with(self.stage, previous)
         self.assertEqual(json.loads((self.stage / result["comparison"]).read_text())["count"], 180)

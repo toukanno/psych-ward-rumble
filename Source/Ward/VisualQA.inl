@@ -36,17 +36,17 @@ bool MeasureRenderedSeam(const FContender &P, double &MaxGap, double &MinDot, in
 }
 }
 // A real rendered QA turntable, invoked only with -WardVisualQA.
-// Captures 6 portraits x 3 uniforms x 10 viewpoints without altering normal play.
+// Captures 6 portraits x 3 uniforms x 12 viewpoints without altering normal play.
 void AWardHUD::DrawVisualQA()
 {
-    constexpr int Views = 10, FramesPerView = 12, Total = 6 * 3 * Views;
+    constexpr int Views = 12, FramesPerView = 12, Total = 6 * 3 * Views;
     static int Frame = 0;
     static FString SeamReport=TEXT("Portrait,Uniform,View,MaxGapCm,MinNormalDot,Samples,Valid\n");
     int Case = Frame / FramesPerView, Within = Frame % FramesPerView;
     if (Case >= Total)
     {
         FFileHelper::SaveStringToFile(SeamReport, *(FPaths::ProjectSavedDir()/TEXT("VisualSeam.csv")));
-        FFileHelper::SaveStringToFile(TEXT("180\n"), *(FPaths::ProjectSavedDir() / TEXT("VisualQAComplete.txt")));
+        FFileHelper::SaveStringToFile(TEXT("216\n"), *(FPaths::ProjectSavedDir() / TEXT("VisualQAComplete.txt")));
         FPlatformMisc::RequestExit(false);
         return;
     }
@@ -77,6 +77,7 @@ void AWardHUD::DrawVisualQA()
         }
         // 歩行や走行の揺れが次の比較用カットに持ち越されないようにする。
         P.Secondary = {};
+        P.Attention = {};
         if (P.GroomRoot) P.GroomRoot->SetRelativeLocationAndRotation(V::ZeroVector, R::ZeroRotator);
         P.SkinArms();
         P.Body->SetActorLocationAndRotation(P.P, R::ZeroRotator);
@@ -92,14 +93,18 @@ void AWardHUD::DrawVisualQA()
             FPlatformMisc::RequestExit(false);
             return;
         }
-        if (!P.Skin)
+        if (!P.Skin || !P.PortraitReady)
         {
-            FFileHelper::SaveStringToFile(TEXT("Missing face geometry"), *(FPaths::ProjectSavedDir() / TEXT("VisualQAError.txt")));
+            const FString Error = FString::Printf(
+                TEXT("Missing portrait mesh, face material, collar, eyes or groom: portrait=%d uniform=%d"), Portrait, Job);
+            FFileHelper::SaveStringToFile(Error, *(FPaths::ProjectSavedDir() / TEXT("VisualQAError.txt")));
             FPlatformMisc::RequestExit(false);
             return;
         }
     }
-    Time += 1.f / 60;
+    // 静止画は全員が開眼する同じ時刻に固定し、頭の向きはカメラだけで比較する。
+    const bool Still = View <= 6 || View >= 10;
+    Time = Still ? 1.9f : Time + 1.f / 60;
     auto &P = People[0];
     if (View == 7 || View == 8)
     {
@@ -108,12 +113,18 @@ void AWardHUD::DrawVisualQA()
     }
     if (View == 9)
         P.Impact = .19f;
-    AnimateFace(0);
-    double Yaw = View < 4 ? View * 90. : View == 7 ? 45. : View == 8 ? -45. : 0.;
+    const R NeutralHead = R::ZeroRotator;
+    AnimateFace(0, Still ? &NeutralHead : nullptr);
+    // 従来の撮影番号を維持し、末尾の2方向で頬から耳、顎から襟へのつながりを見る。
+    constexpr double Yaws[] = {0., 90., 180., 270., 0., 0., 0., 45., -45., 0., 45., -45.};
+    static_assert(UE_ARRAY_COUNT(Yaws) == Views);
+    const double Yaw = Yaws[View];
     double Elevation = View == 4 ? 27. : View == 5 ? -22. : 0.;
     bool Whole = View >= 6 && View <= 8;
-    V Aim = Whole ? P.Body->GetActorLocation() + V(0, 0, 88) : P.Head->GetComponentLocation() + V(0, 0, 5);
-    V Eye = Aim + R(Elevation, Yaw, 0).RotateVector(V(Whole ? 440. : 106., 0, 0));
+    // 長身の人物でも髪の先まで入るように、首から上の寸法に合わせる。
+    const double Scale = P.BodyScale / .145;
+    V Aim = Whole ? P.Body->GetActorLocation() + V(0, 0, 88) : P.Head->GetComponentLocation() + V(0, 0, 8.5 * Scale);
+    V Eye = Aim + R(Elevation, Yaw, 0).RotateVector(V(Whole ? 440. : 112. * Scale, 0, 0));
     Cam->GetCameraComponent()->SetFieldOfView(Whole ? 47.f : 42.f);
     Cam->SetActorLocationAndRotation(Eye, (Aim - Eye).Rotation());
     if (Within == FramesPerView - 4)

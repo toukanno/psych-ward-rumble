@@ -76,7 +76,8 @@ py -3.10 -m pip install "Pillow>=10,<12"
 ~~~
 
 - 新規作業コピーでの実行を推奨。エンジンの場所を自動検出できない場合は [実機確認手順](GRAPHICS_RESUME.md) を参照。Epicへのリグ作成依頼や外部へのアップロードは行わない。
-- 標準リグでも実行できる。EditorとShippingをビルドし、首元・対戦・リプレイ・370枚の撮影・180試合・描画性能を自動検査する。実行状況と終了時のファイルパスは `Saved/Graphics59/last.json`、ビルドログは `Saved/Release/` に残る。
+- 標準リグでも実行できる。EditorとShippingをビルドし、首元・対戦・リプレイ・406枚の撮影・180試合・描画性能を自動検査する。実行状況と終了時のファイルパスは `Saved/Graphics59/last.json`、ビルドログは `Saved/Release/` に残る。
+- 撮影検査後に `Saved/Graphics59/<実行ID>/Ward03-Review.zip` ができる。6人の正面・左右45°・左右90°の30枚とプレイ画面20枚を原寸で収録する。実行IDとファイルの場所は `last.json` の `run` と `reviewArchive` で確認できる。
 - 成功すると `Dist/TestBuilds/<実行ID>/` にテスト用ZIP、SHA-256照合ファイル、Build.jsonをまとめて作る。配布前に同じ実行先の `GraphicsReview.html` と実機操作を確認する。以前の成功版は実行IDごとに保持する。
 - テスターはZIPをすべて展開し、`Windows/Ward.exe` を実行する。操作方法は `Windows/README-JA.txt` を参照。このZIPには顔入力ツール、ログ、デバッグ記号を含めない。
 
@@ -146,4 +147,4 @@ python -B Tools/OfflineGraphicsLoop.py --require-native
 
 設定は24項目。画質、演出軽減、照明、懐中電灯、映画風、雨を対戦設定と分けて保存します。初回は旧版の NightShift-v1.ini を読み、新しい設定を NightShift-v2.ini に保存します。18項目で旧版を自動判別できない場合は対戦設定を優先します。旧グラフィック版からの初回起動では `-WardLegacyGraphics` で明示できます。
 
-Windowsで `VerifyGraphics59.cmd --watch` を使うと、UE 5.9のビルド、専用350枚と通常プレイ20枚の撮影検査、180試合、性能測定を変更のたびに実行します。途中経過は `Saved/Graphics59/last.json`、成功後の画面一覧は実行先の `GraphicsReview.html` に保存します。設定方法、比較モード、合格条件は [実機確認手順](GRAPHICS_RESUME.md) を参照してください。
+Windowsで `VerifyGraphics59.cmd --watch` を使うと、UE 5.9のビルド、専用386枚と通常プレイ20枚の撮影検査、180試合、性能測定を変更のたびに実行します。途中経過は `Saved/Graphics59/last.json`、成功後の画面一覧は実行先の `GraphicsReview.html` に保存します。設定方法、比較モード、合格条件は [実機確認手順](GRAPHICS_RESUME.md) を参照してください。
