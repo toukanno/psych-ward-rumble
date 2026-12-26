@@ -1,10 +1,10 @@
 // Store a compact, versioned list in Saved. Never persist test fixtures.
 namespace {
 const TCHAR* WardNames[]={TEXT("悠"),TEXT("看護師"),TEXT("医師"),TEXT("誠"),TEXT("蓮"),TEXT("美咲")};
-const TCHAR* OptionNames[]={TEXT("画面の揺れ"),TEXT("肩越しの画角"),TEXT("俯瞰の距離"),TEXT("肩の位置"),TEXT("自動旋回"),TEXT("効果音"),TEXT("文字サイズ"),TEXT("陣営の色"),TEXT("密会イベント"),TEXT("連射方式"),TEXT("練習モード"),TEXT("スティックの遊び"),TEXT("開始時の視点"),TEXT("上下反転"),TEXT("カメラ設定を初期化"),TEXT("グラフィック品質"),TEXT("演出軽減"),TEXT("照明モード")};
+const TCHAR* OptionNames[]={TEXT("画面の揺れ"),TEXT("肩越しの画角"),TEXT("俯瞰の距離"),TEXT("肩の位置"),TEXT("自動旋回"),TEXT("効果音"),TEXT("文字サイズ"),TEXT("陣営の色"),TEXT("密会イベント"),TEXT("連射方式"),TEXT("練習モード"),TEXT("スティックの遊び"),TEXT("開始時の視点"),TEXT("上下反転"),TEXT("カメラ設定を初期化"),TEXT("グラフィック品質"),TEXT("演出軽減"),TEXT("照明モード"),TEXT("懐中電灯（肩越し）"),TEXT("映画風演出"),TEXT("窓の雨")};
 constexpr int NumOptions=UE_ARRAY_COUNT(OptionNames);
-constexpr int OptionMax[]={4,6,4,1,4,5,3,1,1,1,1,5,1,1,0,2,1,2};
-constexpr int WardDefaults[]={4,3,2,1,3,5,1,0,1,0,0,2,0,0,0,2,0,0};
+constexpr int OptionMax[]={4,6,4,1,4,5,3,1,1,1,1,5,1,1,0,2,1,3,1,1,1};
+constexpr int WardDefaults[]={4,3,2,1,3,5,1,0,1,0,0,2,0,0,0,2,0,0,0,0,0};
 static float WardVolume=1;
 }
 void AWardHUD::Preferences(bool Write){
@@ -31,10 +31,26 @@ void AWardHUD::Preferences(bool Write){
         auto &Post = Cam->GetCameraComponent()->PostProcessSettings;
         Post.BloomIntensity=Options[16] ? .08f : .26f;
         Post.VignetteIntensity=Options[16] ? .10f : .27f;
+        Post.bOverride_ColorSaturation=true;
+        Post.ColorSaturation=FVector4(Options[19] && !Options[16] ? .94 : 1., Options[19] && !Options[16] ? .96 : 1., 1., 1.);
+        Post.bOverride_FilmGrainIntensity=true;
+        Post.FilmGrainIntensity=Options[19] && !Options[16] ? .025f : 0.f;
     }
     ApplyLighting();
-    // QA retains the engine defaults so benchmark comparisons stay reproducible.
-    if (!Test)
+    if (Torch)
+        Torch->SetCastShadows(Options[15] > 0);
+    if (AtmosphericFog)
+        AtmosphericFog->GetComponent()->SetFogDensity(Options[19] && !Options[16] ? .011f : 0.f);
+    if (WindowSheen)
+        WindowSheen->SetScalarParameterValue(TEXT("Haze"),Options[20] && !Options[16] ? .075f : .025f);
+    // QA retains the engine defaults unless benchmark quality was explicitly requested.
+    int BenchQuality=-1;
+    bool FixedQuality=FParse::Param(FCommandLine::Get(),TEXT("WardBench")) &&
+        FParse::Value(FCommandLine::Get(),TEXT("WardBenchQuality="),BenchQuality) &&
+        BenchQuality>=0 && BenchQuality<=2;
+    if (FixedQuality)
+        Options[15]=BenchQuality;
+    if (!Test || FixedQuality)
     {
         for (const TCHAR *Name : {TEXT("sg.ShadowQuality"),TEXT("sg.PostProcessQuality"),
              TEXT("sg.EffectsQuality"),TEXT("sg.TextureQuality"),TEXT("sg.AntiAliasingQuality")})

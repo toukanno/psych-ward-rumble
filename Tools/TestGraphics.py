@@ -1,7 +1,10 @@
 """Math/data and source-contract checks that run without Unreal or generated MetaHuman assets."""
 from pathlib import Path
-import re, math, unittest, collections
+import re, math, unittest, collections, shutil, subprocess, tempfile
 from Benchmark import metrics, resolution
+from WearTexture import generate
+from PIL import Image
+from io import BytesIO
 ROOT=Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'Source/Ward'
 CPP=(SOURCE/'WardMode.cpp').read_text(encoding='utf8')
@@ -53,7 +56,7 @@ class Graphics(unittest.TestCase):
         self.assertEqual(count,labels)
         self.assertEqual(defaults[:15],[4,3,2,1,3,5,1,0,1,0,0,2,0,0,0])
         self.assertTrue(all(0<=value<=maximum for value,maximum in zip(defaults,maxes)))
-        self.assertEqual(defaults[17],0)
+        self.assertEqual(defaults[17:], [0,0,0,0])
     def test_benchmark_metrics(self):
         self.assertEqual(resolution('1280x720'),(1280,720))
         rows=[dict(Width='1280',Height='720',FrameMs='16.6666667',GpuMs='9')]*240
@@ -65,6 +68,32 @@ class Graphics(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             metrics([dict(r,FrameMs='nan') for r in rows],1280,720)
 
+    def test_pose_curve_native(self):
+        compiler=shutil.which("c++")
+        if not compiler:self.skipTest("C++ compiler unavailable")
+        with tempfile.TemporaryDirectory() as temp:
+            executable=Path(temp)/"pose-test"
+            subprocess.run([compiler,"-std=c++17",str(ROOT/"Tools/TestPose.cpp"),"-o",str(executable)],check=True)
+            subprocess.run([str(executable)],check=True)
+    def test_original_wear_texture(self):
+        art=generate(48,9041)
+        self.assertEqual(art,generate(48,9041))
+        self.assertNotEqual(art,generate(48,9042))
+        with Image.open(BytesIO(art)) as img:
+            self.assertEqual(img.size,(48,48))
+            self.assertEqual(img.mode,'RGBA')
+            lo,hi=img.getchannel('A').getextrema()
+            self.assertLess(lo,hi)
+            self.assertLessEqual(hi,43)
+    def test_atmospheric_material_contract(self):
+        generator=(ROOT/'Tools/Atmosphere.py').read_text()
+        build=(ROOT/'Build.cmd').read_text()
+        for key in ('Glass','Droplet','Curtain','Wear'):
+            self.assertIn('M_Ward'+key+'V1',generator)
+            self.assertIn(key,build)
+        self.assertIn('Options[18] && ShoulderView && Mode == 1',CPP)
+        self.assertIn('Options[19] && !Options[16]',CPP)
+        self.assertIn('Options[20] && !Options[16]',CPP)
     def test_neck_material_contract(self):
         script=(ROOT/'Tools/Portrait.py').read_text()
         build=(ROOT/'Build.cmd').read_text()

@@ -10,13 +10,21 @@
 
 ## 実機側の順序
 1. `Build.cmd` で UE Editor をコンパイルし、欠けている生成物を作成する。
-2. `py -3.10 Tools/Release.py --local` で Shipping パッケージ、180枚の専用画像、通常のゲーム回帰を実行する。Epic のクラウド登録不要。
+2. `py -3.10 Tools/Release.py --local` で Shipping パッケージ、291枚の専用画像（人物180・環境21・姿勢90）、通常のゲーム回帰を実行する。Epic のクラウド登録不要。
 3. `Saved/Release/Ward03-Local-*/VisualQA/manifest.json` と同じディレクトリの `Saved/Screenshots/Windows` を確認する。
-4. 各画像は portrait 00-05、制服 0-2、view 00-09（正面・左・背面・右・上・下・待機・歩行・走行・被弾）を網羅する。
+4. 人物画像は portrait 00-05、制服 0-2、view 00-09（正面・左・背面・右・上・下・待機・歩行・走行・被弾）を網羅する。
+   環境21枚（照明・雰囲気7条件×3視点）と姿勢90枚（6人物×5プレビュー動作×3位相）は EnvironmentQA / PoseQA に保存されます。姿勢はプレビュー専用で、ゲーム内のインタラクション追加を表すものではありません。
 5. ピクセルの異常、首の継ぎ目、影、貫通、膝やゲームプレイを目視確認し、課題台帳の SOURCE/BASE/WAIT を更新する。
-6. 前回の比較元の Saved を保持し、次回の実行は新しいディレクトリに出力する。比較例：
+6. 同一バージョンの撮影・計測スキーマで得た比較元の Saved を保持し、次回の実行は新しいディレクトリに出力する。比較例：
    `py -3.10 Tools/VisualQA.py Dist/Windows/Ward.exe Saved/QA-next --baseline Saved/QA-before/Saved`
-7. `py -3.10 Tools/Benchmark.py --resolution 1280x720 --resolution 1920x1080` にて実機性能を比較する。
+7. `py -3.10 Tools/Benchmark.py --resolution 1280x720 --resolution 1920x1080 --quality low --quality medium --quality high` にて実機性能を比較する。
 
 自動検査はファイルの欠損・サイズ・重複・画像内容の粗い異常、回帰テストの失敗を検出する。画質、人体の自然さ、60FPS達成は実際の画像と計測で判定する。自動検査だけで DONE にしない。
 未適用の項目、とくに追加モーション、屋外や別施設、特殊マテリアル、Groom・LOD・病棟ホラー演出は実機上で既存ゲーム体験を確認して順次対応する。
+
+## オフライン反復
+
+- `py -3.10 -B Tools/OfflineGraphicsLoop.py`：4テストスイート、Python構文、200項目の台帳、ソースのハッシュを検査。
+- `--watch` は編集後の再テスト用で、自動でメッシュや素材を生成し直すことはありません。終了には Ctrl+C を使用します。
+- C++コンパイラが存在する環境では、UE非依存の姿勢補間・体型補間のネイティブテストも実行します。
+- 人物QAは `VisualSeam.csv` の全180ケース×50接合点で距離差0.05cm以下・法線内積0.995以上を要求します。撮影結果とUEビルドの成否は別途確認してください。

@@ -16,6 +16,9 @@ class Captures(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.object(VisualQA,'SIZE',(48,32)).start()
         (self.saved/'VisualQAComplete.txt').write_text('180\n')
+        rows=['Portrait,Uniform,View,MaxGapCm,MinNormalDot,Samples,Valid']
+        rows += [f'{p},{j},{v},0.0001,0.9999,50,1' for p,j,v,_ in VisualQA.expected()]
+        (self.saved/'VisualSeam.csv').write_text('\n'.join(rows)+'\n')
         for i,(_,_,_,name) in enumerate(VisualQA.expected()):
             image=Image.new('RGB',(48,32),'black')
             ImageDraw.Draw(image).rectangle((4,4,43,27),fill=(255,i,120))
@@ -29,6 +32,42 @@ class Captures(unittest.TestCase):
         report=VisualQA.compare(self.saved,self.saved)
         self.assertEqual(report['count'],180)
         self.assertTrue(all(x['identical'] and x['meanAbsoluteError']==0 and x['review']=='PENDING' for x in report['comparison']))
+    def test_geometry_gap_fails_despite_valid_screenshots(self):
+        path=self.saved/'VisualSeam.csv'
+        path.write_text(path.read_text().replace('0.0001,0.9999','0.29,0.9999',1))
+        with self.assertRaisesRegex(RuntimeError,'geometry mismatch'):
+            VisualQA.validate(self.saved)
+    def test_missing_metrics(self):
+        (self.saved/'VisualSeam.csv').unlink()
+        with self.assertRaises(FileNotFoundError):
+            VisualQA.validate(self.saved)
+    def test_environment_review_is_pending(self):
+        (self.saved/'EnvironmentQAComplete.txt').write_text('21\n')
+        for i in range(7):
+            for j in range(3):
+                image=Image.new('RGB',(48,32),'black')
+                ImageDraw.Draw(image).rectangle((4,4,43,27),fill=(255,i*3+j,120))
+                image.save(self.shots/f'Env_M{i}_V{j}.png')
+        result=VisualQA.validate_environment(self.saved)
+        self.assertEqual(result['count'],21)
+        self.assertTrue(all(x['review']=='PENDING' for x in result['screenshots']))
+        (self.shots/'Env_M6_V2.png').unlink()
+        with self.assertRaises(FileNotFoundError):
+            VisualQA.validate_environment(self.saved)
+    def test_pose_review_is_pending(self):
+        (self.saved/'PoseQAComplete.txt').write_text('90\n')
+        for p in range(6):
+            for a in range(5):
+                for t in range(3):
+                    image=Image.new('RGB',(48,32),'black')
+                    ImageDraw.Draw(image).rectangle((4,4,43,27),fill=(255,p*15+a*3+t,120))
+                    image.save(self.shots/f'Pose_P{p}_A{a}_T{t}.png')
+        result=VisualQA.validate_pose(self.saved)
+        self.assertEqual(result['count'],90)
+        self.assertTrue(all(x['review']=='PENDING' for x in result['screenshots']))
+        (self.shots/'Pose_P5_A4_T2.png').unlink()
+        with self.assertRaises(FileNotFoundError):
+            VisualQA.validate_pose(self.saved)
     def test_missing_capture(self):
         (self.shots/VisualQA.expected()[-1][3]).unlink()
         with self.assertRaises(FileNotFoundError):

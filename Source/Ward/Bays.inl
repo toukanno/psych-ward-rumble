@@ -81,6 +81,7 @@ void AWardHUD::BuildBays()
     Dividers = Root();
     Curtain = Root();
     Curtain->SetActorHiddenInGame(true);
+    auto WearMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Real/M_WardWearV1.M_WardWearV1"));
     for (int i = 0; i < 6; i++)
     {
         V D = Door(i);
@@ -103,6 +104,23 @@ void AWardHUD::BuildBays()
         }
         Box(0, 0, 274, {238, 20, 78}, 0xe8e4d8);
         Box(0, -12, 251, {228, 6, 11}, Color);
+        // Open sliding leaf parked beside the entrance; its handle remains outside the walking lane.
+        Box(174, -20, 119, {116, 6, 238}, 0xb7a48c);
+        Box(174, -24, 119, {110, 2, 230}, 0xc6b79e);
+        Box(125, -28, 115, {5, 7, 27}, Steel);
+        Box(125, -32, 115, {3, 6, 19}, 0x77817e);
+        if (WearMaterial)
+        {
+            FWardSurface Wear;
+            V Center = D + V(-187, -S*17, 51);
+            Wear.Vertices = {Center + V(-63,0,42), Center + V(63,0,42), Center + V(-63,0,-42), Center + V(63,0,-42)};
+            Wear.Normals.Init(V(0,-S,0),4);
+            Wear.UV = {{0,0},{1,0},{0,1},{1,1}};
+            Wear.Indices = {0,1,2,2,1,3};
+            auto Layer = Wear.Finish(Dividers,Dividers->GetRootComponent(),3);
+            Layer->SetMaterial(0,WearMaterial);
+            Layer->SetCastShadow(false);
+        }
         Box(0, -18, 267, {98, 6, 19}, Snow, .25f);
         // Physical room number; attached to the divider so the overhead cutaway stays consistent.
         auto Number = NewObject<UTextRenderComponent>(Dividers);
@@ -155,8 +173,22 @@ void AWardHUD::BuildBays()
             Part(Room, {D.X + 130 + j * 14, D.Y + S * 333, 5}, {19, 39, 10}, Color, 1);
         Part(Room, D + V(0, -S * 46, 1), {204, 55, 1}, Color);
     }
+    UMaterialInstanceDynamic *Fabric[2]{};
+    if (auto Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Real/M_WardCurtainV1.M_WardCurtainV1")))
+    {
+        for (int I = 0; I < 2; ++I)
+        {
+            Fabric[I] = UMaterialInstanceDynamic::Create(Material, Curtain);
+            Fabric[I]->SetVectorParameterValue(TEXT("Paint"), Pig(I ? 0x537f89 : 0x86b4b9));
+        }
+    }
     for (int j = -13; j <= 13; j++)
-        Part(Curtain, {j * 8., j % 2 * 4., 113}, {9, 8, 222}, j % 2 ? 0x537f89 : 0x86b4b9);
+    {
+        int I = FMath::Abs(j) % 2;
+        auto Fold = Part(Curtain, {j * 8., j % 2 * 4., 113}, {9, 8, 222}, I ? 0x537f89 : 0x86b4b9);
+        if (Fabric[I])
+            Fold->SetMaterial(0, Fabric[I]);
+    }
     Part(Curtain, {0, 0, 228}, {236, 9, 7}, Steel);
     for (int k = 0; k < 26; k++)
     {

@@ -1,6 +1,8 @@
 """Capture and validate real UE screenshots; does not claim visual approval."""
 from pathlib import Path
 import argparse
+import csv
+import math
 import hashlib
 import json
 import subprocess
@@ -13,6 +15,23 @@ SIZE = (1280, 720)
 def expected():
     return [(p,j,v,f"Neck_P{p:02d}_J{j}_V{v:02d}.png")
             for p in range(6) for j in range(3) for v in range(len(VIEWS))]
+
+def seam_metrics(saved):
+    with (Path(saved)/"VisualSeam.csv").open(encoding="utf-8-sig",newline="") as f:
+        rows=list(csv.DictReader(f))
+    required={(p,j,v) for p,j,v,_ in expected()}
+    observed=set()
+    for row in rows:
+        key=tuple(int(row[x]) for x in ("Portrait","Uniform","View"))
+        if key in observed or key not in required:raise RuntimeError(f"Unexpected seam metrics: {key}")
+        observed.add(key)
+        gap,dot=float(row["MaxGapCm"]),float(row["MinNormalDot"])
+        if (row["Valid"]!="1" or int(row["Samples"])<50 or not math.isfinite(gap) or
+                not math.isfinite(dot) or not 0<=gap<=.05 or not .995<=dot<=1.0001):
+            raise RuntimeError(f"Rendered seam geometry mismatch {key}: gap={gap}, dot={dot}")
+    if observed!=required:raise RuntimeError("Incomplete seam metrics")
+    return {"cases":len(rows),"maxGapCm":max(float(r["MaxGapCm"]) for r in rows),
+            "minNormalDot":min(float(r["MinNormalDot"]) for r in rows)}
 
 def validate(saved):
     saved=Path(saved)
@@ -37,7 +56,7 @@ def validate(saved):
     if len({entry["sha256"] for entry in entries})!=len(entries):
         raise RuntimeError("Duplicate frames in visual QA")
     # File integrity, not evidence of correct anatomy or visual quality.
-    return {"count":len(entries),"captureValidated":True,"visualReviewRequired":True,"screenshots":entries}
+    return {"count":len(entries),"captureValidated":True,"seam":seam_metrics(saved),"visualReviewRequired":True,"screenshots":entries}
 
 def compare(before_saved, after_saved):
     """Pixel differences for matched rendered views; never a subjective pass/fail."""
@@ -50,6 +69,70 @@ def compare(before_saved, after_saved):
             results.append(dict(file=b["file"],meanAbsoluteError=round(sum(stats.mean)/3,4),
                                 identical=a["sha256"]==b["sha256"],review="PENDING"))
     return {"visualReviewRequired":True,"count":len(results),"comparison":results}
+
+ENV_VARIANTS=("night","brighter","emergency","dim","cinematic-rain","flashlight","reduced-effects")
+ENV_VIEWS=("face","window","station")
+
+def validate_environment(saved):
+    saved=Path(saved)
+    if (saved/"EnvironmentQAComplete.txt").read_text(encoding="utf-8-sig").strip()!="21":
+        raise RuntimeError("Environment QA did not complete all 21 captures")
+    entries=[]
+    for i,mode in enumerate(ENV_VARIANTS):
+        for j,view in enumerate(ENV_VIEWS):
+            shot=saved/"Screenshots/Windows"/f"Env_M{i}_V{j}.png"
+            with Image.open(shot) as im:
+                im.load()
+                if im.format!="PNG" or im.size!=SIZE or ImageStat.Stat(im.convert("L")).stddev[0]<5:
+                    raise RuntimeError(f"Invalid environment screenshot: {shot.name}")
+            entries.append(dict(mode=mode,view=view,file=str(shot.relative_to(saved)),
+                                sha256=hashlib.sha256(shot.read_bytes()).hexdigest(),review="PENDING"))
+    return {"count":len(entries),"captureValidated":True,"visualReviewRequired":True,"screenshots":entries}
+
+def capture_environment(exe,output):
+    exe=Path(exe).resolve()
+    output=Path(output).resolve()
+    if not exe.is_file():raise FileNotFoundError(exe)
+    output.mkdir(parents=True,exist_ok=False)
+    with (output/"run.log").open("wb") as log:
+        subprocess.run([str(exe),"-WardEnvironmentQA","-RenderOffscreen","-windowed","-ResX=1280",
+                        "-ResY=720","-ForceRes","-unattended","-NoSound",f"-UserDir={output}"],
+                       check=True,timeout=600,stdout=log,stderr=subprocess.STDOUT)
+    manifest=validate_environment(output/"Saved")
+    (output/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf8")
+    return manifest
+
+POSE_ACTIONS=("sit","stand","lie","roll","pickup")
+
+def validate_pose(saved):
+    saved=Path(saved)
+    if (saved/"PoseQAComplete.txt").read_text(encoding="utf-8-sig").strip()!="90":
+        raise RuntimeError("Pose QA did not complete all 90 captures")
+    entries=[]
+    for portrait in range(6):
+        for a,action in enumerate(POSE_ACTIONS):
+            for phase in range(3):
+                shot=saved/"Screenshots/Windows"/f"Pose_P{portrait}_A{a}_T{phase}.png"
+                with Image.open(shot) as im:
+                    im.load()
+                    if im.format!="PNG" or im.size!=SIZE or ImageStat.Stat(im.convert("L")).stddev[0]<5:
+                        raise RuntimeError(f"Invalid pose screenshot: {shot.name}")
+                entries.append(dict(portrait=portrait,action=action,phase=phase*.5,file=str(shot.relative_to(saved)),
+                                    sha256=hashlib.sha256(shot.read_bytes()).hexdigest(),review="PENDING"))
+    return {"count":len(entries),"captureValidated":True,"visualReviewRequired":True,"screenshots":entries}
+
+def capture_pose(exe,output):
+    exe=Path(exe).resolve()
+    output=Path(output).resolve()
+    if not exe.is_file():raise FileNotFoundError(exe)
+    output.mkdir(parents=True,exist_ok=False)
+    with (output/"run.log").open("wb") as log:
+        subprocess.run([str(exe),"-WardPoseQA","-RenderOffscreen","-windowed","-ResX=1280",
+                        "-ResY=720","-ForceRes","-unattended","-NoSound",f"-UserDir={output}"],
+                       check=True,timeout=900,stdout=log,stderr=subprocess.STDOUT)
+    manifest=validate_pose(output/"Saved")
+    (output/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf8")
+    return manifest
 
 def capture(exe, output):
     exe=Path(exe).resolve()
@@ -70,8 +153,12 @@ if __name__=="__main__":
     parser.add_argument("exe",type=Path)
     parser.add_argument("output",type=Path)
     parser.add_argument("--baseline",type=Path,help="Saved directory from a previous matching QA run")
+    suite=parser.add_mutually_exclusive_group()
+    suite.add_argument("--environment",action="store_true")
+    suite.add_argument("--pose",action="store_true")
     args=parser.parse_args()
-    print(json.dumps(capture(args.exe,args.output),ensure_ascii=False))
+    if (args.environment or args.pose) and args.baseline:parser.error("--baseline currently applies to character QA")
+    print(json.dumps((capture_environment if args.environment else capture_pose if args.pose else capture)(args.exe,args.output),ensure_ascii=False))
     if args.baseline:
         report=compare(args.baseline,args.output/"Saved")
         (args.output/"comparison.json").write_text(json.dumps(report,indent=2),encoding="utf8")

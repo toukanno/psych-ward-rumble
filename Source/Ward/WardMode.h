@@ -5,6 +5,9 @@
 #include "WardMode.generated.h"
 
 class UPointLightComponent;
+class USpotLightComponent;
+class AExponentialHeightFog;
+class UInstancedStaticMeshComponent;
 
 UCLASS()
 class AWardMode : public AGameModeBase
@@ -31,6 +34,8 @@ struct FContender
     TArray<FVector> Neutral, Normal, BindPose;
     TArray<int32> BindIndices;
     TArray<float> NeckAnchor;
+    TArray<int> FaceRimSlots;
+    TArray<UProceduralMeshComponent*> TorsoRimMeshes;
     double FaceScale = 1, BodyScale = .145;
     TArray<FVector2D> FaceUV, CollarUV, Pores;
     TArray<FLinearColor> Complexion;
@@ -105,7 +110,7 @@ class AWardHUD : public AHUD
     float Flash = 0;
     FString Callout;
     float HitClock = 0, LastAngle = 0;
-    int Cursor = 0, Options[18]{};
+    int Cursor = 0, Options[21]{};
     float CamPitch = 0, ManualHold = 0;
     bool Choosing = false, EditKeys = false;
     FKey Bound[10];
@@ -137,9 +142,23 @@ class AWardHUD : public AHUD
     void Build();
     void Make(int I, int Job, int PortraitOverride = -1);
     void DrawVisualQA();
+    void DrawEnvironmentQA();
+    void DrawPoseQA();
     void ApplyLighting();
+    void UpdateAtmosphere();
+    USpotLightComponent *Torch = nullptr;
+    AExponentialHeightFog *AtmosphericFog = nullptr;
+    UInstancedStaticMeshComponent *RainMesh = nullptr, *DustMesh = nullptr;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> WindowSheen;
+    struct FWardDrop { FVector Base; FRotator Rotation; float Phase, Speed; };
+    TArray<FWardDrop> RainDrops;
+    TArray<FVector> DustOrigins;
+    float LastAtmosphereUpdate = -1.f;
     struct FWardLight { UPointLightComponent *Component; FLinearColor Color; float Intensity; };
     TArray<FWardLight> WardLights;
+    TArray<USpotLightComponent*> DayRays;
+    int LastDrawnMode = -1;
+    float TransitionFade = 0.f;
     void BeginRound(int K);
     void Play(float Dt);
     void Damage(int I, int J, float D, FVector Dir);

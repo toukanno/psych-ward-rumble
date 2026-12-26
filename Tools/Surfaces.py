@@ -59,3 +59,4 @@ for i in range(3):
     lib.recompile_material(mat)
     u.EditorAssetLibrary.save_loaded_asset(mat)
 exec(open(os.path.join(u.Paths.project_dir(),'Tools','Portrait.py'),encoding='utf8').read())
+exec(open(os.path.join(u.Paths.project_dir(),'Tools','Atmosphere.py'),encoding='utf8').read())
