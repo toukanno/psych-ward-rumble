@@ -62,8 +62,9 @@ struct FContender
     float Windup = 0;
     FVector Drive{};
     int Target = -1, KOs = 0, Knocks = 0;
-    bool Fitted = false, Charging = false;
+    bool Fitted = false, Charging = false, SkinPreviewReady = false;
     float LastFace = -1, Blend = 0;
+    int FaceDetailBand = 0;
     int Portrait = 0;
     float Impact = 0;
     float HP = 100, Wait = 0, Fire = 0, Power = 0, Safe = 0, Dash = 0, Walk = 0;
@@ -145,6 +146,7 @@ class AWardHUD : public AHUD
     void DrawEnvironmentQA();
     void DrawPoseQA();
     void DrawFacilityQA();
+    void DrawHandQA();
     void ApplyLighting();
     void UpdateAtmosphere();
     void ApplyDetailQuality();

@@ -137,11 +137,12 @@ def release(args):
     name = 'Ward03-MetaHuman' if strict else 'Ward03-Local'
     stage = Path(tempfile.mkdtemp(prefix=name+'-', dir=LOGS))
     run('Package Shipping', ['cmd.exe','/d','/c','Package.cmd'], {'WARD_ARCHIVE': str(stage)})
-    from VisualQA import capture, capture_environment, capture_pose, capture_facility
+    from VisualQA import capture, capture_environment, capture_pose, capture_facility, capture_hand
     capture(stage/'Windows/Ward.exe',stage/'VisualQA')
     capture_environment(stage/'Windows/Ward.exe',stage/'EnvironmentQA')
     capture_pose(stage/'Windows/Ward.exe',stage/'PoseQA')
     capture_facility(stage/'Windows/Ward.exe',stage/'FacilityQA')
+    capture_hand(stage/'Windows/Ward.exe',stage/'HandQA')
     verify_and_archive(stage, name, strict)
 
 
@@ -165,7 +166,7 @@ def verify_and_archive(stage, name, strict):
     report.write_text(json.dumps({'sha256':sha.hexdigest(), 'rigs':reports,
         'cases':(stage/'Test/Saved/Cases.txt').read_text(encoding='utf-8-sig').splitlines(),
         'cloudRequired':strict,'visualReviewRequired':True,
-        'visualQA':str(stage/'VisualQA/manifest.json'), 'environmentQA':str(stage/'EnvironmentQA/manifest.json'), 'poseQA':str(stage/'PoseQA/manifest.json'), 'facilityQA':str(stage/'FacilityQA/manifest.json'), 'finished':datetime.datetime.now().isoformat()}, indent=2))
+        'visualQA':str(stage/'VisualQA/manifest.json'), 'environmentQA':str(stage/'EnvironmentQA/manifest.json'), 'poseQA':str(stage/'PoseQA/manifest.json'), 'facilityQA':str(stage/'FacilityQA/manifest.json'), 'handQA':str(stage/'HandQA/manifest.json'), 'finished':datetime.datetime.now().isoformat()}, indent=2))
     temp.replace(DIST / temp.name)
     report.replace(DIST / report.name)
     status(f'Passed: {name}.zip (6 rigs, game test, ZIP CRC). Build: {stage.name}')

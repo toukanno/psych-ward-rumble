@@ -1,5 +1,7 @@
 #include "../Source/Ward/WardPoseData.h"
 #include "../Source/Ward/WardBodyData.h"
+#include "../Source/Ward/WardFaceLOD.h"
+#include "../Source/Ward/WardHandData.h"
 #include <cassert>
 #include <cmath>
 int main()
@@ -41,4 +43,30 @@ int main()
     assert(WardBody::NeckRelief(147,6,2)==0);
     assert(WardBody::NeckRelief(154,6,2)==0);
     assert(WardBody::NeckRelief(150,6,2)>0);
+    assert(WardFaceLOD::Band(849,0,2)==0);
+    assert(WardFaceLOD::Band(851,0,2)==1);
+    assert(WardFaceLOD::Band(800,1,2)==1);
+    assert(WardFaceLOD::Band(750,1,2)==0);
+    assert(WardFaceLOD::Band(1500,1,0)==2);
+    assert(WardFaceLOD::Band(1400,2,0)==2);
+    assert(WardFaceLOD::Band(1250,2,0)==1);
+    assert(WardFaceLOD::Band(1500,2,2)==1);
+    assert(WardFaceLOD::Period(0)<WardFaceLOD::Period(1));
+    assert(WardFaceLOD::Period(1)<WardFaceLOD::Period(2));
+    for(int p=0;p<6;++p)for(int d=0;d<5;++d)
+    {
+        auto open=WardHand::Pose(p,d,0), closed=WardHand::Pose(p,d,2);
+        assert(open.Segments==(d==0?2:3));
+        assert(closed.Joint[closed.Segments].X>open.Joint[open.Segments].X);
+        for(int m=0;m<3;++m)
+        {
+            auto hand=WardHand::Pose(p,d,m);
+            for(int i=0;i<hand.Segments;++i)
+            {
+                auto a=hand.Joint[i],b=hand.Joint[i+1];
+                double l=std::sqrt((a.X-b.X)*(a.X-b.X)+(a.Y-b.Y)*(a.Y-b.Y)+(a.Z-b.Z)*(a.Z-b.Z));
+                assert(std::abs(l-WardHand::Length[d][i]*WardHand::Scale(p))<1e-9);
+            }
+        }
+    }
 }

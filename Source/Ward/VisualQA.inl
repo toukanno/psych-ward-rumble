@@ -77,6 +77,12 @@ void AWardHUD::DrawVisualQA()
         }
         P.SkinArms();
         P.Body->SetActorLocationAndRotation(P.P, R::ZeroRotator);
+        if (FParse::Param(FCommandLine::Get(),TEXT("WardSkinSSSPreview")) && !P.SkinPreviewReady)
+        {
+            FFileHelper::SaveStringToFile(TEXT("Missing SSS preview material"),*(FPaths::ProjectSavedDir()/TEXT("VisualQAError.txt")));
+            PlayerOwner->ConsoleCommand(TEXT("quit"));
+            return;
+        }
         if (!P.Skin)
         {
             FFileHelper::SaveStringToFile(TEXT("Missing face geometry"), *(FPaths::ProjectSavedDir() / TEXT("VisualQAError.txt")));

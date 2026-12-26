@@ -169,17 +169,54 @@ def capture_facility(exe,output):
     (output/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf8")
     return manifest
 
-def capture(exe, output):
+HAND_POSES=("open","relaxed","grip")
+
+def validate_hand(saved):
+    saved=Path(saved)
+    if (saved/"HandQAComplete.txt").read_text(encoding="utf-8-sig").strip()!="36":
+        raise RuntimeError("Hand QA did not complete 36 captures")
+    entries=[]
+    for p in range(6):
+        for m,pose in enumerate(HAND_POSES):
+            for v in range(2):
+                shot=saved/"Screenshots/Windows"/f"Hand_P{p}_M{m}_V{v}.png"
+                with Image.open(shot) as im:
+                    im.load()
+                    if im.format!="PNG" or im.size!=SIZE or ImageStat.Stat(im.convert("L")).stddev[0]<5:
+                        raise RuntimeError(f"Invalid hand screenshot: {shot.name}")
+                entries.append(dict(portrait=p,pose=pose,view=v,file=str(shot.relative_to(saved)),
+                                    sha256=hashlib.sha256(shot.read_bytes()).hexdigest(),review="PENDING"))
+    if len({x["sha256"] for x in entries})!=len(entries):
+        raise RuntimeError("Duplicate hand views")
+    return {"count":len(entries),"captureValidated":True,"visualReviewRequired":True,
+            "previewOnly":True,"screenshots":entries}
+
+def capture_hand(exe,output):
+    exe=Path(exe).resolve()
+    output=Path(output).resolve()
+    if not exe.is_file():raise FileNotFoundError(exe)
+    output.mkdir(parents=True,exist_ok=False)
+    with (output/"run.log").open("wb") as log:
+        subprocess.run([str(exe),"-WardHandQA","-RenderOffscreen","-windowed","-ResX=1280",
+                        "-ResY=720","-ForceRes","-unattended","-NoSound",f"-UserDir={output}"],
+                       check=True,timeout=600,stdout=log,stderr=subprocess.STDOUT)
+    manifest=validate_hand(output/"Saved")
+    (output/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf8")
+    return manifest
+
+def capture(exe, output, skin_preview=False):
     exe=Path(exe).resolve()
     output=Path(output).resolve()
     if not exe.is_file():
         raise FileNotFoundError(exe)
     output.mkdir(parents=True,exist_ok=False)
     with (output/"run.log").open("wb") as log:
-        subprocess.run([str(exe),"-WardVisualQA","-RenderOffscreen","-windowed","-ResX=1280",
-                        "-ResY=720","-ForceRes","-unattended","-NoSound",f"-UserDir={output}"],
-                       check=True,timeout=900,stdout=log,stderr=subprocess.STDOUT)
+        cmd=[str(exe),"-WardVisualQA","-RenderOffscreen","-windowed","-ResX=1280",
+             "-ResY=720","-ForceRes","-unattended","-NoSound",f"-UserDir={output}"]
+        if skin_preview:cmd.append("-WardSkinSSSPreview")
+        subprocess.run(cmd,check=True,timeout=900,stdout=log,stderr=subprocess.STDOUT)
     manifest=validate(output/"Saved")
+    manifest["skinPreview"]=skin_preview
     (output/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf8")
     return manifest
 
@@ -191,10 +228,12 @@ if __name__=="__main__":
     suite=parser.add_mutually_exclusive_group()
     suite.add_argument("--environment",action="store_true")
     suite.add_argument("--pose",action="store_true")
-    args=parser.parse_args()
     suite.add_argument("--facility",action="store_true")
-    if (args.environment or args.pose or args.facility) and args.baseline:parser.error("--baseline currently applies to character QA")
-    print(json.dumps((capture_environment if args.environment else capture_pose if args.pose else capture_facility if args.facility else capture)(args.exe,args.output),ensure_ascii=False))
+    suite.add_argument("--hand",action="store_true")
+    suite.add_argument("--skin-preview",action="store_true")
+    args=parser.parse_args()
+    if (args.environment or args.pose or args.facility or args.hand) and args.baseline:parser.error("--baseline currently applies to character QA")
+    print(json.dumps((capture_environment if args.environment else capture_pose if args.pose else capture_facility if args.facility else capture_hand if args.hand else lambda e,o:capture(e,o,args.skin_preview))(args.exe,args.output),ensure_ascii=False))
     if args.baseline:
         report=compare(args.baseline,args.output/"Saved")
         (args.output/"comparison.json").write_text(json.dumps(report,indent=2),encoding="utf8")

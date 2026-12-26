@@ -1,3 +1,5 @@
+#include "WardFaceLOD.h"
+#include "WardHandData.h"
 #include "WardMode.h"
 #include "WardBodyData.h"
 #include "Camera/CameraActor.h"
@@ -733,7 +735,8 @@ void AWardHUD::Build()
         FParse::Param(FCommandLine::Get(), TEXT("WardVisualQA")) ||
         FParse::Param(FCommandLine::Get(), TEXT("WardEnvironmentQA")) ||
         FParse::Param(FCommandLine::Get(), TEXT("WardPoseQA")) ||
-        FParse::Param(FCommandLine::Get(), TEXT("WardFacilityQA"));
+        FParse::Param(FCommandLine::Get(), TEXT("WardFacilityQA")) ||
+        FParse::Param(FCommandLine::Get(), TEXT("WardHandQA"));
     Preferences(false);
     KeyMap(true);
 }
@@ -1001,6 +1004,11 @@ bool FitFace(FContender &F, double Scale)
     // The portrait defines the face; the actual job defines the torso scan.
     auto SeamMaterial = LoadObject<UMaterialInterface>(
         nullptr, *FString::Printf(TEXT("/Game/Real/M_WardFaceSeamV1_%d.M_WardFaceSeamV1_%d"), ID, ID));
+    const bool SkinPreview=FParse::Param(FCommandLine::Get(),TEXT("WardVisualQA")) &&
+                           FParse::Param(FCommandLine::Get(),TEXT("WardSkinSSSPreview"));
+    if(SkinPreview)
+        SeamMaterial=LoadObject<UMaterialInterface>(nullptr,*FString::Printf(
+            TEXT("/Game/Real/M_WardFaceSSSPreviewV1_%d.M_WardFaceSSSPreviewV1_%d"),ID,ID));
     auto CollarScan = LoadObject<UTexture2D>(
         nullptr, *FString::Printf(TEXT("/Game/Real/Scan%d.Scan%d"), F.Job, F.Job));
     if (SeamMaterial && CollarScan)
@@ -1008,6 +1016,7 @@ bool FitFace(FContender &F, double Scale)
         auto FaceMaterial = UMaterialInstanceDynamic::Create(SeamMaterial, F.Skin);
         FaceMaterial->SetTextureParameterValue(TEXT("WardCollarTexture"), CollarScan);
         F.Skin->SetMaterial(0, FaceMaterial);
+        F.SkinPreviewReady=SkinPreview;
     }
     else
     {
@@ -1101,10 +1110,11 @@ void AWardHUD::AnimateFace(int I)
     auto &F = People[I];
     if (!F.Skin || F.Wait > 0 || Mode == 3)
         return;
-    // Menu, player and QA remain at full face rate; distant opponents need fewer procedural uploads.
-    float FacePeriod = (!Test && Mode && I != 0 && Cam &&
-                        V::DistSquared(Cam->GetActorLocation(), F.Body->GetActorLocation()) > FMath::Square(850.))
-                           ? .066f : .033f;
+    // Menu, player and QA remain full-rate. Only distant NPC upload cadence changes.
+    // Head rotation and neck compensation are updated together below, even on low quality.
+    F.FaceDetailBand=(!Test && Mode && I!=0 && Cam) ?
+        WardFaceLOD::Band(V::Dist(Cam->GetActorLocation(),F.Body->GetActorLocation()),F.FaceDetailBand,Options[15]):0;
+    float FacePeriod=WardFaceLOD::Period(F.FaceDetailBand);
     if (Time - F.LastFace < FacePeriod || (!Test && F.Body->IsHidden()))
         return;
     F.LastFace = Time;
@@ -2005,6 +2015,7 @@ void AWardHUD::Show()
 #include "WardPoseData.h"
 #include "VisualQA.inl"
 #include "FacilityQA.inl"
+#include "HandQA.inl"
 void AWardHUD::DrawHUD()
 {
     Super::DrawHUD();
@@ -2028,6 +2039,11 @@ void AWardHUD::DrawHUD()
     if (FParse::Param(FCommandLine::Get(), TEXT("WardFacilityQA")))
     {
         DrawFacilityQA();
+        return;
+    }
+    if (FParse::Param(FCommandLine::Get(), TEXT("WardHandQA")))
+    {
+        DrawHandQA();
         return;
     }
     float Dt = FMath::Min(.05f, GetWorld()->GetDeltaSeconds()), Old = Time;

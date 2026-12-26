@@ -102,7 +102,7 @@ The data used in this project was obtained from mocap.cs.cmu.edu. The database w
 
 - `GRAPHICS_TASKS.md` に200項目の対応状態、`GRAPHICS_RESUME.md` に再開・実機検証手順を記録しています。
 - グラフィック設定には3段階の品質設定、演出軽減、昼間風/夜間/非常灯風の照明モードを追加しました。点滅は追加していません。
-- `Tools/VisualQA.py` は Shipping 版を起動して、6人物×3制服×10視点の180枚を撮影し、各ケースの実メッシュ接合位置・法線50点を計測します。環境21枚、姿勢プレビュー90枚、施設プレビュー16枚を独立して撮影し、合計307枚を検査します。撮影ファイルの検証と人による画像レビューは別です。
+- `Tools/VisualQA.py` は Shipping 版を起動して、6人物×3制服×10視点の180枚を撮影し、各ケースの実メッシュ接合位置・法線50点を計測します。環境21枚、姿勢プレビュー90枚、施設プレビュー16枚、手プレビュー36枚を独立して撮影し、合計343枚を検査します。撮影ファイルの検証と人による画像レビューは別です。
 - `py -3.10 Tools/Benchmark.py --resolution 1280x720 --resolution 1920x1080 --quality low --quality high` で解像度・品質別の計測ができます。
 - このブランチはオフラインでソースとPythonの回帰テストを確認しました。UEのコンパイル、Shipping版の起動、新規撮影、実GPU計測はまだ確認していません。
 
@@ -111,3 +111,6 @@ The data used in this project was obtained from mocap.cs.cmu.edu. The database w
 
 - 施設プレビューは診察室・食堂・洗面所・階段・エレベーター・昼夜の外観・被写界深度比較です。本編のマップ・物理・移動システムには未統合です。
 - Windows専用の別測定：`py -3.10 Tools/MeasureResources.py Dist/Windows/Ward.exe Saved/ResourceQA`。GPUメモリが取得できなければ null として記録します。通常FPSの比較には使わないでください。
+
+- 指の長さ・関節・爪は独立した手プレビューで、ゲーム内の手には未適用です。遠距離NPCの顔更新は低品質時に10Hzまで抑え、首リングの形状は維持します。
+- `Tools/SkinPreview.py` はUE Editorで任意実行するSSS試作素材生成です。通常素材を上書きせず、VisualQAの `--skin-preview` でのみ比較できます。

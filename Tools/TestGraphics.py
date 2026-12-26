@@ -4,6 +4,8 @@ import re, math, unittest, collections, shutil, subprocess, tempfile
 from Benchmark import metrics, resolution
 from WearTexture import generate
 from MeasureResources import summarize
+from MeshAudit import read_head, audit
+import struct
 from PIL import Image
 from io import BytesIO
 ROOT=Path(__file__).resolve().parents[1]
@@ -111,6 +113,30 @@ class Graphics(unittest.TestCase):
         with self.assertRaises(RuntimeError):summarize([dict(row,gpuDedicatedBytes=0)])
         with self.assertRaises(RuntimeError):summarize([dict(measured,gpuSharedBytes=-1)])
         with self.assertRaises(RuntimeError):summarize([dict(row,cpuSeconds=float("nan"))])
+    def test_mesh_audit_preserves_seam_and_rejects_bad_indices(self):
+        points=[(0.,0.,147.),(1.,0.,147.),(0.,1.,147.),(.3,.3,154.)]
+        faces=[(0,1,3),(1,2,3),(2,0,3)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"Head.bin"
+            data=struct.pack("<ii",len(points),len(faces))+b"".join(struct.pack("<fff",*p) for p in points)+b"".join(struct.pack("<iii",*t) for t in faces)
+            path.write_bytes(data)
+            pts,tris=read_head(path)
+            report=audit(pts,tris,[0,1,2])
+            self.assertTrue(report["seamMatches"])
+            self.assertEqual(report["headTriangles"],3)
+            self.assertEqual(report["protectedVertices"],4)
+            self.assertFalse(report["geometryModified"])
+            path.write_bytes(data[:-4]+struct.pack("<i",99))
+            with self.assertRaises(ValueError):read_head(path)
+            path.write_bytes(data[:-1])
+            with self.assertRaises(ValueError):read_head(path)
+    def test_temporal_lod_and_hand_preview_are_separate(self):
+        self.assertIn("WardFaceLOD::Period(F.FaceDetailBand)",CPP)
+        self.assertIn("!Test && Mode && I!=0 && Cam",CPP)
+        self.assertIn('TEXT("WardHandQA")',CPP)
+        hand=(SOURCE/"HandQA.inl").read_text()
+        self.assertIn("Cases=6*Poses*Views",hand)
+        self.assertNotIn("People[",hand)
     def test_small_decoration_low_quality_only(self):
         self.assertIn("(A == Room || A == Dividers) && !Glow",CPP)
         self.assertIn("FMath::Max3(Size.X,Size.Y,Size.Z) <= 24.",CPP)
@@ -124,6 +150,15 @@ class Graphics(unittest.TestCase):
         self.assertNotIn('WallHit(',facility)
         self.assertIn('Scenes=8, Views=2',facility)
         self.assertIn('DepthOfFieldFocalDistance=float(V::Dist(Eye,V(45,65,80)))',facility)
+    def test_skin_scattering_preview_is_opt_in(self):
+        preview=(ROOT/"Tools/SkinPreview.py").read_text()
+        self.assertIn("MSM_SUBSURFACE",preview)
+        self.assertIn("MP_SUBSURFACE_COLOR",preview)
+        self.assertIn("WardSkinSSSPreview",CPP)
+        self.assertIn('TEXT("WardVisualQA")) &&',CPP)
+        qa=(SOURCE/"VisualQA.inl").read_text()
+        self.assertIn("!P.SkinPreviewReady",qa)
+        self.assertNotIn("SkinPreview.py",(ROOT/"Build.cmd").read_text())
     def test_neck_material_contract(self):
         script=(ROOT/'Tools/Portrait.py').read_text()
         build=(ROOT/'Build.cmd').read_text()

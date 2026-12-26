@@ -1,6 +1,8 @@
 """Offline tests for the screenshot manifest; all images are synthetic test fixtures."""
 import tempfile
 import unittest
+import sys
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 from PIL import Image, ImageDraw
@@ -87,6 +89,27 @@ class Captures(unittest.TestCase):
         b.unlink()
         with self.assertRaises(FileNotFoundError):
             VisualQA.validate_facility(self.saved)
+    def test_cli_registers_all_modes_before_parsing(self):
+        result=subprocess.run([sys.executable,str(Path(VisualQA.__file__)),"--help"],capture_output=True,text=True,check=True)
+        for flag in ("--facility","--hand","--skin-preview"):self.assertIn(flag,result.stdout)
+        for flag in ("--facility","--hand","--skin-preview"):
+            result=subprocess.run([sys.executable,str(Path(VisualQA.__file__)),str(self.saved/"absent.exe"),str(self.saved/"output"),flag],capture_output=True,text=True)
+            self.assertIn("FileNotFoundError",result.stderr)
+            self.assertNotIn("unrecognized arguments",result.stderr)
+    def test_hand_preview_is_not_gameplay_approval(self):
+        (self.saved/'HandQAComplete.txt').write_text('36\n')
+        for p in range(6):
+            for m in range(3):
+                for v in range(2):
+                    image=Image.new('RGB',(48,32),'black')
+                    ImageDraw.Draw(image).rectangle((4,4,43,27),fill=(255,p*6+m*2+v,120))
+                    image.save(self.shots/f'Hand_P{p}_M{m}_V{v}.png')
+        result=VisualQA.validate_hand(self.saved)
+        self.assertEqual(result['count'],36)
+        self.assertTrue(result['previewOnly'])
+        self.assertTrue(all(x['review']=='PENDING' for x in result['screenshots']))
+        (self.shots/'Hand_P5_M2_V1.png').unlink()
+        with self.assertRaises(FileNotFoundError):VisualQA.validate_hand(self.saved)
     def test_missing_capture(self):
         (self.shots/VisualQA.expected()[-1][3]).unlink()
         with self.assertRaises(FileNotFoundError):

@@ -1,15 +1,18 @@
-import collections,math,struct,re
+import collections,math,re
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-data=(root/'Content/WardData/Head.bin').read_bytes()
-n,m=struct.unpack_from('<ii',data)
-xyz=list(struct.iter_unpack('<fff',data[8:8+12*n]))
-faces=list(struct.iter_unpack('<iii',data[8+12*n:]))
+from MeshAudit import read_head,audit
+import json
+xyz,faces=read_head(root/'Content/WardData/Head.bin')
 edges=collections.Counter(tuple(sorted((t[k],t[(k+1)%3]))) for t in faces if t[0]<5999 and min(xyz[i][2] for i in t)>145.5 for k in range(3))
 border={e for e,c in edges.items() if c==1 and max(xyz[i][2] for i in e)<151}
 src=(root/'Source/Ward/WardMode.cpp').read_text(encoding='utf8')
 rim=list(map(int,re.findall(r'\d+',src.split('int Rim[] = {')[1].split('}')[0])))
-assert len(rim)==50 and border=={tuple(sorted((rim[k-1],rim[k])))for k in range(len(rim))}
+report=audit(xyz,faces,rim)
+assert len(rim)==50 and report["seamMatches"] and border=={tuple(sorted((rim[k-1],rim[k])))for k in range(len(rim))}
+audit_path=root/'Saved/Release/MeshAudit.json'
+audit_path.parent.mkdir(parents=True,exist_ok=True)
+audit_path.write_text(json.dumps(report,indent=2),encoding='utf8')
 worst=0
 for profile,scale in enumerate([177,165,181,177*.975,177*1.018,164]):
     scale/=1213
