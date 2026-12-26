@@ -60,8 +60,8 @@ class OfflineLoop(unittest.TestCase):
     def test_build_uses_exact_stage_and_previous_neck_images(self):
         ref=self.root/'before'
         with patch.object(builds,'ROOT',self.root),patch.object(builds.subprocess,'run',side_effect=self.fake_release), \
-             patch.object(builds,'compare_stages',return_value={'count':343,'captureCount':613,
-                          'missingFromBaseline':['DetailAfter','DetailBefore','DoorQA']}) as compare:
+             patch.object(builds,'compare_stages',return_value={'count':343,'captureCount':685,
+                          'missingFromBaseline':['DetailAfter','DetailBefore','DoorQA','ThrowQA']}) as compare:
             current=builds.run_build(ref)
         self.assertEqual(current,self.root/'Saved/Release/Ward03-Local-TEST')
         compare.assert_called_once_with(ref,current)
@@ -69,8 +69,9 @@ class OfflineLoop(unittest.TestCase):
         self.assertEqual(json.loads((run/'comparison.json').read_text(encoding='utf8'))['count'],343)
         report=json.loads((run/'report.json').read_text(encoding='utf8'))
         self.assertTrue(report['visualReviewRequired'])
-        self.assertEqual((report['captureCount'],report['comparisonCount']),(613,343))
+        self.assertEqual((report['captureCount'],report['comparisonCount']),(685,343))
         self.assertIn('DoorQA',report['missingFromBaseline'])
+        self.assertIn('ThrowQA',report['missingFromBaseline'])
 
     def test_markers_alone_never_establish_baseline(self):
         with patch.object(builds,'ROOT',self.root),patch.object(builds.subprocess,'run',side_effect=self.fake_release):
@@ -91,7 +92,7 @@ class OfflineLoop(unittest.TestCase):
     def test_edit_during_comparison_does_not_replace_baseline(self):
         with patch.object(builds,'ROOT',self.root),patch.object(builds.subprocess,'run',side_effect=self.fake_release), \
              patch.object(builds,'fingerprint',side_effect=['A','A','B']), \
-             patch.object(builds,'compare_stages',return_value={'count':613,'captureCount':613,'missingFromBaseline':[]}):
+             patch.object(builds,'compare_stages',return_value={'count':685,'captureCount':685,'missingFromBaseline':[]}):
             self.assertIsNone(builds.run_build(self.root/'before'))
         log=next((self.root/'Saved/GraphicsBuilds').glob('*/report.json'))
         self.assertIn('during image comparison',json.loads(log.read_text(encoding='utf8'))['failure'])

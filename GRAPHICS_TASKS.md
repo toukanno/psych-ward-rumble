@@ -1,6 +1,6 @@
 # グラフィック改善 200項目管理台帳
 
-2026-12-26 / オフライン作業。DONE は実画面・UEテストを確認した場合のみとする。 集計: SOURCE=190, BASE=10, WAIT=0, OPEN=0, DONE=0。
+2026-12-26 / オフライン作業。DONE は実画面・UEテストを確認した場合のみとする。 集計: SOURCE=200, BASE=0, WAIT=0, OPEN=0, DONE=0。
 - SOURCE: ゲームコードの変更、検証用の試作、または計測処理の追加。個々の変更範囲は各行に記載。UE未コンパイル・未実画面。
 - BASE: 既存の素材や比率、レンダリング設定を維持。既存処理を検査するテストを追加。
 - WAIT: UE実行、素材、仕様確認が必要な残作業。
@@ -15,16 +15,16 @@
 |---|---|
 | 001–020 | 首50点を18組・7動作・61フレームで数値照合。実頂点座標・ボーン重み・法線・肌色はHead.binとBind.binの生成後に確認 |
 | 021–040 | 眼球中心・法線・瞬き・表情・毛穴UVを数値試験。口内と眉はテスト形状、鼻・唇・耳は合成面の計測、顔入力は模擬。実人物の見た目と音声同期は保留 |
-| 041–060 | 3制服の断面中心・寸法と6人物の体型差、靴底の最下点、独立手モデルを数値試験。体格の自然さ、手の本編統合は保留 |
-| 061–080 | 画像のUV・ボタン・足元を原画で確認。毛根補間・布の減衰は数値検査、髪の生成は模擬UEのみ。材質・揺れ・貫通は保留 |
+| 041–060 | 3制服×6人物の体型差・合成頭部の頭身、袖上端、靴底、独立手モデルを数値試験。体格の自然さ、手の本編統合は保留 |
+| 061–080 | 患者衣の前面の起伏と外周を検査し、ボタン・ポケット・足元を原画で照合。毛根補間・布の減衰は数値検査、髪の生成は模擬UEのみ。材質・揺れ・貫通は保留 |
 | 081–100 | 歩行・走行1,980条件、引き戸1,098条件、補間曲線と回転の境界を試験。足の補正、着座、寝返り等はQA専用、実プレイの感触は保留 |
 | 101–140 | 6室の床・間仕切り・家具を配置式の再生で検査。素材生成や撮影処理には模擬データを使用。小物の外観、独立施設の本編統合は保留 |
 | 141–180 | DX11設定、演出・オプション、輝度分布の集計、カメラ交差を検査。光・反射・霧・雨・点滅・明暗の実画面は保留 |
-| 181–200 | 9枚の原画寸法、ベンチ集計、生成物の欠損、比較、再実行、配布失敗時の処理を検査。実GPU値・ビルド・撮影・全体回帰は保留 |
+| 181–200 | 描画対象の設定、9枚の原画寸法、模擬UEでの取込履歴、ベンチ集計、生成物の欠損、比較、再実行、配布失敗時の処理を検査。実GPU値・ビルド・撮影・全体回帰は保留 |
 
 ### 検証範囲
 
-- 今回の変更後は全項目ともWindows版のコンパイル、実モデルでの撮影、画質判定は未実施。WAIT が0でも SOURCE に部分実装・計測のみ・検証専用の試作が含まれる。BASE に対する見た目の変更要否は実画像を見て決める。
+- 今回の変更後は全項目ともWindows版のコンパイル、実モデルでの撮影、画質判定は未実施。WAIT が0でも SOURCE に部分実装・計測のみ・検証専用の試作が含まれる。SOURCE 200件は画質改善の合格数ではない。実画面での合格数は0件。
 - 下表のファイル名は Source/Ward、Tools、Config またはリポジトリ直下からの参照。QA用の専用画面に出る実装は通常プレイに反映されない。
 - 元の制服3枚の拡張サンプル範囲で背景色候補33件から0件。白衣裾の不要な5断面を除いた同じ形状でUV補正の有無を比較。通常行342,480、補間行1,208,918、隣接行を含めた範囲1,559,636サンプルで各0件。範囲には重複がある。
 - 顔6人の前後12区間と襟6区間は計3,235,039サンプルで背景色候補0件。数値はCPU側の投影範囲検査。GPUのミップマップ、陰影、動作中の外観は未判定。再現方法は GRAPHICS_RESUME.md を参照。
@@ -90,13 +90,13 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 
 | ID | 課題 | 状態 | 根拠・残作業 |
 |---:|---|---|---|
-| 041 | 頭身 | BASE | 18組の身体寸法と首位置を数値検査。頭頂の実測・目視まで頭身は維持 ／ `TestApparel.cpp`・`WardSeam.h` |
+| 041 | 頭身 | SOURCE | 髪を除く頭頂と顎の候補から頭身を計算。合成頭部を使い18組でC++の高さと照合。実Head.bin待ち ／ `BodyProportions.py`・`TestBodyProportions.py` |
 | 042 | 肩幅 | SOURCE | 6人物別の肩幅、関節位置と胴の連動。首リング不変（UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
 | 043 | 胸部 | SOURCE | 6人物別の胸部の奥行きと幅（UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
 | 044 | 背中 | SOURCE | 背中の断面法線 ／ `WardMode.cpp` |
 | 045 | 腰の位置 | SOURCE | 制服・左右別に654行の腰軸を補間。医師の白衣の下は対応断面が無いため既存の左右62を維持 ／ `WardApparel.h`・`TestApparel.cpp` |
 | 046 | 腕の長さ | SOURCE | 肩・肘・手首の実断面に投球時の基準方向を合わせ、腕の長さを検査 ／ `WardApparel.h`・`TestApparel.cpp` |
-| 047 | 上腕の太さ | BASE | 3制服×6人物の上腕275〜350行の幅を検査。形状は維持、腕を曲げた見た目は未確認 ／ `TestApparel.cpp`・`Profiles.inl` |
+| 047 | 上腕の太さ | SOURCE | 袖の245〜259行の外縁を最大約1cm内側へ。通常動作4,032条件で上端の横方向の突出なし。投球中央306条件では最大4.120cm残る。投球72構図で袖と首の画角を計算 ／ `WardShoulder.h`・`TestShoulder.cpp` |
 | 048 | 肘の形状 | SOURCE | 肘の断面法線と曲げ更新 ／ `Profiles.inl`・`WardMode.cpp` |
 | 049 | 手首の接続 | SOURCE | 手首の断面奥行きを580–640行で連続補間、C++数値試験済み。実メッシュ目視待ち（部分対応、UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
 | 050 | 手の大きさ | SOURCE | 6人物別の手幅補間。独立した指付きの手はプレビュー専用で、ゲーム本編へのフィットは未実施 ／ `WardBodyData.h`・`TestPose.cpp` |
@@ -107,7 +107,7 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 | 055 | 膝の形状 | SOURCE | 連続スキニングの膝、重複キャップを除去 ／ `Profiles.inl`・`WardMode.cpp` |
 | 056 | 足首 | SOURCE | 靴と足首の形状を滑らかに補間（部分対応、UE未検証） ／ `Profiles.inl`・`WardMode.cpp` |
 | 057 | 足の大きさ | SOURCE | 各制服の両足に原画像の幅に沿った靴底2断面を追加。靴の寸法と接地を計算で確認 ／ `WardApparel.h`・`TestApparel.cpp` |
-| 058 | 年齢別の体格 | BASE | 6人の体格差を維持し寸法範囲を検査。本人設定・年齢の印象の妥当性は実画面待ち ／ `WardBodyData.h`・`TestApparel.cpp` |
+| 058 | 年齢別の体格 | SOURCE | 6人×3制服で肩関節間の距離・首幅・頭身の比較計測を追加。年齢の推定や設定変更は行わず、年齢に合う体格かは目視待ち ／ `BodyProportions.py`・`TestBodyProportions.py` |
 | 059 | 人物別シルエット | SOURCE | 人物別の幅に合わせ肩・肘・腰・膝の横軸を補正。6人の輪郭差を数値検査 ／ `WardApparel.h`・`WardBodyData.h`・`TestApparel.cpp` |
 | 060 | 全身プロポーション検証 | SOURCE | 待機・歩行・走行の全身撮影を用意。6人物×3制服の体格差は実画面待ち ／ `WardMode.cpp`・`VisualQA.inl` |
 
@@ -115,13 +115,13 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 
 | ID | 課題 | 状態 | 根拠・残作業 |
 |---:|---|---|---|
-| 061 | 患者衣の生地 | BASE | 原画の縦縞が前面UV内に収まり輝度差を持つことを確認。写真と生地材質は維持 ／ `TestApparelScans.py`・`Profiles.inl` |
+| 061 | 患者衣の生地 | SOURCE | 原画の縦縞を維持し前身頃を局所分割、起伏に合わせて法線を補正。試験面の外周232辺は不変。布の質感は目視待ち ／ `WardFabric.h`・`TestFabric.cpp`・`TestApparelScans.py` |
 | 062 | 患者衣の襟元 | SOURCE | 患者衣の首境界を正面197行・背面181行の肌に合わせ、頂点色・粗さを共有 ／ `WardSeam.h`・`PortraitAudit.py` |
 | 063 | 衣服と皮膚の貫通 | SOURCE | 首の固定化と膝の重複面除去（全衣服は未検証） ／ `WardMode.cpp` |
-| 064 | 袖口 | SOURCE | 袖断面の法線を補正。制服の表裏の端で背景を拾う範囲も縮小 ／ `WardScan.h`・`Profiles.inl`・`ScanAudit.py` |
-| 065 | 衣服のシワ | BASE | 患者衣の脇のしわが投影範囲内で背景色を含まず、濃淡が残ることを確認。立体的なしわは追加せず ／ `TestApparelScans.py` |
-| 066 | 縫い目 | BASE | 胸ポケット上縁のUV範囲・背景混入・陰影差を確認。その他の縫い目は目視待ち ／ `TestApparelScans.py` |
-| 067 | ボタン | BASE | 原画の4個のボタンの位置と近傍の生地の差を検査。二重描画を避け既存形状を維持 ／ `TestApparelScans.py` |
+| 064 | 袖口 | SOURCE | 袖・脚の表裏で端の接線を共有。15,240組の法線の最小内積が0.990748から1.000000へ。UVの背景混入も検査 ／ `WardBodyData.h`・`TestShoulder.cpp`・`ScanAudit.py` |
+| 065 | 衣服のシワ | SOURCE | 患者衣の脇のしわ1本に山と谷を加え、高さと法線を検査。全身のしわと動作中の陰影は保留 ／ `WardFabric.h`・`TestFabric.cpp` |
+| 066 | 縫い目 | SOURCE | 胸ポケット上縁と前立てに起伏を追加。上縁8点の原画の明暗と位置を照合。他の縫い目は未調整 ／ `WardFabric.h`・`TestApparelScans.py` |
+| 067 | ボタン | SOURCE | 原画のボタン4個の位置で布面を持ち上げ、形状と近傍の濃淡を検査。別部品は増やさず、実画面の陰影は保留 ／ `WardFabric.h`・`TestFabric.cpp`・`TestApparelScans.py` |
 | 068 | 衣服の使用感 | SOURCE | 襟・肌を避けた胴体布の微細な色ムラ（部分対応）（UE未検証） ／ `WardMode.cpp` |
 | 069 | 衣服物理 | SOURCE | QA限定。歩行・被弾に応じた袖とズボンの減衰振動。半袖では前腕固定。布同士の衝突計算なし ／ `WardSecondary.inl`・`TestSecondary.cpp` |
 | 070 | 看護師制服 | SOURCE | 看護師の名札、袖・膝の変形、腕のUV端を補正。短い袖の動きはQA限定 ／ `WardScan.h`・`Profiles.inl`・`ScanAudit.py` |
@@ -174,7 +174,7 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 | 107 | 病室番号 | SOURCE | 301〜306の物理番号表示 ／ `WardMode.cpp` |
 | 108 | ベッド | SOURCE | ベッドの縁ディテール追加 ／ `WardMode.cpp` |
 | 109 | マットレス | SOURCE | マットレスを104×206cmに調整。ベッド枠や柵の重なりを減らし、内寸を検査 ／ `WardInterior.h`・`TestInterior.cpp` |
-| 110 | シーツのシワ | SOURCE | 部分対応：リネンの縫い目（シワ造形は未対応） ／ `WardMode.cpp` |
+| 110 | シーツのシワ | SOURCE | 病室6床のシーツに起伏を追加し1メッシュに統合。外周の高さ、毛布との重なり、法線、起伏−4.8〜＋8.7mmを数値検査。質感は目視待ち ／ `WardLinen.h`・`Bays.inl`・`TestLinen.cpp` |
 | 111 | 枕 | SOURCE | 枕端の丸み ／ `WardMode.cpp` |
 | 112 | カーテン透過 | SOURCE | 部分対応：プライバシーを維持した布の逆光風マテリアル。透過させない（UE未検証） ／ `Atmosphere.py`・`WardMode.cpp` |
 | 113 | 窓ガラス | SOURCE | 部分対応：既存窓画像を維持し半透明光沢レイヤー（UE未検証） ／ `Atmosphere.py`・`WardMode.cpp` |
@@ -266,9 +266,9 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 | ID | 課題 | 状態 | 根拠・残作業 |
 |---:|---|---|---|
 | 181 | キャラクターポリゴン | SOURCE | Head.binの描画対象の肌・眼球別に三角形を集計。退化・非多様体・首50点を検査。生成物待ち、削減未実施 ／ `MeshAudit.py`・`CheckNeck.py` |
-| 182 | Nanite適用可否 | BASE | DX11/SM5とD3D12対象なしを設定ファイルから検査。現ターゲットではNaniteを見送り ／ `RenderingAudit.py`・`TestRendering.py` |
-| 183 | テクスチャ解像度 | BASE | PNG9枚をデコードし投影基準寸法と照合。RGBA8基本面56,627,024バイト。縮小せず実機画質を優先 ／ `RenderingAudit.py`・`TestRendering.py` |
-| 184 | テクスチャストリーミング | BASE | インポート時のnever_stream設定を確認。9枚の全ミップ仮定75,469,848バイト。実GPU・既存uassetは未測定 ／ `RenderingAudit.py`・`Surfaces.py`・`TestRendering.py` |
+| 182 | Nanite適用可否 | SOURCE | 現状のDX11/SM5ではNaniteを見送り。対象APIの追加・配列の上書きを検出して再評価を促す判定とメッシュ生成箇所の集計を追加。実GPU未確認 ／ `RenderingAudit.py`・`TestRendering.py` |
+| 183 | テクスチャ解像度 | SOURCE | 原画9枚の寸法とUE取込履歴を検査。記録後の原画だけの変更を模擬試験で検出。履歴と照合情報がない既存素材は未確認 ／ `Surfaces.py`・`TestMaterials.py`・`RenderingAudit.py` |
+| 184 | テクスチャストリーミング | SOURCE | 取込時と再利用時にnever_streamと圧縮設定を記録し模擬UEで検査。取得不可はnull。実際のuassetとGPU使用量は未測定 ／ `Surfaces.py`・`TestMaterials.py` |
 | 185 | キャラクターLOD | SOURCE | 距離に応じた表情更新（低品質時30/15/10Hz）をベンチでも適用。幾何LODは未対応 ／ `WardFaceLOD.h`・`WardMode.cpp` |
 | 186 | 背景LOD | SOURCE | 低品質のみ24cm以下の静的装飾に23.5mの距離カリング。壁・人物・カーテンは対象外（部分対応、UE未検証） ／ `WardMode.cpp` |
 | 187 | マテリアル数 | SOURCE | 色と発光量を丸めず素材を共有。環境撮影でPart呼び出し・固有材質・再利用数を記録。模擬値で検査 ／ `WardMode.cpp`・`VisualQA.inl`・`TestVisualQA.py` |
@@ -283,5 +283,5 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 | 196 | 異なる解像度 | SOURCE | 複数解像度ベンチマーク ／ `Benchmark.py`・`TestGraphics.py` |
 | 197 | メッシュ貫通総点検 | SOURCE | 実メッシュ首接合、四肢回帰、姿勢90画面の検査コード（UE未検証） ／ `QA.inl`・`VisualQA.inl` |
 | 198 | 全マップ不具合 | SOURCE | 既存1ステージのゲーム画面検査を全20ファイルに拡張（実行待ち） ／ `Release.py`・`QA.inl` |
-| 199 | 修正前後比較 | SOURCE | 8群613枚を前回と照合。旧通常版343枚の不足群を報告。合成画像で再圧縮や画像差し替えを検出。新規撮影待ち ／ `GraphicsBuildLoop.py`・`VisualQA.py`・`TestVisualQA.py` |
-| 200 | 最終ビルド品質検証 | SOURCE | Shipping、首の実データ監査、通常ゲーム20枚、既定343枚、追加試作216枚と引き戸54枚、ZIPの検査処理。実ビルド待ち ／ `Release.py`・`TestRelease.py` |
+| 199 | 修正前後比較 | SOURCE | 投球を含む9群685枚を前回と照合。旧版613枚・343枚の不足群を報告。合成画像で再圧縮や画像差し替えを検出。新規撮影待ち ／ `GraphicsBuildLoop.py`・`VisualQA.py`・`TestVisualQA.py` |
+| 200 | 最終ビルド品質検証 | SOURCE | Shipping、首の実データ監査、通常ゲーム20枚、既定343枚、追加試作216枚・引き戸54枚・投球72枚、ZIPの検査処理。実ビルド待ち ／ `Release.py`・`TestRelease.py` |

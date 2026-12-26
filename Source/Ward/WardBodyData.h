@@ -5,6 +5,8 @@
 // The matching 200-row neck ring must be unchanged for every portrait.
 namespace WardBody
 {
+// 楕円を二分した左右端は、片側差分を使わず両パネルで端の接線を共有する。
+constexpr double EdgeTangentX(bool first,bool back){return first!=back ? 1. : -1.;}
 constexpr double Breadths[]={1.00,.975,1.025,1.040,1.015,.965};
 constexpr double Depths[]={1.00,.985,1.025,1.020,.995,.975};
 constexpr double Hands[]={1.00,.980,1.020,1.015,1.005,.975};

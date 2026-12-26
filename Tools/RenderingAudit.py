@@ -1,6 +1,7 @@
 """UEを起動せず現行ターゲットと元画像の寸法・容量を点検する。"""
 import argparse
 import json
+import re
 from pathlib import Path
 from PIL import Image
 
@@ -30,13 +31,32 @@ def rgba_bytes(w,h):
         w,h=max(1,w//2),max(1,h//2)
 
 
+def rendering_target(win,mode):
+    # 現行の明示設定だけを認定する。別RHIや上書き設定を混ぜた場合は要再評価。
+    # エンジンの既定値、端末能力、起動オプション、クック済み資産までは判定しない。
+    keys={key:values for key,values in win.items()
+          if key.lstrip('+!-.').casefold().endswith(('targetedshaderformats','targetedrhis','defaultgraphicsrhi'))}
+    known={'DefaultGraphicsRHI':['DefaultGraphicsRHI_DX11'],
+           '!D3D12TargetedShaderFormats':['ClearArray'],
+           '+D3D11TargetedShaderFormats':['PCD3D_SM5']}
+    shapes=sorted(set(re.findall(r'TEXT\("(/Engine/BasicShapes/[^"]+)"\)',mode)))
+    # 生成箇所の数。実行中のインスタンス数や描画コール数とは区別する。
+    sites={kind:len(re.findall(r'NewObject\s*<\s*'+kind+r'\s*>',mode))
+           for kind in ('UProceduralMeshComponent','UStaticMeshComponent','UInstancedStaticMeshComponent')}
+    return dict(configKeys=keys,dx11SM5=keys==known,
+                assessment='excluded-by-current-target' if keys==known else 'review-target',
+                basicShapeReferences=shapes,
+                allocationSites=sites,runtimeCapabilityVerified=False,meshConversionPerformed=False)
+
+
 def inspect(root=ROOT):
     config=settings(root/'Config/DefaultEngine.ini')
     win=config['/Script/WindowsTargetPlatform.WindowsTargetSettings']
     post=config['/Script/Engine.RendererSettings']
-    dx11=(win.get('DefaultGraphicsRHI')==['DefaultGraphicsRHI_DX11'] and
-          win.get('+D3D11TargetedShaderFormats')==['PCD3D_SM5'] and
-          win.get('!D3D12TargetedShaderFormats')==['ClearArray'] and not win.get('+D3D12TargetedShaderFormats'))
+    # 病室や髪の追加処理は .inl 側にもある。ファイルごとに一度ずつ数える。
+    paths=sorted(path for path in (root/'Source/Ward').rglob('*') if path.suffix in ('.cpp','.h','.inl') and path.is_file())
+    target=rendering_target(win,'\n'.join(path.read_text(encoding='utf8') for path in paths))
+    target['scannedSources']=[path.relative_to(root).as_posix() for path in paths]
     scans=[]
     for index,size in SCANS.items():
         path=root/'Art'/f'Scan{index}.png'
@@ -50,7 +70,7 @@ def inspect(root=ROOT):
     script=(root/'Tools/Surfaces.py').read_text(encoding='utf8')
     return dict(scans=scans,totals={key:sum(row[key] for row in scans)
                 for key in ('sourceBytes','baseRGBA8','fullMipRGBA8')},
-                dx11SM5=dx11,naniteAssessment='excluded-by-current-target' if dx11 else 'review-target',
+                dx11SM5=target['dx11SM5'],naniteAssessment=target['assessment'],meshTarget=target,
                 importNeverStream="set_editor_property('never_stream',True)" in script,
                 exposureDefaultOff=post.get('r.DefaultFeature.AutoExposure')==['False'],
                 blurDefaultOff=post.get('r.DefaultFeature.MotionBlur')==['False'],

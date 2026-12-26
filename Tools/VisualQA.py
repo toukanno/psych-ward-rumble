@@ -12,6 +12,7 @@ from PIL import Image, ImageStat, ImageChops
 VIEWS = ("front", "left", "rear", "right", "high", "low",
          "full-idle", "full-walk", "full-run", "impact")
 DETAIL_VIEWS=("brow","mouth-impact","hair-run","cloth-run","ankles-front","ankles-rear")
+THROW_VIEWS=("throw-windup","throw-release","throw-follow","throw-rear")
 SIZE = (1280, 720)
 
 def check_marker(saved,suite,count):
@@ -40,15 +41,19 @@ def screenshot(saved,name,*,meter=False,**labels):
                     sha256=hashlib.sha256(data).hexdigest(),
                     rgbSha256=hashlib.sha256(rgb.tobytes()).hexdigest())
 
-def expected(details=False):
-    views=range(len(VIEWS),len(VIEWS)+len(DETAIL_VIEWS)) if details else range(len(VIEWS))
+def expected(details=False,*,throws=False):
+    if details and throws:
+        raise ValueError("Detail and throw shots are different capture modes")
+    # UE側のShot番号をCSV、PNG、マニフェストのすべてで共有する。
+    start=len(VIEWS)+len(DETAIL_VIEWS) if throws else len(VIEWS) if details else 0
+    count=len(THROW_VIEWS) if throws else len(DETAIL_VIEWS) if details else len(VIEWS)
     return [(p,j,v,f"Neck_P{p:02d}_J{j}_V{v:02d}.png")
-            for p in range(6) for j in range(3) for v in views]
+            for p in range(6) for j in range(3) for v in range(start,start+count)]
 
-def seam_metrics(saved,details=False):
+def seam_metrics(saved,details=False,*,throws=False):
     with (Path(saved)/"VisualSeam.csv").open(encoding="utf-8-sig",newline="") as f:
         rows=list(csv.DictReader(f))
-    required={(p,j,v) for p,j,v,_ in expected(details)}
+    required={(p,j,v) for p,j,v,_ in expected(details,throws=throws)}
     observed=set()
     for row in rows:
         key=tuple(int(row[x]) for x in ("Portrait","Uniform","View"))
@@ -66,21 +71,24 @@ def seam_metrics(saved,details=False):
             "maxUVPixels":max(float(r["MaxUVPixels"]) for r in rows),
             "minNormalDot":min(float(r["MinNormalDot"]) for r in rows)}
 
-def validate(saved,details=False):
+def validate(saved,details=False,*,throws=False):
     saved=Path(saved)
-    check_marker(saved,"VisualQA",len(expected(details)))
-    entries=[screenshot(saved,name,meter=True,portrait=p,uniform=j,view=(VIEWS+DETAIL_VIEWS)[v])
-             for p,j,v,name in expected(details)]
+    cases=expected(details,throws=throws)
+    check_marker(saved,"VisualQA",len(cases))
+    entries=[screenshot(saved,name,meter=True,portrait=p,uniform=j,view=(VIEWS+DETAIL_VIEWS+THROW_VIEWS)[v])
+             for p,j,v,name in cases]
     # 口元だけを写すと衣装違いでも同一画像になり得る。同じ人物・衣装の別視点は区別する。
-    if len({(entry["rgbSha256"],entry["portrait"] if details else None,
-             entry["uniform"] if details else None) for entry in entries})!=len(entries):
+    closeup=details or throws
+    if len({(entry["rgbSha256"],entry["portrait"] if closeup else None,
+             entry["uniform"] if closeup else None) for entry in entries})!=len(entries):
         raise RuntimeError("Duplicate frames in visual QA")
     # File integrity, not evidence of correct anatomy or visual quality.
-    return {"count":len(entries),"captureValidated":True,"seam":seam_metrics(saved,details),"visualReviewRequired":True,"screenshots":entries}
+    return {"count":len(entries),"captureValidated":True,"seam":seam_metrics(saved,details,throws=throws),
+            "visualReviewRequired":True,"screenshots":entries}
 
-def compare(before_saved, after_saved, details=False):
+def compare(before_saved, after_saved, details=False,*,throws=False):
     """Pixel differences for matched rendered views; never a subjective pass/fail."""
-    before,after=validate(before_saved,details),validate(after_saved,details)
+    before,after=validate(before_saved,details,throws=throws),validate(after_saved,details,throws=throws)
     return compare_views(before_saved,after_saved,before,after)
 
 def compare_views(before_saved,after_saved,before,after):
@@ -296,9 +304,11 @@ def stage_captures(stage,*,baseline=False):
     stage=Path(stage)
     validators={"VisualQA":validate,"EnvironmentQA":validate_environment,
                 "PoseQA":validate_pose,"FacilityQA":validate_facility,"HandQA":validate_hand}
-    # 旧版の通常リリースを指定した場合のみ、最初から撮影していないプレビューを許す。
+    # 旧版の比較元に限り、撮影群のディレクトリごと存在しない場合だけ省略を許す。
     if not baseline or (stage/"DoorQA").exists():
         validators["DoorQA"]=validate_door
+    if not baseline or (stage/"ThrowQA").exists():
+        validators["ThrowQA"]=lambda saved:validate(saved,throws=True)
     if not baseline or any((stage/name).exists() for name in ("DetailBefore","DetailAfter","DetailComparison.json")):
         validators["DetailBefore"]=validators["DetailAfter"]=lambda saved:validate(saved,True)
     groups={}
@@ -306,9 +316,10 @@ def stage_captures(stage,*,baseline=False):
         folder=stage/name
         result=validator(folder/"Saved")
         flags={}
-        if name in ("VisualQA","DetailBefore","DetailAfter"):
+        if name in ("VisualQA","ThrowQA","DetailBefore","DetailAfter"):
             preview=name=="DetailAfter"
-            flags=dict(detailShots=name!="VisualQA",faceDetails=preview,secondaryMotion=preview,socks=preview,
+            flags=dict(detailShots=name.startswith("Detail"),throwShots=name=="ThrowQA",
+                       faceDetails=preview,secondaryMotion=preview,socks=preview,
                        skinPreview=False,sidePart=False,groundPreview=False)
         elif name=="EnvironmentQA":
             flags["lightPreview"]=False
@@ -334,7 +345,9 @@ def compare_stages(previous, current):
             "missingFromBaseline":sorted(set(new)-set(old)),
             "captureCount":sum(g["count"] for g in new.values())}
 
-def capture(exe, output, skin_preview=False, *, details=False, face_details=False, secondary=False, socks=False, side_part=False, ground=False):
+def capture(exe, output, skin_preview=False, *, details=False, throws=False, face_details=False, secondary=False, socks=False, side_part=False, ground=False):
+    if details and throws:
+        raise ValueError("Detail and throw shots are different capture modes")
     if side_part and secondary:
         raise ValueError("Alternate hairstyle has no matching secondary strands")
     exe=Path(exe).resolve()
@@ -347,15 +360,17 @@ def capture(exe, output, skin_preview=False, *, details=False, face_details=Fals
              "-ResY=720","-ForceRes","-unattended","-NoSound",f"-UserDir={output}"]
         if skin_preview:cmd.append("-WardSkinSSSPreview")
         if details:cmd.append("-WardDetailShots")
+        if throws:cmd.append("-WardThrowShots")
         if face_details:cmd.append("-WardFaceDetails")
         if secondary:cmd.append("-WardSecondaryMotion")
         if socks:cmd.append("-WardSockPreview")
         if side_part:cmd.append("-WardSidePart")
         if ground:cmd.append("-WardGroundPreview")
         subprocess.run(cmd,check=True,timeout=900,stdout=log,stderr=subprocess.STDOUT)
-    manifest=validate(output/"Saved",details)
+    manifest=validate(output/"Saved",details,throws=throws)
     manifest.update(detailShots=details,faceDetails=face_details,secondaryMotion=secondary,socks=socks,sidePart=side_part,groundPreview=ground)
     manifest["skinPreview"]=skin_preview
+    if throws:manifest["throwShots"]=True
     (output/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf8")
     return manifest
 
@@ -371,7 +386,8 @@ if __name__=="__main__":
     suite.add_argument("--facility",action="store_true")
     suite.add_argument("--hand",action="store_true")
     parser.add_argument("--skin-preview",action="store_true")
-    parser.add_argument("--detail-shots",action="store_true",help="108 close-ups instead of the 180 standard views")
+    suite.add_argument("--detail-shots",action="store_true",help="108 close-ups instead of the 180 standard views")
+    suite.add_argument("--throw-shots",action="store_true",help="72 shoulder close-ups during throws")
     parser.add_argument("--face-details",action="store_true")
     parser.add_argument("--secondary-motion",action="store_true")
     parser.add_argument("--socks",action="store_true")
@@ -388,7 +404,7 @@ if __name__=="__main__":
             parser.error("Incompatible QA suite or baseline")
         result=alternate(args.exe,args.output,light_preview=args.light_preview) if args.environment else alternate(args.exe,args.output)
     else:
-        result=capture(args.exe,args.output,args.skin_preview,details=args.detail_shots,
+        result=capture(args.exe,args.output,args.skin_preview,details=args.detail_shots,throws=args.throw_shots,
                        face_details=args.face_details,secondary=args.secondary_motion,socks=args.socks,
                        side_part=args.side_part,ground=args.ground_preview)
     print(json.dumps(result,ensure_ascii=False))
@@ -396,5 +412,5 @@ if __name__=="__main__":
         if args.environment:
             report=compare_views(args.baseline,args.output/"Saved",validate_environment(args.baseline),result)
         else:
-            report=compare(args.baseline,args.output/"Saved",args.detail_shots)
+            report=compare(args.baseline,args.output/"Saved",args.detail_shots,throws=args.throw_shots)
         (args.output/"comparison.json").write_text(json.dumps(report,indent=2),encoding="utf8")

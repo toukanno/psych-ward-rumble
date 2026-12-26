@@ -147,6 +147,8 @@ def release(args):
     if args.graphics_preview:
         from VisualQA import capture_door
         capture_door(stage/'Windows/Ward.exe',stage/'DoorQA')
+        status('Throw QA - shoulders and neck')
+        capture(stage/'Windows/Ward.exe',stage/'ThrowQA',throws=True)
         preview_changes(stage)
     verify_and_archive(stage, name, strict)
     if args.stage_receipt:
@@ -194,6 +196,7 @@ def verify_and_archive(stage, name, strict):
         'cases':(stage/'Test/Saved/Cases.txt').read_text(encoding='utf-8-sig').splitlines(),
         'cloudRequired':strict,'visualReviewRequired':True,
         'doorPreview':str(stage/'DoorQA/manifest.json') if (stage/'DoorQA/manifest.json').is_file() else None,
+        'throwQA':str(stage/'ThrowQA/manifest.json') if (stage/'ThrowQA/manifest.json').is_file() else None,
         'detailComparison':str(stage/'DetailComparison.json') if (stage/'DetailComparison.json').is_file() else None,
         'visualQA':str(stage/'VisualQA/manifest.json'), 'environmentQA':str(stage/'EnvironmentQA/manifest.json'), 'poseQA':str(stage/'PoseQA/manifest.json'), 'facilityQA':str(stage/'FacilityQA/manifest.json'), 'handQA':str(stage/'HandQA/manifest.json'), 'finished':datetime.datetime.now().isoformat()}, indent=2))
     temp.replace(DIST / temp.name)
@@ -210,7 +213,7 @@ if __name__ == '__main__':
     mode.add_argument('--local', action='store_true')
     mode.add_argument('--test-local', action='store_true')
     parser.add_argument('--graphics-preview', action='store_true',
-                        help='Compare 108 matched detail views before and after enabling preview features')
+                        help='Add 54 door shots, 72 throw close-ups and 108 matched detail pairs')
     parser.add_argument('--stage-receipt',type=Path,help=argparse.SUPPRESS)
     args = parser.parse_args()
     with (LOGS / 'build.lock').open('a+b') as lock:

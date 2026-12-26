@@ -23,6 +23,7 @@ constexpr GuideSpan Guides[] = {
 
 constexpr double CeilingFace = 362., PipeZ = 344., PipeY = 701.;
 constexpr double WheelRadius = 9.5, MattressWidth = 104., MattressLength = 206.;
+constexpr double SheetY = 1150., CoverLength = 55.;
 constexpr double CabinetTop = 94., BookX = 18., BookY = 7., CupY = -17., LampX = -22.;
 constexpr double FurnitureX = 854., FurnitureY = 1224.;
 constexpr double CounterTop = 128., CounterBottom = 122.;

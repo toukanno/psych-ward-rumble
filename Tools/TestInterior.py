@@ -38,6 +38,21 @@ class Interior(unittest.TestCase):
             self.assertEqual(block.count(f"{mesh}->AddInstance("), 1)
 
     @unittest.skipUnless(shutil.which("c++"), "C++ compiler unavailable")
+    def test_linen(self):
+        block = section(BAYS, "// Linen surface", "UMaterialInstanceDynamic *Fabric")
+        self.assertIn("if (!Series)", block)
+        self.assertEqual(block.count("Sheets->CreateMeshSection_LinearColor("), 1)
+        self.assertIn("Sheets->SetCollisionEnabled(ECollisionEnabled::NoCollision)", block)
+        self.assertIn("WardLinen::Build(i,Door(i).X,i<3?-1.:1.", block)
+        self.assertNotIn("0x98b1b5", MODE)
+        self.assertIn("WardInterior::MattressWidth,WardInterior::CoverLength,4", BAYS)
+        with tempfile.TemporaryDirectory() as temp:
+            exe = Path(temp) / "TestLinen.exe"
+            subprocess.run([shutil.which("c++"), "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                            str(TOOLS / "TestLinen.cpp"), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
+
+    @unittest.skipUnless(shutil.which("c++"), "C++ compiler unavailable")
     def test_stage_layout(self):
         # 描画・文字・照明の UE API 部分を除外し、実配置コードのまま六室を生成する。
         generation = "\n".join((
@@ -45,7 +60,7 @@ class Interior(unittest.TestCase):
             section(MODE, "B({0, 0, 1185}", "// Glazed nurses"),
             section(MODE, "Part(Ceiling, {-250, 0,", "for (int J = -2; J <= 2; J++)"),
             section(BAYS, "for (int i = 0; i < 6;", "if (WearMaterial)"),
-            section(BAYS, "for (int J : {-1, 1})\n            Box(J * WardInterior::PostCenter", "UMaterialInstanceDynamic *Fabric"),
+            section(BAYS, "for (int J : {-1, 1})\n            Box(J * WardInterior::PostCenter", "// Linen surface"),
         ))
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)

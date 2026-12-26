@@ -10,11 +10,14 @@ Python 3.10、Pillow、C++17が使える `c++` と、リポジトリの Art/Scan
 python -B Tools/OfflineGraphicsLoop.py
 ```
 
-- `Saved/GraphicsOffline/last.json` に集計、実行別のフォルダに各ログを出力。13スイートで人体の計算、撮影結果の判定、配布手順、表情入力、反復処理、材質、UV、服、設備、描画設定、首の骨格、顔形状と表情補正の監査を検査する。UE依存部分には模擬データを使用。スキップ、タイムアウト、検査中の変更は合格に含めない。
+- `Saved/GraphicsOffline/last.json` に集計、実行別のフォルダに各ログを出力。14スイートで頭身・肩幅・袖の計算、撮影結果の判定、配布手順、表情入力、反復処理、材質、UV、服、設備、描画設定、首の骨格、顔形状と表情補正の監査を検査する。UE依存部分には模擬データを使用。スキップ、タイムアウト、検査中の変更は合格に含めない。
 - `--watch` を付けると変更のたびに再検査し、台帳の全200件がDONEかつ全検査合格で終了する。Ctrl+Cでも終了できる。監視は起動したプロセスの存続中のみ。ソースの自動書き換えや実画面の目視判定は行わない。
 - `python -B Tools/CheckNeck.py --analytic` は6人×3制服×7動作×61フレーム×50点の計384,300サンプルを照合する。今回の理論上の最大位置差は約2.91×10⁻¹⁴ cm。結果は `Saved/GraphicsOffline/NeckAnalytic.csv`。実メッシュは別検査。
 - `python -B Tools/ScanAudit.py --original` は白衣の裾5断面を取り除いた現行形状に対してUV端25か所の補正だけを無効化する。補正前は補間行8件、隣接行を含む検査で33件の背景色候補があり、終了コード1を返す。`python -B Tools/ScanAudit.py` で両方0件。
 - `python -B Tools/PortraitAudit.py` は6人の顔の前後と襟への補間を検査。3,235,039サンプル中、背景色候補0件。3制服の首の左右端で、表裏の元画像を比べた各色の最大差は2（8ビット）。スキャン範囲は重複を含む。GPUで縮小した結果や影は未確認。
+
+- `python -B Tools/BodyProportions.py` は Head.bin がなければ `available=false` と理由を返す。実データがあれば6人×3制服で頭身・首幅・肩の関節間距離を出力する。通常の `CheckNeck.py` でも `Saved/Release/MeshAudit.json` の `bodyProportions` に格納する。顎は輪郭から選んだ候補点なので実画面で照合する。
+- `python -B Tools/RenderingAudit.py` で `Saved/GraphicsOffline/Rendering.json` の `meshTarget` を確認する。対象の描画APIやシェーダー設定が現状と異なる場合は `review-target` を返す。生成箇所の集計から描画回数や実行時のGPU機能は判定できない。
 
 ## Windowsでのビルド・撮影・比較
 
@@ -28,8 +31,8 @@ py -3.10 -B Tools/GraphicsBuildLoop.py --watch
 1. `Tools/Release.py --local --graphics-preview` が Build.cmd と表情生成、Head.bin の実際の首輪郭、Shippingパッケージ、撮影、通常ゲーム回帰20枚とケース検証、ZIP検証を実行。配布物は Dist、撮影と実行ファイルは `Saved/Release/Ward03-Local-*` に分けて残す。試作を省く単発ビルドは `py -3.10 Tools/Release.py --local`。
 2. 既定の撮影は人物180枚、環境21枚、姿勢90枚、施設16枚、手36枚の計343枚。各群の manifest.json と Saved/Screenshots/Windows を確認する。人物は6人×3制服×10視点で、正面・左・背面・右・上・下・待機・歩行・走行・被弾。実装した姿勢、施設、手のうち独立プレビューは本編の動作やマップに未統合。
 3. 首は物理輪郭50点の左右端を表裏で別に扱い、各画面で52サンプル照合。位置差0.05cm以内、法線内積0.995以上、UV差0.01画素以内、頂点色一致が必要。旧版の VisualSeam.csv はUV列がないため新しい形式で撮り直す。数値を満たしても、色の段差・照明・衣服との干渉・顎下の影を実画像で確認する。
-4. 引き戸の動作を6人×3制服×3段階の54枚で撮影し、DoorQAに保存する。本編でのFノックはそのまま。さらに同一ビルドで試作を無効・有効を各108枚撮影。DetailBefore と DetailAfter に原寸画像、DetailComparison.json に差分を出力。眉、被弾時の口、走行時の髪・衣服、足首の正面・背面を比較。全画像で差がなければ比較不成立とする。口内・前歯・舌と眉、減衰する袖・ズボン・補助毛束、靴下の縁はQA限定。全身の布・髪の衝突や靴下全体は未実装。
-5. 2回目以降は、直前に成功した拡張ビルドと今回の全8群613枚を同じ構図で照合する。旧通常ビルドを指定した場合は共通の343枚を比較し、足りない群を missingFromBaseline に記録する。別枠の通常ゲーム回帰20枚はこの比較に含まない。`Saved/GraphicsBuilds/run-*/` の report.json、build.log、comparison.json に記録。旧版にはEnvironmentMaterials.csvがないため、今回以降のビルドを基準にする。初回から比較する場合は `--baseline "Saved/Release/Ward03-Local-前回の識別子"` を追加する。検証失敗時、またはビルド・比較中に入力変更が起きた場合は比較元を更新しない。失敗後も新しい変更を待つ。出力は自動削除しないため空き容量に注意。
+4. 引き戸の動作を6人×3制服×3段階の54枚で撮影し、DoorQAに保存する。本編でのFノックはそのまま。ThrowQAには投球姿勢72枚を保存する。さらに同一ビルドで試作を無効・有効を各108枚撮影。DetailBefore と DetailAfter に原寸画像、DetailComparison.json に差分を出力。眉、被弾時の口、走行時の髪・衣服、足首の正面・背面を比較。全画像で差がなければ比較不成立とする。口内・前歯・舌と眉、減衰する袖・ズボン・補助毛束、靴下の縁はQA限定。全身の布・髪の衝突や靴下全体は未実装。
+5. 2回目以降は、直前に成功した拡張ビルドと今回の全9群685枚を同じ構図で照合する。旧拡張版なら共通の613枚、旧通常ビルドなら共通の343枚を比較し、足りない群を missingFromBaseline に記録する。別枠の通常ゲーム回帰20枚はこの比較に含まない。`Saved/GraphicsBuilds/run-*/` の report.json、build.log、comparison.json に記録。旧版にはEnvironmentMaterials.csvがないため、今回以降のビルドを基準にする。初回から比較する場合は `--baseline "Saved/Release/Ward03-Local-前回の識別子"` を追加する。検証失敗時、またはビルド・比較中に入力変更が起きた場合は比較元を更新しない。失敗後も新しい変更を待つ。出力は自動削除しないため空き容量に注意。
 6. 画像を確認して必要な修正を行い、再撮影後に該当IDの判定・根拠を記録する。ファイルの存在、差分値、テスト合格だけでは DONE にしない。監視の終了は Ctrl+C。
 
 ## 個別の撮影・計測
@@ -56,6 +59,13 @@ py -3.10 Tools/Benchmark.py $exe --resolution 1280x720 --resolution 1920x1080 --
 - SSSは別試験。通常素材を生成後、UE Editor-Cmdでプロジェクトを指定して `-run=pythonscript -script=Tools/SkinPreview.py -nullrhi -unattended` を実行し、再パッケージする。`Tools/VisualQA.py` の `--skin-preview` と通常人物180枚の `--baseline` を使用。通常素材は上書きしない。
 - 低品質では遠距離NPCの顔更新を10Hzまで抑え、24cm以下の静的装飾だけ影無効・23.5m距離カリング。中・高品質は近接30Hz、遠距離15Hz。表情の飛び、背景の突然の消失を確認する。
 - WDDMのプロセス別GPUメモリは推定値で、取得不能はnull。CPU累積秒、ワーキングセット、プライベートメモリは別実行で採取し、FPSはBenchmark.pyで独立に計測する。
+
+## 取り込み履歴と衣服の再検査
+
+- ビルド時に `Surfaces.py` が9枚の原画と取込済み素材の状態を `Saved/WardGenerated/ScanImports-v1.json` に記録する。履歴やUE側の照合情報を確認できない既存素材は `unverified-existing`、読み取れない設定は `null` となる。原画だけ更新され検査が失敗したときは対象のテクスチャをエディタで再インポートして保存し、再度ビルドする。履歴の削除では解決しない。Cook後の圧縮と実GPUメモリは別途確認する。
+- 待機・歩行・走行・ダッシュで袖の上端と脇を確認し、投球中は肩の上面と背面も確認する。数値検査で投球中央の袖上端は胴の左右の幅を最大4.120cm超える。奥行き、遮蔽、動作中の食い込みは新しい実画面で判断する。
+- 投球のみの撮影は `py -3.10 -B Tools/VisualQA.py "$exe" Saved/ThrowReview --throw-shots`。35フレーム中の9、18、25番と18番の背面を撮る（0始まり）。試験時は肩から肘への方向と目標の内積が0.9999を超えることも要求する。
+- 患者衣の前面で4個のボタンと写真の位置、胸ポケット上縁と脇のしわの陰影、首と外周の継ぎ目を比較する。原画はそのままなので、凹凸で陰影が過剰になっていないかも確認する。
 
 ## 首・表情の再検査
 

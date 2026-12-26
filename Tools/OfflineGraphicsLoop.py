@@ -20,7 +20,7 @@ LOG=ROOT/"Saved/GraphicsOffline"
 TESTS=("TestGraphics.py","TestVisualQA.py","TestRelease.py","TestFaceTrack.py",
        "TestOfflineLoop.py","TestMaterials.py","TestScanAudit.py",
        "TestApparelScans.py","TestInterior.py","TestRendering.py","TestBindAudit.py","TestFaceLandmarks.py",
-       "TestExpressions.py")
+       "TestExpressions.py","TestBodyProportions.py")
 STATES=("SOURCE","BASE","WAIT","OPEN","DONE")
 COUNTS=("ran","passed","skipped","failures","errors","expected_failures","unexpected_successes")
 

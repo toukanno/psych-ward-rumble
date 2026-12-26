@@ -33,10 +33,29 @@ class ApparelScans(unittest.TestCase):
             for box in ((242,330,295,348),(245,315,420,465),(378,436,323,336)):
                 self.assertGreater(statistics.pstdev(patch(*box)),10.)
             # 写真にあるボタン4個が前面UVに収まり、近傍の生地と区別できるか。
-            for y in (298,369,442,514):
-                button=statistics.mean(patch(347,354,y-3,y+4))
-                fabric=statistics.mean(patch(357,364,y-3,y+4))
+            header=(source/'WardFabric.h').read_text(encoding='utf8')
+            centers=re.search(r'ButtonRows\[\]=\{([^}]+)\}',header)[1]
+            x=int(float(re.search(r'ButtonU=([.0-9]+)',header)[1]))
+            self.assertEqual(len(set(map(float,centers.split(',')))),4)
+            for center in centers.split(','):
+                y=int(float(center))
+                button=statistics.mean(patch(x-3,x+4,y-3,y+4))
+                fabric=statistics.mean(patch(x+7,x+14,y-3,y+4))
                 self.assertGreater(button-fabric,50.)
+
+    def test_pocket_highlight_alignment(self):
+        # 実装の直線と、写真のポケットの明るい縁＋その下の影を照合する。
+        path=ROOT/'Art/Scan0.png'
+        if not path.is_file():self.skipTest('Original Scan0 unavailable')
+        header=(ROOT/'Source/Ward/WardFabric.h').read_text(encoding='utf8')
+        line=re.search(r'Welt\(double u\)\{return ([.0-9]+)\+([.0-9]+)\*\(u-([.0-9]+)\);',header)
+        base,slope,start=map(float,line.groups())
+        with Image.open(path) as frame:
+            green=frame.convert('RGB').getchannel('G')
+            for x in (391,395,400,410,420,425,432,435):
+                y=round(base+slope*(x-start))
+                edge=max(green.getpixel((x,y+i)) for i in (-1,0,1))
+                self.assertGreater(edge-green.getpixel((x,y+2)),30,(x,y))
 
     def test_shoe_sources(self):
         scans=[ROOT/f'Art/Scan{i}.png' for i in range(3)]

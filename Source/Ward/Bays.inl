@@ -1,4 +1,5 @@
 // Six bays. World-space dimensions are in centimetres.
+#include "WardLinen.h"
 namespace
 {
 constexpr double Threshold = 730.;
@@ -146,11 +147,11 @@ void AWardHUD::BuildBays()
         // A matching bedside light, book stack and blanket make each bay easy to identify.
         const int Palette[]={0x4e9491,0xe59955,0x697dbc,0xd2ac53,0xaf6991,0x5b9074};
         int Accent=Palette[i];
-        Part(Room,{D.X,S*1150.,94},{WardInterior::MattressWidth,55,4},Accent);
+        Part(Room,{D.X,S*WardInterior::SheetY,94},{WardInterior::MattressWidth,WardInterior::CoverLength,4},Accent);
         // Bed linen seams and rounded pillow edges; visual-only details.
         for (int k : {-1, 1})
         {
-            Part(Room, {D.X + k * 51, S * 1150., 96}, {2, 53, 1}, 0xd2dcda);
+            Part(Room, {D.X + k * 51, S * WardInterior::SheetY, 96}, {2, 53, 1}, 0xd2dcda);
             Part(Room, {D.X + k * 38, S * 1255., 86}, {11, 43, 13}, Snow, 1);
         }
         Part(Room, {D.X, S * 1124., 96}, {98, 2, 1}, 0xd2dcda);
@@ -183,6 +184,34 @@ void AWardHUD::BuildBays()
         for (int j : {-1, 1})
             Part(Room, {D.X + 130 + j * 14, D.Y + S * 333, 5}, {19, 39, 10}, Color, 1);
         Part(Room, D + V(0, -S * 46, 1), {204, 55, 1}, Color);
+    }
+    // Linen surface: 6床を同じ塗色の1セクションにまとめ、生成後の更新は不要。
+    if (!Series)
+    {
+        FWardSurface Linen;
+        Linen.Vertices.Reserve(6*WardLinen::Vertices);
+        Linen.Normals.Reserve(6*WardLinen::Vertices);
+        Linen.Indices.Reserve(18*WardLinen::Triangles);
+        for (int i=0;i<6;++i)
+            WardLinen::Build(i,Door(i).X,i<3?-1.:1.,
+                [&](double X,double Y,double Z,double NX,double NY,double NZ){
+                    Linen.Normals.Add(V(NX,NY,NZ));
+                    return Linen.Vertices.Add(V(X,Y,Z));
+                },
+                [&](int A,int B,int C){Linen.Indices.Append({A,B,C});});
+        auto Sheets=NewObject<UProceduralMeshComponent>(Room);
+        Sheets->SetupAttachment(Room->GetRootComponent());
+        Sheets->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Sheets->CreateMeshSection_LinearColor(0,Linen.Vertices,Linen.Indices,Linen.Normals,Linen.UV,
+                                              Linen.Tint,TArray<FProcMeshTangent>(),false,false);
+        auto Cloth=UMaterialInstanceDynamic::Create(Base,Sheets);
+        const auto LinenColor=Pig(0x98b1b5);
+        Cloth->SetVectorParameterValue(TEXT("Paint"),LinenColor);
+        Cloth->SetVectorParameterValue(TEXT("Glow"),LinenColor*.165f);
+        Cloth->SetScalarParameterValue(TEXT("Steel"),.03f);
+        Cloth->SetScalarParameterValue(TEXT("Finish"),.51f);
+        Sheets->SetMaterial(0,Cloth);
+        Sheets->RegisterComponent();
     }
     UMaterialInstanceDynamic *Fabric[2]{};
     if (auto Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Real/M_WardCurtainV1.M_WardCurtainV1")))

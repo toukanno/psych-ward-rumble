@@ -4,6 +4,8 @@
 #include "WardCamera.h"
 #include "WardScalp.h"
 #include "WardApparel.h"
+#include "WardFabric.h"
+#include "WardShoulder.h"
 #include "WardExpression.h"
 #include "WardInterior.h"
 #include "WardScan.h"
@@ -175,6 +177,8 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
             Width*=Breadth;
             if(!Section) Depth*=WardBody::TorsoDepth(Portrait,Y);
             else if(Section<3) Width*=WardBody::HandWidth(Portrait,Y);
+            if (Section==1 || Section==2)
+                WardShoulder::Fit(Section,Y,Breadth,Middle,Width,Depth);
             const auto Pad=WardScan::Inset(Job,Section,Row[2],Back!=0);
             const double Edge=FMath::Min(6.,(H-L)*.32);
             const double U0=L+Edge+Pad.Left, U1=H-Edge-Pad.Right;
@@ -257,8 +261,8 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                            Surface.Vertices[Row * Ring + FMath::Max(Col - 1, 0)];
                 // 同じ輪郭の端で片側差分を使うと、前後のパネルで法線が逆方向に傾く。
                 // 左右端の接線は楕円の幅によらず前後軸と平行。縦方向は実際の傾きを残す。
-                if (!Section && (Col==0 || Col==Cols))
-                    Across=V((Col==0) != (Back!=0) ? 1. : -1.,0.,0.);
+                if (Col==0 || Col==Cols)
+                    Across=V(WardBody::EdgeTangentX(Col==0,Back!=0),0.,0.);
                 V Along = Surface.Vertices[FMath::Min(Row + 1, Rows - 1) * Ring + Col] -
                           Surface.Vertices[FMath::Max(Row - 1, 0) * Ring + Col];
                 V N = V::CrossProduct(Across, Along).GetSafeNormal();
@@ -306,6 +310,9 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                 ++Rigged->SockHalves;
             }
         }
+        // 傷んだ頭部データの一体型フォールバックには、従来の形状を使う。
+        if (Job==0 && Section==0 && !Back && Lo==200)
+            WardFabric::Fit(Surface,Scale);
         auto Mesh = Surface.Finish(Owner, Parent, Job);
         if (Rigged && !Section)
         {
@@ -612,7 +619,7 @@ void AWardHUD::Build()
             B({X, W, 55}, {113, 220, 15}, Steel);
             // ヘッドボード内側に片側 5 mm の余白を残す。
             B({X, W, 72}, {WardInterior::MattressWidth, WardInterior::MattressLength, 20}, Snow);
-            B({X, W - S * 35, 86}, {WardInterior::MattressWidth, 136, 12}, 0x98b1b5);
+            // シーツは BuildBays で6床分をまとめて生成する。
             B({X, W + S * 70, 87}, {89, 54, 22}, Snow, 1);
             for (int U : {-1, 1})
             {

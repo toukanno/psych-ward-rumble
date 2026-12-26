@@ -6,6 +6,7 @@ import json
 import math
 from pathlib import Path
 import re
+import BodyProportions
 from MeshAudit import read_head, audit
 from BindAudit import audit_bind
 from FaceLandmarks import measure
@@ -25,6 +26,7 @@ def verify_topology(src):
     if len(rim)!=50 or not report["seamMatches"] or border!={tuple(sorted((rim[k-1],rim[k])))for k in range(len(rim))}:
         raise RuntimeError("Head.bin neck-ring topology changed")
     report['faceLandmarks']=measure(xyz,faces)
+    report['bodyProportions']=BodyProportions.measure(xyz,faces,rim)
     report['bind']=audit_bind(ROOT/'Content/WardData/Bind.bin',xyz,rim)
     path=ROOT/'Saved/Release/MeshAudit.json'
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -53,8 +55,8 @@ def sweep(path):
         writer.writerow(['Profile','Uniform','Motion','MaxGapCm','Frame','Yaw','Pitch','Roll','Vertex'])
         for profile in range(6):
             width=widths[profile]
-            for job,height in enumerate((177,165,181)):
-                scale=(164 if profile==5 else height*(.975 if profile==3 else 1.018 if profile==4 else 1.))/1213
+            for job in range(3):
+                scale=BodyProportions.scale(profile,job)
                 pairs=[]
                 for slot in range(50):
                     a=math.pi*(slot/25-.5)

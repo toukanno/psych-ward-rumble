@@ -55,11 +55,12 @@ class Captures(unittest.TestCase):
                 image=Image.new('RGB',VisualQA.SIZE,'black')
                 ImageDraw.Draw(image).rectangle((4,4,43,27),fill=color)
                 image.save(shots/name)
-            suite='VisualQA' if group.startswith('Detail') else group
+            suite='VisualQA' if group.startswith('Detail') or group=='ThrowQA' else group
             (folder/f'{suite}Complete.txt').write_text(str(len(names)))
             if suite=='VisualQA':
                 rows=['Portrait,Uniform,View,MaxGapCm,MinNormalDot,Samples,Valid,MaxUVPixels']
-                rows.extend(f'{p},{j},{v},0,1,52,1,0' for p,j,v,_ in VisualQA.expected(group!='VisualQA'))
+                keys=VisualQA.expected(group.startswith('Detail'),throws=group=='ThrowQA')
+                rows.extend(f'{p},{j},{v},0,1,52,1,0' for p,j,v,_ in keys)
                 (folder/'VisualSeam.csv').write_text('\n'.join(rows))
             if group=='EnvironmentQA':
                 (folder/'EnvironmentMaterials.csv').write_text('Requests,Distinct\n120,4\n')
@@ -73,6 +74,8 @@ class Captures(unittest.TestCase):
         save('FacilityQA',[f'Facility_M{i}_V{j}.png' for i in range(8) for j in range(2)],VisualQA.validate_facility)
         save('HandQA',[f'Hand_P{p}_M{m}_V{v}.png' for p in range(6) for m in range(3) for v in range(2)],VisualQA.validate_hand)
         save('DoorQA',[f'Door_P{p}_J{j}_T{t}.png' for p in range(6) for j in range(3) for t in range(3)],VisualQA.validate_door)
+        save('ThrowQA',[name for *_,name in VisualQA.expected(throws=True)],
+             lambda folder:VisualQA.validate(folder,throws=True),throwShots=True,detailShots=False)
         for preview,group in enumerate(('DetailBefore','DetailAfter')):
             save(group,[name for *_,name in VisualQA.expected(True)],lambda folder:VisualQA.validate(folder,True),
                  detailShots=True,faceDetails=bool(preview),secondaryMotion=bool(preview),socks=bool(preview))
@@ -85,20 +88,25 @@ class Captures(unittest.TestCase):
         self.fixture_stage(new)
         shutil.copytree(new,old)
         report=VisualQA.compare_stages(old,new)
-        self.assertEqual(report['count'],613)
+        self.assertEqual(report['count'],685)
         self.assertTrue(report['visualReviewRequired'])
         self.assertFalse(report['missingFromBaseline'])
         self.assertEqual(report['groups']['DoorQA']['count'],54)
+        self.assertEqual(report['groups']['ThrowQA']['count'],72)
         for key in ('DetailAfter','DetailBefore'):
             self.assertEqual(report['groups'][key]['count'],108)
             self.assertTrue(all(x['identical'] for x in report['groups'][key]['comparison']))
+        shutil.rmtree(old/'ThrowQA')
+        prior=VisualQA.compare_stages(old,new)
+        self.assertEqual((prior['count'],prior['captureCount']),(613,685))
+        self.assertEqual(prior['missingFromBaseline'],['ThrowQA'])
         for group in ('DetailAfter','DetailBefore','DoorQA'):
             shutil.rmtree(old/group)
         (old/'DetailComparison.json').unlink()
         legacy=VisualQA.compare_stages(old,new)
         self.assertEqual(legacy['count'],343)
-        self.assertEqual(legacy['captureCount'],613)
-        self.assertEqual(legacy['missingFromBaseline'],['DetailAfter','DetailBefore','DoorQA'])
+        self.assertEqual(legacy['captureCount'],685)
+        self.assertEqual(legacy['missingFromBaseline'],['DetailAfter','DetailBefore','DoorQA','ThrowQA'])
         with self.assertRaisesRegex(RuntimeError,'must differ'):
             VisualQA.compare_stages(new,new)
 
@@ -181,6 +189,59 @@ class Captures(unittest.TestCase):
         (self.saved/'VisualSeam.csv').unlink()
         with self.assertRaises(FileNotFoundError):
             VisualQA.validate(self.saved)
+
+    def test_throw_capture_and_rejection_of_mixed_modes(self):
+        keys=VisualQA.expected(throws=True)
+        self.assertEqual(len(set(keys)),72)
+        self.assertEqual(keys[0],(0,0,16,'Neck_P00_J0_V16.png'))
+        self.assertEqual(keys[-1],(5,2,19,'Neck_P05_J2_V19.png'))
+        exe=self.saved/'Ward.exe'
+        exe.touch()
+        out=self.saved/'throw'
+        def generate(command,**kwargs):
+            self.assertIn('-WardVisualQA',command)
+            self.assertIn('-WardThrowShots',command)
+            self.assertNotIn('-WardDetailShots',command)
+            saved=out/'Saved'
+            shots=saved/'Screenshots/Windows'
+            shots.mkdir(parents=True)
+            (saved/'VisualQAComplete.txt').write_text('72')
+            rows=['Portrait,Uniform,View,MaxGapCm,MinNormalDot,Samples,Valid,MaxUVPixels']
+            for i,(p,j,v,name) in enumerate(keys):
+                rows.append(f'{p},{j},{v},0,1,52,1,0')
+                shutil.copyfile(self.shots/VisualQA.expected()[i][-1],shots/name)
+            (saved/'VisualSeam.csv').write_text('\n'.join(rows))
+        with patch.object(VisualQA.subprocess,'run',side_effect=generate) as run:
+            with self.assertRaises(ValueError):VisualQA.capture(exe,out,details=True,throws=True)
+            run.assert_not_called()
+            result=VisualQA.capture(exe,out,throws=True)
+        self.assertEqual(result['seam']['cases'],72)
+        self.assertEqual([item['view'] for item in result['screenshots'][:4]],
+                         ['throw-windup','throw-release','throw-follow','throw-rear'])
+        self.assertTrue(result['throwShots'])
+        self.assertFalse(result['detailShots'])
+        saved=out/'Saved'
+        with self.assertRaises(RuntimeError):VisualQA.validate(saved,True)
+        seam=saved/'VisualSeam.csv'
+        seam.write_text(seam.read_text().replace('0,0,16,','0,0,10,',1))
+        with self.assertRaisesRegex(RuntimeError,'Unexpected seam'):VisualQA.validate(saved,throws=True)
+
+    def test_partial_throw_baseline_is_not_legacy(self):
+        stage=self.saved/'stage'
+        self.fixture_stage(stage)
+        folder=stage/'ThrowQA'
+        manifest=folder/'manifest.json'
+        data=json.loads(manifest.read_text())
+        data['throwShots']=False
+        manifest.write_text(json.dumps(data))
+        with self.assertRaisesRegex(RuntimeError,'preview flags'):
+            VisualQA.stage_captures(stage,baseline=True)
+        (folder/'Saved'/data['screenshots'][-1]['file']).unlink()
+        with self.assertRaises(FileNotFoundError):
+            VisualQA.stage_captures(stage,baseline=True)
+        shutil.rmtree(folder)
+        with self.assertRaisesRegex(RuntimeError,'72 captures'):
+            VisualQA.stage_captures(stage)
     def test_environment_review_is_pending(self):
         (self.saved/'EnvironmentMaterials.csv').write_text('Requests,Distinct\n120,4\n')
         (self.saved/'EnvironmentQAComplete.txt').write_text('21\n')
@@ -289,8 +350,8 @@ class Captures(unittest.TestCase):
             VisualQA.validate_facility(self.saved)
     def test_cli_registers_all_modes_before_parsing(self):
         result=subprocess.run([sys.executable,str(Path(VisualQA.__file__)),"--help"],capture_output=True,text=True,check=True)
-        for flag in ("--facility","--hand","--skin-preview"):self.assertIn(flag,result.stdout)
-        for flag in ("--facility","--hand","--skin-preview"):
+        for flag in ("--facility","--hand","--skin-preview","--throw-shots"):self.assertIn(flag,result.stdout)
+        for flag in ("--facility","--hand","--skin-preview","--throw-shots"):
             result=subprocess.run([sys.executable,str(Path(VisualQA.__file__)),str(self.saved/"absent.exe"),str(self.saved/"output"),flag],capture_output=True,text=True)
             self.assertIn("FileNotFoundError",result.stderr)
             self.assertNotIn("unrecognized arguments",result.stderr)

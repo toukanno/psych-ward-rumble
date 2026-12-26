@@ -46,7 +46,9 @@ bool MeasureRenderedSeam(const FContender &P, double &MaxGap, double &MinDot, in
 void AWardHUD::DrawVisualQA()
 {
     const bool Details=FParse::Param(FCommandLine::Get(),TEXT("WardDetailShots"));
-    const int Views=Details?6:10, FramesPerView=Details?24:12, Total=6*3*Views;
+    const bool Throwing=FParse::Param(FCommandLine::Get(),TEXT("WardThrowShots"));
+    static_assert(UE_ARRAY_COUNT(ThrowPose)==35,"Check shoulder camera poses against the new throw motion");
+    const int Views=Throwing?4:Details?6:10, FramesPerView=(Throwing || Details)?24:12, Total=6*3*Views;
     static int Frame = 0;
     static FString SeamReport=TEXT("Portrait,Uniform,View,MaxGapCm,MinNormalDot,Samples,Valid,MaxUVPixels\n");
     int Case = Frame / FramesPerView, Within = Frame % FramesPerView;
@@ -58,7 +60,7 @@ void AWardHUD::DrawVisualQA()
         return;
     }
     int Portrait = Case / (3 * Views), Job = Case / Views % 3, View = Case % Views;
-    const int Shot=Details?View+10:View;
+    const int Shot=Throwing?View+16:Details?View+10:View;
     Test = true;
     CaptureOff = true;
     if (Within == 0)
@@ -76,6 +78,7 @@ void AWardHUD::DrawVisualQA()
         P.Walk = .21f;
         P.Blend = 0.f;
         P.Impact = 0.f;
+        P.Fire = P.Dash = P.Windup = 0.f;
         for (int I = 0; I < 2; ++I)
         {
             P.Legs[I]->SetRelativeRotation(R::ZeroRotator);
@@ -119,7 +122,13 @@ void AWardHUD::DrawVisualQA()
     if (Within < FramesPerView - 5)
     {
         Time += 1.f/60;
-        if (Shot==7 || Shot==8 || Shot==12 || Shot==13)
+        if (Throwing)
+        {
+            // 通常プレイと同じ腕・肘の回転、表情を使い、撮影中は投球時刻を固定。
+            P.Fire=float(WardShoulder::FireTime(View));
+            ApplyMotion(P,0,0.,1.f/60,V(1,0,0));
+        }
+        else if (Shot==7 || Shot==8 || Shot==12 || Shot==13)
         {
             P.Blend=1.f;
             ApplyMotion(P,0,Shot==7 ? 165.:435.,1.f/60,V(1,0,0));
@@ -131,7 +140,14 @@ void AWardHUD::DrawVisualQA()
         double Elevation=Shot==4 ? 27.:Shot==5 ? -22.:0.;
         V Aim=Whole ? P.Body->GetActorLocation()+V(0,0,88) : P.Head->GetComponentLocation()+V(0,0,5);
         double Distance=Whole?440.:106.;
-        if (Details)
+        if (Throwing)
+        {
+            const auto &Angle=WardShoulder::Shots[View];
+            Yaw=Angle.Yaw; Elevation=Angle.Elevation;
+            Aim=P.Arms[0]->GetComponentLocation()+V(0,-5,4);
+            Distance=WardShoulder::ShotDistance;
+        }
+        else if (Details)
         {
             // 口元・眉、被弾時の開口、後頭部、服、足首の正面・背面。
             const auto Head=P.Head->GetComponentTransform();
@@ -158,7 +174,7 @@ void AWardHUD::DrawVisualQA()
             }
         }
         V Eye=Aim+R(Elevation,Yaw,0).RotateVector(V(Distance,0,0));
-        Cam->GetCameraComponent()->SetFieldOfView(Whole?47.f:42.f);
+        Cam->GetCameraComponent()->SetFieldOfView(Throwing?float(WardShoulder::ShotFOV):Whole?47.f:42.f);
         Cam->SetActorLocationAndRotation(Eye,(Aim-Eye).Rotation());
     }
     if (Within == FramesPerView - 4)
@@ -166,6 +182,15 @@ void AWardHUD::DrawVisualQA()
         double Gap, Dot, UVPixels;
         int Samples;
         bool Valid=MeasureRenderedSeam(P,Gap,Dot,Samples,UVPixels);
+        if (Throwing)
+        {
+            // 画像だけが揃っていても、投球姿勢に入っていない静止画を合格させない。
+            const auto &Expected=ThrowPose[WardShoulder::Shots[View].Frame];
+            const V Link=P.Elbows[0]->GetComponentLocation()-P.Arms[0]->GetComponentLocation();
+            const V Actual=P.Body->GetActorQuat().UnrotateVector(Link.GetSafeNormal());
+            const V Goal=V(Expected[0],Expected[1],Expected[2]).GetSafeNormal();
+            Valid=Valid && P.Sleeves.Num()==4 && !Actual.ContainsNaN() && V::DotProduct(Actual,Goal)>.9999;
+        }
         SeamReport+=FString::Printf(TEXT("%d,%d,%d,%.8f,%.8f,%d,%d,%.8f\n"),Portrait,Job,Shot,Gap,Dot,Samples,int(Valid),UVPixels);
         FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Neck_P%02d_J%d_V%02d.png"), Portrait, Job, Shot), false, false);
     }

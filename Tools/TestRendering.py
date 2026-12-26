@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 import unittest
-from RenderingAudit import ROOT, SCANS, inspect, rgba_bytes
+from RenderingAudit import ROOT, SCANS, inspect, rgba_bytes, settings, rendering_target
 
 
 class Rendering(unittest.TestCase):
@@ -18,9 +18,33 @@ class Rendering(unittest.TestCase):
         self.assertEqual(len(report['scans']),9)
         self.assertTrue(report['importNeverStream'])
         self.assertIsNone(report['measuredVRAM'])
+        target=report['meshTarget']
+        self.assertIn('Source/Ward/Bays.inl',target['scannedSources'])
+        self.assertIn('Source/Ward/WardSecondary.inl',target['scannedSources'])
+        self.assertGreaterEqual(target['allocationSites']['UProceduralMeshComponent'],4)
         self.assertGreater(report['totals']['fullMipRGBA8'],report['totals']['baseRGBA8'])
         self.assertEqual(rgba_bytes(5,3),4*(15+2+1))
         self.assertEqual(rgba_bytes(1,4),4*(4+2+1))
+
+    def test_graphics_target_inventory(self):
+        win=settings(ROOT/'Config/DefaultEngine.ini')['/Script/WindowsTargetPlatform.WindowsTargetSettings']
+        mode=(ROOT/'Source/Ward/WardMode.cpp').read_text(encoding='utf8')
+        data=rendering_target(win,mode)
+        self.assertEqual(data['assessment'],'excluded-by-current-target')
+        self.assertFalse(data['runtimeCapabilityVerified'])
+        self.assertFalse(data['meshConversionPerformed'])
+        self.assertEqual(data['basicShapeReferences'],[f'/Engine/BasicShapes/{x}.{x}'
+                         for x in ('Cube','Cylinder','Sphere')])
+        sites=data['allocationSites']
+        self.assertGreaterEqual(sites['UProceduralMeshComponent'],2)
+        self.assertGreaterEqual(sites['UInstancedStaticMeshComponent'],4)
+        self.assertGreaterEqual(sites['UStaticMeshComponent'],1)
+        # 追加だけでなく配列の直接代入や別APIがあってもDX11専用と判定しない。
+        for key in ('D3D12TargetedShaderFormats','+D3D12TargetedShaderFormats',
+                    '.D3D12TargetedShaderFormats','+VulkanTargetedShaderFormats','+TargetedRHIs'):
+            conflicted=rendering_target({**win,key:['test']},mode)
+            self.assertFalse(conflicted['dx11SM5'])
+            self.assertEqual(conflicted['assessment'],'review-target')
 
     def setUp(self):
         self.built=[]
