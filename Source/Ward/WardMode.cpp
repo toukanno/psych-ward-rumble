@@ -2178,16 +2178,18 @@ void AWardHUD::Show()
         Bar(CX - .071, .79, .142, .006, Pig(Amber));
         if (Lineup)
         {
-            const TCHAR *Names[] = {TEXT("[1] 悠  ゆう"), TEXT("[2] 誠  まこと"), TEXT("[3] 蓮  れん"),
-                                    TEXT("[4] 美咲  みさき")};
+            const TCHAR *Names[] = {TEXT("悠  ゆう"), TEXT("誠  まこと"), TEXT("蓮  れん"), TEXT("美咲  みさき")};
             for (int n = 0; n < 4; n++)
-                Label(Names[n], .165 + n * .223, .813, 1.32, n == Cursor ? Amber : Snow);
+            {
+                const FString Name = Pad ? FString(Names[n]) : FString::Printf(TEXT("[%d] %s"), n + 1, Names[n]);
+                Label(Name, .165 + n * .223, .813, 1.32, n == Cursor ? Amber : Snow);
+            }
         }
         else
         {
-            Label(Lineup ? TEXT("[ 1 ]    悠") : TEXT("[ 1 ]    患者"), .271f, .808f, 1.42f, Coral);
-            Label(Lineup ? TEXT("[ 2 ]    誠") : TEXT("[ 2 ]    看護師"), .5f, .808f, 1.42f, Mint);
-            Label(Lineup ? TEXT("[ 3 ]    蓮") : TEXT("[ 3 ]    医師"), .729f, .808f, 1.42f, Mint);
+            Label(Pad ? TEXT("患者") : TEXT("[ 1 ]    患者"), .271f, .808f, 1.42f, Coral);
+            Label(Pad ? TEXT("看護師") : TEXT("[ 2 ]    看護師"), .5f, .808f, 1.42f, Mint);
+            Label(Pad ? TEXT("医師") : TEXT("[ 3 ]    医師"), .729f, .808f, 1.42f, Mint);
         }
         if (!Lineup)
         {
@@ -2197,9 +2199,12 @@ void AWardHUD::Show()
         }
         const TCHAR *Partners[] = {TEXT("美咲・誠"), TEXT("美咲・蓮"), TEXT("美咲・悠"), TEXT("悠・蓮")};
         Label(Lineup ? FString::Printf(TEXT("仲間   %s"), Partners[Cursor]) : FString(TEXT("")), .5, .873, .83, Amber);
-        Label(Pad ? TEXT("十字キー 選択    A 決定    Y 患者一覧    START 設定    BACK 終了")
-                  : TEXT("TAB 患者一覧    ← → 選択    ENTER 決定    P 設定    ESC 終了"),
-              .5, .935, .82);
+        // 最初の入力までは、キーボードとパッドのどちらでも進めることを案内する。
+        const TCHAR *Controls = TEXT("十字キー / ← → 選択    A / ENTER 決定    Y / TAB 患者一覧    START / P 設定");
+        if (InputMethodKnown)
+            Controls = Pad ? TEXT("十字キー 選択    A 決定    Y 患者一覧    START 設定    BACK 終了")
+                           : TEXT("TAB 患者一覧    ← → 選択    ENTER 決定    P 設定    ESC 終了");
+        Label(Controls, .5, .935, .82);
         if (TitleSettings)
             DrawSettings();
         return;
@@ -2552,11 +2557,17 @@ void AWardHUD::DrawHUD()
           EKeys::Gamepad_FaceButton_Top, EKeys::Gamepad_Special_Right, EKeys::Gamepad_RightTrigger,
           EKeys::Gamepad_LeftShoulder, EKeys::Gamepad_Special_Left})
         if (Press(Key))
+        {
             Pad = true;
-    for (FKey Key : {EKeys::Tab, EKeys::SpaceBar, EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::P,
-                     EKeys::W, EKeys::LeftMouseButton})
+            InputMethodKnown = true;
+        }
+    for (FKey Key : {EKeys::Tab, EKeys::SpaceBar, EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four,
+                     EKeys::Left, EKeys::Right, EKeys::P, EKeys::W, EKeys::LeftMouseButton})
         if (Press(Key))
+        {
             Pad = false;
+            InputMethodKnown = true;
+        }
     if (Press(EKeys::F8) && !CaptureOff)
     {
         FString Path;

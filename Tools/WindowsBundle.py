@@ -19,6 +19,12 @@ WASD 移動　／　スペース・左クリック 枕投げ　／　左Shift・
 Q 視点切替　／　F ノック　／　P 設定・一時停止・再開
 試合後はEnterで再戦、Bで役の選択に戻ります。停止中・試合後はEscで終了します。
 
+ゲームパッド（Ally Xなど）
+十字キー 選択・設定変更　／　A 決定　／　Y 患者の選択
+左スティック 移動　／　RT 枕投げ　／　A 必殺技　／　X ノック　／　Y 視点切替
+START 設定・一時停止・再開　／　停止中と試合後はBで役変更、BACKで終了
+試合後はAで再戦、LBで同じ乱数を使って再戦します。
+
 不具合があれば、同梱のビルド番号、選んだ役、直前の操作を添えてお知らせください。
 """
 
@@ -56,6 +62,10 @@ def publish(root, stage, report, verify_inputs):
             for path, relative in game_files(stage/"Windows"):
                 bundle.write(path, relative)
             instructions = GUIDE + f"\nビルド番号　{run}\nUE　{report['engine']}\n"
+            if report.get("sourceCommit"):
+                instructions += f"Gitコミット　{report['sourceCommit']}\n"
+                if report.get("sourceWorkingTreeDirty"):
+                    instructions += "ビルド時にコミット外の変更あり\n"
             bundle.writestr("Windows/README-JA.txt", instructions.encode("utf-8-sig"))
         with ZipFile(archive) as bundle:
             entries = checked_entries(bundle)
@@ -68,7 +78,9 @@ def publish(root, stage, report, verify_inputs):
         (directory/(name+".sha256")).write_text(f"{digest}  {name}\n", encoding="ascii")
         metadata = {key: report[key] for key in ("run", "engine", "sourceSHA256", "screenshots",
                                                 "seriesMatches", "matrixMatches", "benchmark")}
-        metadata.update(archive=name, sha256=digest, visualReviewRequired=True)
+        metadata.update(archive=name, sha256=digest, visualReviewRequired=True,
+                        sourceCommit=report.get("sourceCommit"),
+                        sourceWorkingTreeDirty=report.get("sourceWorkingTreeDirty"))
         (directory/"Build.json").write_text(json.dumps(metadata, indent=2, allow_nan=False), encoding="utf8")
         # 圧縮中のソース変更も検出し、別バージョンの結果を混在させない。
         verify_inputs()
