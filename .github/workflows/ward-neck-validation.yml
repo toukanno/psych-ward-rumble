@@ -1,0 +1,29 @@
+name: Ward neck regression
+on:
+  push:
+    branches: ["codex/ward-rig-validation-20261226", "fix/neck-seam-offline"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install Pillow
+      - name: Verify rig data and neck mesh
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror Tools/TestRigValidation.cpp -o /tmp/ward-rig-validation
+          /tmp/ward-rig-validation
+          python -B Tools/TestNeckMeshValidation.py
+      - name: Offline regression (no Unreal rendering)
+        run: |
+          python -B Tools/TestGraphics.py
+          python -B Tools/TestVisualQA.py
+          python -B Tools/TestRelease.py
+          python -B Tools/TestFaceTrack.py
