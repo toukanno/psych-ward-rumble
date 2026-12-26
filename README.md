@@ -25,8 +25,9 @@
 - Q で俯瞰視点と肩越し視点を切り替えます。肩越し視点では最寄りの相手にカメラが向き、W で前進、A・D で左右に移動します。接近戦で見づらい場合は Q で俯瞰に戻れます。
 - P で一時停止・再開。一時停止中と試合後は B で役を再選択できます。
 - 試合後は Enter で再戦。R は同じ乱数で再戦。Esc は試合中に一時停止、停止中または試合後に終了します。
-- 一時停止中に上下で項目、左右で値を変更。カメラ・文字・色・効果音・連射・密会・練習などを設定できます。練習中は時間と得点で終了しません。
-- 停止中に Tab でキー変更。上下で項目を選び Enter を押して新しいキーを入力。重複キーは登録できません。Delete で一括初期化。Tab で設定に戻ります。
+- タイトルの P（ゲームパッドは START）または一時停止中に上下で項目、左右で値を変更。タイトル設定は P / Esc（START / B）で戻れます。カメラ・文字・色・効果音・連射・密会・練習などを設定できます。練習中は時間と得点で終了しません（通常モードへ戻すと既に7点以上なら試合終了）。密会を無効化・練習へ切り替えた場合、進行中の密会は無得点で中止します。
+- タイトル設定・停止中に Tab でキー変更。上下で項目を選び Enter を押して新しいキーを入力。重複キーは登録できません。Delete で一括初期化。Tab または Esc で設定に戻ります。割り当て待機中の Esc は入力取消です。
+- CPU難易度は「やさしい / ふつう（従来の速さ・攻撃間隔） / むずかしい」の3段階。味方・敵を含むCPU5人の移動速度と攻撃・必殺技の間隔が変化します。設定は従来と同じ Saved の設定ファイルへ保存します。
 - [英語操作説明と配布前の確認表](SteamReview.md) にゲームパッドの割り当て案と未検証の項目をまとめています。
 
 ## 消灯後の密会
@@ -96,3 +97,17 @@ The data used in this project was obtained from mocap.cs.cmu.edu. The database w
 
 [CMU Graphics Lab Motion Capture Database](https://mocap.cs.cmu.edu/) の 07_01（歩行）、09_01（走行）、113_24（投球）を使用しています。[Bruce Hahne による BVH 変換版のミラー](https://github.com/una-dinosauria/cmu-mocap) から動作の一部を抽出し、ゲーム用に関節角と腕の向きへ変換したデータが Source/Ward/Locomotion.inl です。
 動作データを再生成するには 07_01.bvh、09_01.bvh、113_24.bvh を MotionSource に揃え、リポジトリのルートで `node Tools/Capture.cjs` を実行します。通常のビルドには不要です。
+
+### エンジン不要の回帰テスト
+
+GitHub Actions の Ward offline checks では Python 3.10 の配布判定・顔入力テストと、ゲーム本体と共用する C++ の難易度・決着ルールを検証します。Windows/UE 5.8 は不要です。
+
+```sh
+python -m pip install 'Pillow>=10,<12'
+python -B Tools/TestRelease.py
+python -B Tools/TestFaceTrack.py
+c++ -std=c++17 -Wall -Wextra -Werror -pedantic Tools/TestMatchRules.cpp -o ward-rules-test
+./ward-rules-test
+```
+
+実際の画面、メニュー操作、試合の回帰検証は Windows の Shipping 版で `-WardTest` を使う配布検査と、物理コントローラーでの確認が別途必要です。
