@@ -50,11 +50,15 @@ def surface(name):
     return result
 def exists(name):return u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+name)
 for i in range(6):
-    name=('M_Portrait' if i in (1,5) else 'M_Dermis')+str(i)
+    # Versioned assets force regeneration without deleting older materials.
+    name='M_WardFaceSeamV1_'+str(i)
     if exists(name):continue
     mat=surface(name)
     face=sample('/Game/Real/Scan'+str({1:8,5:9}.get(i,i if i<3 else i+2)),1050,-250)
-    base=sample('/Game/Real/Scan'+str(i if i<3 else 0),1050,150)
+    base=node(u.MaterialExpressionTextureSampleParameter2D,1050,150)
+    base.set_editor_property('parameter_name','WardCollarTexture')
+    base.texture=u.load_asset('/Game/Real/Scan'+str(i if i<3 else 0))
+    if not base.texture:raise RuntimeError('Missing default collar scan')
     connect(coord(1,1,1370,150),'',base,'UVs')
     vertex=node(u.MaterialExpressionVertexColor,990,480)
     tint=node(u.MaterialExpressionMultiply,650,220)
@@ -77,10 +81,22 @@ for i in range(6):
     flat.set_editor_property('constant',u.LinearColor(0,0,1,1))
     connect(flat,'',soft,'A')
     connect(n,'RGB',soft,'B')
-    soft.set_editor_property('const_alpha',.32)
+    # Fade the skin micro-normal out, and match the torso material at the rim.
+    inv=node(u.MaterialExpressionOneMinus,870,1050)
+    connect(vertex,'A',inv,'Input')
+    strength=node(u.MaterialExpressionMultiply,660,1050)
+    strength.set_editor_property('const_b',.32)
+    connect(inv,'',strength,'A')
+    connect(strength,'',soft,'Alpha')
     lib.connect_material_property(soft,'',u.MaterialProperty.MP_NORMAL)
-    scalar(.49,u.MaterialProperty.MP_ROUGHNESS,490)
-    scalar(.31,u.MaterialProperty.MP_SPECULAR,620)
+    for face_value,torso_value,prop,y in [
+        (.49,.74,u.MaterialProperty.MP_ROUGHNESS,490),
+        (.31,.50,u.MaterialProperty.MP_SPECULAR,620)]:
+        transition=node(u.MaterialExpressionLinearInterpolate,240,y)
+        transition.set_editor_property('const_a',face_value)
+        transition.set_editor_property('const_b',torso_value)
+        connect(vertex,'A',transition,'Alpha')
+        lib.connect_material_property(transition,'',prop)
     save()
 if not exists('M_Cornea'):
     mat=surface('M_Cornea')
