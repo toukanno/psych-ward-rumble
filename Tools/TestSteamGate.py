@@ -34,11 +34,11 @@ class Gate(unittest.TestCase):
             records=list(records)
             with (evidence/name).open("w",newline="") as f:
                 writer=csv.DictWriter(f,fieldnames=records[0]);writer.writeheader();writer.writerows(records)
-        (evidence/"Groom1080.csv").write_text("Hair,Frames,MedianFrameMs,MeanFPS,Low1PctFPS\n"+"".join(
-            f"{hair},240,10,100,60\n" for hair in (0,1) for _ in range(3)))
+        (evidence/"Groom1080.csv").write_text("Width,Height,Quality,Run,Hair,Frames,MedianFrameMs,MedianGPUMs,MeanFPS,Low1PctFPS\n"+"".join(
+            f"1920,1080,engine-default,{run},{hair},240,10,,100,60\n" for hair in (0,1) for run in (1,2,3)))
         (evidence/"AssetInventory.csv").write_text("Path,Size,SHA256\n"+"".join(
             f"Content/Real/WardCast{i}_Head.uasset,1,{'a'*64}\n" for i in range(6)))
-        trace="".join(f"{i},fixture\n" for i in range(10))
+        trace="".join(f"{i},1,0,0,0,0"+",-2:150:1000:-1:0"*6+"\n" for i in range(29,300,30))
         (evidence/"ReplayTrace.txt").write_text(trace+"---\n"+trace)
         for name in BASE_EVIDENCE:
             if name.endswith(".png"):
@@ -108,6 +108,40 @@ class Gate(unittest.TestCase):
     def test_tampered_evidence(self):
         (self.root/"Evidence/Cases.txt").write_text("Fake=1")
         with self.assertRaises(ValueError):validate_candidate(self.report)
+    def test_all_20_gameplay_shots_required(self):
+        self.assertEqual(sum(k.startswith("Screenshots/") for k in BASE_EVIDENCE),20)
+        del self.data["evidence"]["Screenshots/Keys.png"]
+        self.save()
+        with self.assertRaisesRegex(ValueError,"Required evidence missing"):
+            validate_candidate(self.report)
+    def test_corrupt_settings_shot_even_with_matching_hash(self):
+        key="Screenshots/Settings.png"
+        file=self.root/"Evidence"/key
+        file.write_bytes(b"invalid PNG")
+        self.data["evidence"][key]=digest(file)
+        self.save()
+        with self.assertRaises(OSError):
+            validate_candidate(self.report)
+    def test_repeated_placeholder_is_not_a_replay(self):
+        key="ReplayTrace.txt"
+        file=self.root/"Evidence"/key
+        file.write_text(("junk\n"*10)+"---\n"+("junk\n"*10))
+        self.data["evidence"][key]=digest(file)
+        self.save()
+        with self.assertRaisesRegex(ValueError,"Invalid replay snapshot"):
+            validate_candidate(self.report)
+    def test_groom_benchmark_settings_and_runs(self):
+        key="Groom1080.csv"
+        file=self.root/"Evidence"/key
+        baseline=file.read_text()
+        for old,new in (("1920,1080","1280,720"),("engine-default","low"),
+                        ("engine-default,2,0","engine-default,1,0")):
+            with self.subTest(old=old):
+                file.write_text(baseline.replace(old,new,1))
+                self.data["evidence"][key]=digest(file)
+                self.save()
+                with self.assertRaisesRegex(ValueError,"Groom1080"):
+                    validate_candidate(self.report)
     def test_invalid_zip_paths(self):
         for name in ("Windows/../outside","Windows/CON.txt","Windows/ward.exe","/Windows/unsafe"):
             self.payload[name]=b"bad";self.writezip()

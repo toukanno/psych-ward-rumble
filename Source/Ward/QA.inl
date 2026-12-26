@@ -183,7 +183,13 @@ void AWardHUD::RecordQA(){
     Check(TEXT("Abort"),!CallState&&People[A].Safe==0&&People[B].Safe==0&&Points[0]+Points[1]==0);
     Fresh(1);CallState=2;CallTime=.001f;Left=.001f;CallBay=4;Responder=0;Couple[0]=4;Couple[1]=5;
     People[0].P=Door(4)-V(0,100,0);Points[1]=6;Play(.016f);
-    Check(TEXT("FinalFrame"),Points[0]==0&&Points[1]==7&&Mode==2);
+    // ブザーと同時のノックは得点。試合終了より後に切れるタイマーは得点にしない。
+    const bool AtBuzzer=Points[0]==0&&Points[1]==7&&Mode==2;
+    Fresh(0);Left=.001f;CallState=2;CallTime=.01f;CallBay=4;Couple[0]=1;Couple[1]=2;Responder=3;
+    People[3].P=V::ZeroVector;
+    Play(.016f);
+    Check(TEXT("FinalFrame"),AtBuzzer&&Mode==2&&Left==0&&Points[0]==0&&Points[1]==0&&
+          FMath::Abs(RoundTime-.001f)<.00001f);
     Fresh(0);
     Check(TEXT("Cleanup"),Curtain->IsHidden()&&Shots.Num()==0&&!CallState&&Points[1]==0);
     Practice=true;Left=.01f;Points[0]=6;Award(0);Play(.02f);
@@ -381,7 +387,12 @@ void AWardHUD::RecordQA(){
     for(int step=0;step<179;step++)AdvanceMatch(.5f);
     bool ClockOK=Mode==1 && FMath::Abs(Left-.5)<.001;
     AdvanceMatch(.5f);
-    Check(TEXT("SlowClock"),ClockOK&&Mode==2&&Left==0);
+    ClockOK &= Mode==2&&Left==0;
+    // フレーム落ちで残り時間を消費しきった場合、追加の物理ステップを進めない。
+    Fresh(1);Left=.125f;CallState=2;CallTime=1;CallBay=4;Couple[0]=4;Couple[1]=5;Responder=0;
+    People[0].P=Door(4)-V(0,100,0);
+    AdvanceMatch(.5f);
+    Check(TEXT("SlowClock"),ClockOK&&Mode==2&&Left==0&&RoundTime==.125f&&Points[0]==0&&Points[1]==0);
     Fresh(0);
     bool ClearBodies=true,Recover=true,Hide=true;
     for(int RoomIndex=0;RoomIndex<6;RoomIndex++){

@@ -1,0 +1,79 @@
+"""Package the tested local game only after all graphics and simulation gates pass."""
+import json
+from pathlib import Path
+import shutil
+import tempfile
+from zipfile import ZipFile, ZIP_DEFLATED
+
+import Release
+from SteamGate import checked_entries
+
+GUIDE = """WARD 03　精神病棟大乱闘　Windowsテスト版
+
+ZIPをすべて展開し、Windowsフォルダー内のWard.exeを実行してください。
+実行ファイルとその周囲のフォルダーは一緒に保管してください。
+この版は1人用です。ゲームの起動にUnreal EditorやPythonは使いません。
+
+1 患者　2 看護師　3 医師　／　Tab 患者の選択
+WASD 移動　／　スペース・左クリック 枕投げ　／　左Shift・E 必殺技
+Q 視点切替　／　F ノック　／　P 設定・一時停止・再開
+試合後はEnterで再戦、Bで役の選択に戻ります。停止中・試合後はEscで終了します。
+
+不具合があれば、同梱のビルド番号、選んだ役、直前の操作を添えてお知らせください。
+"""
+
+
+def game_files(folder):
+    # 自動検査で使った一時データや任意の顔入力ツールはテスターに渡さない。
+    for path in sorted(folder.rglob("*")):
+        if path.is_symlink() or path.resolve() != path:
+            raise ValueError(f"Unexpected link in Windows build: {path.name}")
+        if not path.is_file():
+            continue
+        relative = path.relative_to(folder)
+        if ("saved" in (part.lower() for part in relative.parts)
+                or path.name.lower() == "steam_appid.txt"
+                or path.suffix.lower() in {".py", ".pyc", ".cmd", ".bat", ".log", ".dmp", ".pdb"}):
+            continue
+        yield path, "Windows/" + relative.as_posix()
+
+
+def publish(root, stage, report, verify_inputs):
+    """失敗時に過去の成功版を上書きしない。出力先と同じドライブで一括確定する。"""
+    stage = stage.resolve()
+    Release.check_windows_payload(stage/"Windows")
+    builds = root/"Dist/TestBuilds"
+    builds.mkdir(parents=True, exist_ok=True)
+    run = report["run"]
+    destination = builds/run
+    if destination.exists():
+        raise FileExistsError(destination)
+    name = "Ward03-UE5.9-Test-" + run + ".zip"
+    directory = Path(tempfile.mkdtemp(dir=builds, prefix=".partial-"))
+    try:
+        archive = directory/name
+        with ZipFile(archive, "w", ZIP_DEFLATED, compresslevel=1) as bundle:
+            for path, relative in game_files(stage/"Windows"):
+                bundle.write(path, relative)
+            instructions = GUIDE + f"\nビルド番号　{run}\nUE　{report['engine']}\n"
+            bundle.writestr("Windows/README-JA.txt", instructions.encode("utf-8-sig"))
+        with ZipFile(archive) as bundle:
+            entries = checked_entries(bundle)
+            for key in ("Ward.exe", "Ward/Binaries/Win64/Ward-Win64-Shipping.exe"):
+                if key not in entries or not entries[key].file_size:
+                    raise RuntimeError(f"Missing Windows executable: {key}")
+            if bundle.testzip() is not None:
+                raise RuntimeError("Windows test archive CRC error")
+        digest = Release.hash_file(archive)
+        (directory/(name+".sha256")).write_text(f"{digest}  {name}\n", encoding="ascii")
+        metadata = {key: report[key] for key in ("run", "engine", "sourceSHA256", "screenshots",
+                                                "seriesMatches", "matrixMatches", "benchmark")}
+        metadata.update(archive=name, sha256=digest, visualReviewRequired=True)
+        (directory/"Build.json").write_text(json.dumps(metadata, indent=2, allow_nan=False), encoding="utf8")
+        # 圧縮中のソース変更も検出し、別バージョンの結果を混在させない。
+        verify_inputs()
+        directory.rename(destination)
+    except BaseException:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
+    return {"archive":str(destination/name), "sha256":digest}

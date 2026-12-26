@@ -66,6 +66,20 @@ Windows、Unreal Engine 5.9、対応する Visual Studio の C++ ゲーム開発
 - 首は標準顔 LOD 2 の断面と胴体の上端を50点で一致させ、頭の回転を首の下端で打ち消します。頭と胴体は別々のメッシュです。素材の違いによる色の境目、肩や足の接地などに改善の余地があります。
 - 現時点では1ステージの試作版です。Steamworks、オンライン対戦は未対応です。コントローラー入力は実装済みですが、物理コントローラーでの検証は未完了です。
 
+## Windowsテスト版を作る
+
+UE 5.9、対応するVisual Studio C++ツール、Windows SDK、MetaHumanの標準顔データ、Python 3.10とPillowを使う。プロジェクトのルートで次を実行する。Pillowを導入済みなら1行目は省略できる。
+
+~~~powershell
+py -3.10 -m pip install "Pillow>=10,<12"
+.\BuildTest59.cmd
+~~~
+
+- 新規作業コピーでの実行を推奨。エンジンの場所を自動検出できない場合は [実機確認手順](GRAPHICS_RESUME.md) を参照。Epicへのリグ作成依頼や外部へのアップロードは行わない。
+- 標準リグでも実行できる。EditorとShippingをビルドし、首元・対戦・リプレイ・370枚の撮影・180試合・描画性能を自動検査する。実行状況と終了時のファイルパスは `Saved/Graphics59/last.json`、ビルドログは `Saved/Release/` に残る。
+- 成功すると `Dist/TestBuilds/<実行ID>/` にテスト用ZIP、SHA-256照合ファイル、Build.jsonをまとめて作る。配布前に同じ実行先の `GraphicsReview.html` と実機操作を確認する。以前の成功版は実行IDごとに保持する。
+- テスターはZIPをすべて展開し、`Windows/Ward.exe` を実行する。操作方法は `Windows/README-JA.txt` を参照。このZIPには顔入力ツール、ログ、デバッグ記号を含めない。
+
 ## Windows 版の生成と検証を自動化する
 
 Python 3.10 の環境に `py -3.10 -m pip install Pillow` で画像検査の依存を導入します。プロジェクト指定版の UE は Epic の登録先から探索し、Build.version を照合します。手動指定は環境変数 WARD_ENGINE に Engine フォルダーを設定してください。ビルド環境で AutoRelease.cmd を起動します。未生成の人物の形状を Epic に送信し、ジョイントとブレンドシェイプを含むリグを要求します。Epic がブラウザで本人認証を求めた場合は、その画面でログインします。認証期限切れなどで停止した場合は、同じファイルを再度起動すると保存済みの人物をスキップします。

@@ -20,8 +20,7 @@ DIST = ROOT / 'Dist'
 DIST.mkdir(exist_ok=True)
 from EnginePath import find_engine, read_engine_version
 import shutil
-from ReleaseEvidence import validate_matrix, validate_series
-from CompareBench import load as load_benchmark
+from ReleaseEvidence import GAMEPLAY_SHOTS, validate_groom1080, validate_matrix, validate_series
 UE = None
 REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice PracticeToNormal FrozenSimulation DisableActiveCall ReplayPhase KeySettingsRestore Elbows Knees ReplayTrace SweptContact SweptWall LoungeCollision RoundPresets KOBodyWall CameraHide CameraRecover CorrectiveDelta MatchLabel FinalRespawn SafeLane AimStable AimReplace AimShield ExcludePrivate AllyShot ShotDistance SlowClock BedCorners LockerCorners DoorGap WallSlide WindowLimit SeatLimit NeckRim FriendlyPush AimFade PillowRadius ThinWall WallImpact ImpactReset RoundTrips RoomTransfer BehindBed RetargetRoom'.split())
 STATUS = DIST / 'ReleaseStatus59.txt'
@@ -143,7 +142,7 @@ def gameplay_manifest(saved):
     # 通常プレイのスクリーンショットも比較時に撮影条件と内容を再照合する。
     _, _, rhi = (saved/"Runtime.txt").read_text(encoding="utf-8-sig").strip().partition(" ")
     rows = []
-    for t in (*[f'Ward{n}' for n in (1,3,4,6,7,8,9,12,13,14,15,16,19,22,24,25,42)], 'Curtain','Settings','Keys'):
+    for t in GAMEPLAY_SHOTS:
         shot = saved / 'Screenshots' / 'Windows' / f'{t}.png'
         if not shot.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
             raise RuntimeError(f'Bad screenshot {t}')
@@ -230,13 +229,13 @@ def release_suite(stage):
     validate_series(series)
     summary=validate_matrix(matrix)
     run("Benchmark Windows",[sys.executable,ROOT/"Tools/Benchmark.py",exe,"--output",benchmark],timeout=2100)
-    load_benchmark(benchmark)
+    validate_groom1080(benchmark)
     return {"Series.csv":series,"Matrix.csv":matrix,"Groom1080.csv":benchmark},summary
 
 def asset_inventory(path):
     # Inventory identifies source materials; rights and licenses require separate manual evidence.
     candidates=[]
-    for folder in ("Content","Config","Source","Tools","Plugins"):
+    for folder in ("Art","Content","Config","Source","Tools","Plugins"):
         root=ROOT/folder
         if root.is_dir():
             for item in root.rglob("*"):
@@ -309,7 +308,7 @@ def release(args, *, on_stage=None):
     if on_stage is not None:
         on_stage(stage)
     run('Package Shipping', ['cmd.exe','/d','/c','Package.cmd'], {'WARD_ARCHIVE': str(stage), 'WARD_ENGINE': str(UE)})
-    if steam:
+    if steam or getattr(args, "test_bundle", False):
         check_windows_payload(stage/"Windows")
     reports = test(stage,strict)
     graphics = capture_graphics(stage)
@@ -347,6 +346,9 @@ def release(args, *, on_stage=None):
         make_manual_template(partial/(name+".json"),partial/"ManualChecks.json")
         partial.rename(destination)
         status(f"Automated Steam candidate: {destination.name}; manual/rights/Steam review pending")
+    elif getattr(args, "test_bundle", False):
+        # 試合・画像・性能検査がすべて成功した後に WindowsBundle が配布用ZIPを確定する。
+        status("撮影完了。テスト版の作成は追加検査待ちです。")
     else:
         verify_and_archive(stage, name, strict, engine_version, reports=reports)
     return stage
