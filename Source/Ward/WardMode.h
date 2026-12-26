@@ -45,7 +45,7 @@ struct FContender
     bool PrepareLowTorso=false, ReducedTorso=false, TorsoPreview=false;
     void SelectTorso(int Quality);
     double FaceScale = 1, BodyScale = .145;
-    TArray<FVector2D> FaceUV, CollarUV, Pores;
+    TArray<FVector2D> FaceUV, CollarUV, Pores, ViewMix;
     TArray<FLinearColor> Complexion;
     TArray<int> EyeIndices;
     TArray<FVector> EyeNormals, EyeCenters;

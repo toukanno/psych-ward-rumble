@@ -1,6 +1,7 @@
 #include "WardMode.h"
 #include "Misc/FileHelper.h"
 #include "WardSeam.h"
+#include "WardPortrait.h"
 #include "WardCamera.h"
 #include "WardScalp.h"
 #include "WardApparel.h"
@@ -73,13 +74,15 @@ FLinearColor Pig(int C)
 }
 #include "ProceduralMeshComponent.h"
 #include "Profiles.inl"
+#include "PortraitUV.inl"
 namespace
 {
 struct FWardSurface
 {
     TArray<FVector> Vertices, Normals;
     TArray<FLinearColor> Tint;
-    TArray<FVector2D> UV, BlendUV;
+    TArray<FVector2D> UV, BlendUV, FrontUV, SideUV;
+    UMaterialInterface *PortraitMaterial=nullptr;
     TArray<int32> Indices;
     void Row(int Width)
     {
@@ -95,9 +98,15 @@ struct FWardSurface
         Mesh->SetupAttachment(Parent);
         Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         // 予備モデルだけ表裏の写真を2回サンプルする。未生成の旧環境でも従来素材に戻せる。
-        auto BlendMaterial = BlendUV.Num() ? LoadObject<UMaterialInterface>(
+        auto BlendMaterial = !PortraitMaterial && BlendUV.Num() ? LoadObject<UMaterialInterface>(
             nullptr, *FString::Printf(TEXT("/Game/Real/M_WardFallbackV1_%d.M_WardFallbackV1_%d"),Job,Job)) : nullptr;
-        if (BlendMaterial)
+        if (PortraitMaterial)
+        {
+            Mesh->CreateMeshSection_LinearColor(0,Vertices,Indices,Normals,UV,BlendUV,FrontUV,SideUV,Tint,
+                                                TArray<FProcMeshTangent>(),false,false);
+            Mesh->SetMaterial(0,PortraitMaterial);
+        }
+        else if (BlendMaterial)
         {
             Mesh->CreateMeshSection_LinearColor(0,Vertices,Indices,Normals,UV,BlendUV,{}, {},Tint,
                                                 TArray<FProcMeshTangent>(),false,false);
@@ -124,6 +133,28 @@ struct FWardSurface
         return Mesh;
     }
 };
+UTexture2D *WardPortraitTexture(int ID)
+{
+    if (!WardPortrait::Valid(ID))return nullptr;
+    if (WardPortrait::Female(ID))
+        return LoadObject<UTexture2D>(nullptr,TEXT("/Game/Real/WardWomenV1.WardWomenV1"));
+    if (ID==0 || ID==2)
+        return LoadObject<UTexture2D>(nullptr,TEXT("/Game/Real/WardMenV1.WardMenV1"));
+    return LoadObject<UTexture2D>(nullptr,TEXT("/Game/Real/WardMenV2.WardMenV2"));
+}
+UTexture2D *WardBackTexture(int ID)
+{
+    constexpr int Scan[]={0,8,2,5,6,9};
+    if (!WardPortrait::Valid(ID))return nullptr;
+    return LoadObject<UTexture2D>(nullptr,*FString::Printf(TEXT("/Game/Real/Scan%d.Scan%d"),Scan[ID],Scan[ID]));
+}
+FVector2D WardBackUV(int ID,double Row,double Side)
+{
+    const auto &Strip=Portraits[ID][FMath::Clamp(int(Row+.5),3,129)];
+    const bool Square=ID==0 || ID==2;
+    const double U=.5*(Strip[3]+Strip[4])+.5*FMath::Clamp(Side,-.965,.965)*(Strip[4]-Strip[3]);
+    return {U/(Square?1254.:1774.),(Strip[0]+.5)/(Square?1254.:887.)};
+}
 // Share collar shading between the torso and face rim.
 FLinearColor WardCollarTint(int Portrait, double Y, double S)
 {
@@ -143,9 +174,28 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
     const int Cols = Section == 0 ? 25 : WardApparel::LimbColumns;
     const bool SockPreview=Section>=3 && Rigged && FParse::Param(FCommandLine::Get(),TEXT("WardVisualQA")) &&
                            FParse::Param(FCommandLine::Get(),TEXT("WardSockPreview"));
+    UMaterialInstanceDynamic *PortraitMaterial=nullptr;
+    if (!Section && !Lo)
+    {
+        // 追加素材が揃う時だけ新しい形状とUVを使う。表裏は同じインスタンスを共有。
+        auto Atlas=WardPortraitTexture(Portrait);
+        auto BackPhoto=WardBackTexture(Portrait);
+        auto Base=Atlas && BackPhoto ? LoadObject<UMaterialInterface>(nullptr,
+            *FString::Printf(TEXT("/Game/Real/M_WardWomenBodyV1_%d.M_WardWomenBodyV1_%d"),Job,Job)) : nullptr;
+        if (Base)
+        {
+            PortraitMaterial=UMaterialInstanceDynamic::Create(Base,Owner);
+            if (PortraitMaterial)
+            {
+                PortraitMaterial->SetTextureParameterValue(TEXT("WardPortraitAtlas"),Atlas);
+                PortraitMaterial->SetTextureParameterValue(TEXT("WardBackTexture"),BackPhoto);
+            }
+        }
+    }
     for (int Back = 0; Back <= 1; Back++)
     {
         FWardSurface Surface, Cuff;
+        Surface.PortraitMaterial=PortraitMaterial;
         for (const auto &Row : Anatomy)
         {
             if (Row[0] != Job || Row[1] != Section || Row[2] < Lo || Row[2] > Hi)
@@ -220,14 +270,17 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                 double Angle = PI * (double(I) / Cols - .5 + Back), C = FMath::Cos(Angle), S = FMath::Sin(Angle);
                 double X = Depth * C + Shift;
                 if (!Section && Lo > 0) X += WardBody::CollarRelief(Y,C,S);
-                if (!Section && Y < 187 && Lo == 0 && C > 0)
+                if (!Section && !PortraitMaterial && Y < 187 && Lo == 0 && C > 0)
                 {
                     double Nose = FMath::Exp(-FMath::Square((Y - 125) / 19.) - FMath::Square(S / .145));
                     double Brow = FMath::Exp(-FMath::Square((Y - 87) / 13.));
                     X += 14 * Nose + 3 * Brow;
                 }
 
-                V Position = V(X, Middle + Width * S, 1231 - Y) * Scale;
+                double AcrossBody = Middle + Width * S;
+                if (PortraitMaterial)
+                    WardPortrait::Fit(Portrait,Job,Y,C,S,X,AcrossBody);
+                V Position = V(X, AcrossBody, 1231 - Y) * Scale;
                 Surface.Vertices.Add(Position - Pivot);
                 if(SockPreview && WardSeam::SockRow(Job,Row[2]))
                 {
@@ -261,6 +314,16 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                         TextureSide = S*Crown*(1.-.255*Ear*EdgeWeight*FMath::Abs(C));
                         const double OtherU = .5*(OtherU0+OtherU1)+(Back?-TextureSide:TextureSide)*.5*(OtherU1-OtherU0);
                         Surface.BlendUV.Add({OtherU/1254.,(Y+.5)/1254.});
+                    }
+                    if (PortraitMaterial)
+                    {
+                        const auto Photo=WardPortrait::Project(Portrait,Y,S,C,X);
+                        Surface.FrontUV.Add(Back ? WardBackUV(Portrait,WardPortrait::RearRow(Portrait,Y),S) :
+                                                  FVector2D(Photo.FrontU,Photo.FrontV));
+                        Surface.SideUV.Add({Photo.SideU,Photo.SideV});
+                        // UV2の左右で正面と後頭部、Gで横顔、Bで頭と制服を選択。Rは襟の陰影。
+                        BaseTint.G=float(Photo.Side);
+                        BaseTint.B=float(Photo.Head);
                     }
                     Surface.Tint.Add(BaseTint);
                 }
@@ -343,7 +406,14 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
             {
                 if (!Lo)
                     Surface.BlendUV.Add(FVector2D(Surface.BlendUV[Offset + Cols / 2]));
-                Surface.Tint.Add(Lo ? FLinearColor::White : FLinearColor(1,1,1,0));
+                if (PortraitMaterial)
+                {
+                    const int At=Offset+Cols/2;
+                    Surface.FrontUV.Add(FVector2D(Surface.FrontUV[At]));
+                    Surface.SideUV.Add(FVector2D(Surface.SideUV[At]));
+                    Surface.Tint.Add(FLinearColor(Surface.Tint[At]));
+                }
+                else Surface.Tint.Add(Lo ? FLinearColor::White : FLinearColor(1,1,1,0));
             }
             for (int I = 0; I < Cols; I++)
             {
@@ -1008,7 +1078,6 @@ void FContender::SkinArms(double Dt, double Speed)
     Skin(TrouserLegs, Knees);
 }
 #include "Locomotion.inl"
-#include "PortraitUV.inl"
 #include "Serialization/MemoryReader.h"
 #include "WardRig.inl"
 
@@ -1265,8 +1334,6 @@ bool FitFace(FContender &F, double Scale)
         if (!N.IsNearlyZero())
             F.Normal[K] = FMath::Lerp(F.Normal[K], N, .8 * (1. - F.NeckAnchor[K])).GetSafeNormal();
     }
-    F.Skin->CreateMeshSection_LinearColor(0, F.Neutral, Indices, F.Normal, F.FaceUV, F.CollarUV, F.Pores, {},
-                                          F.Complexion, TArray<FProcMeshTangent>(), false, false);
     // The portrait defines the face; the actual job defines the torso scan.
     auto SeamMaterial = LoadObject<UMaterialInterface>(
         nullptr, *FString::Printf(TEXT("/Game/Real/M_WardFaceSeamV1_%d.M_WardFaceSeamV1_%d"), ID, ID));
@@ -1277,10 +1344,37 @@ bool FitFace(FContender &F, double Scale)
             TEXT("/Game/Real/M_WardFaceSSSPreviewV1_%d.M_WardFaceSSSPreviewV1_%d"),ID,ID));
     auto CollarScan = LoadObject<UTexture2D>(
         nullptr, *FString::Printf(TEXT("/Game/Real/Scan%d.Scan%d"), F.Job, F.Job));
+    // 表情・視線・首の位置とUV1は保持。新素材が揃わない場合は元の写真と毛穴を使う。
+    auto Atlas=SkinPreview ? nullptr : WardPortraitTexture(ID);
+    auto BackPhoto=Atlas ? WardBackTexture(ID) : nullptr;
+    auto ThreeViews=BackPhoto && CollarScan ? LoadObject<UMaterialInterface>(
+        nullptr,TEXT("/Game/Real/M_WardWomenFaceV1.M_WardWomenFaceV1")) : nullptr;
+    if (ThreeViews)
+    {
+        SeamMaterial=ThreeViews;
+        F.ViewMix.Reserve(F.Neutral.Num());
+        for (int K=0;K<F.Neutral.Num();++K)
+        {
+            const auto &Q=F.BindPose[K];
+            const auto Photo=WardPortrait::Rig(ID,Q.X,Q.Y,Q.Z);
+            const bool Rear=F.FaceRimBack[K]!=0;
+            F.FaceUV[K]=Rear ? WardBackUV(ID,WardPortrait::RearRow(ID,WardPortrait::RigRow(Q.Z)),Q.X/7.6)
+                             : FVector2D(Photo.FrontU,Photo.FrontV);
+            F.Pores[K]=FVector2D(Photo.SideU,Photo.SideV);
+            F.ViewMix.Add({Photo.Side,Rear?1.:0.});
+        }
+    }
+    F.Skin->CreateMeshSection_LinearColor(0, F.Neutral, Indices, F.Normal, F.FaceUV, F.CollarUV, F.Pores, F.ViewMix,
+                                          F.Complexion, TArray<FProcMeshTangent>(), false, false);
     if (SeamMaterial && CollarScan)
     {
         auto FaceMaterial = UMaterialInstanceDynamic::Create(SeamMaterial, F.Skin);
         FaceMaterial->SetTextureParameterValue(TEXT("WardCollarTexture"), CollarScan);
+        if (ThreeViews)
+        {
+            FaceMaterial->SetTextureParameterValue(TEXT("WardPortraitAtlas"),Atlas);
+            FaceMaterial->SetTextureParameterValue(TEXT("WardBackTexture"),BackPhoto);
+        }
         F.Skin->SetMaterial(0, FaceMaterial);
         F.SkinPreviewReady=SkinPreview;
         F.SeamReady=true;
@@ -1474,7 +1568,9 @@ void AWardHUD::AnimateFace(int I)
                 const double Fold=WardExpression::LidFold(EyeZ,W.X,Squint);
                 Pose[N].Z=FMath::Lerp(Pose[N].Z,LidZ,Fold);
                 const int Row=WardExpression::LidSkinRow(EyeZ);
-                const double SkinV=(Portraits[F.Portrait][Row][0]+.5)/Pixels;
+                const double SkinV=F.ViewMix.Num() ?
+                    WardPortrait::Rig(F.Portrait,0.,9.,171.8-Row*.2).FrontV :
+                    (Portraits[F.Portrait][Row][0]+.5)/Pixels;
                 if ((EyeZ>=0. && SkinV<UV[N].Y) || (EyeZ<0. && SkinV>UV[N].Y))
                     UV[N].Y=FMath::Lerp(UV[N].Y,SkinV,Fold);
             }
@@ -1491,7 +1587,7 @@ void AWardHUD::AnimateFace(int I)
         Pose[N] = FMath::Lerp(Pose[N], Undo.RotateVector(F.Neutral[N]), Mix);
         Normals[N] = FMath::Lerp(Normals[N], Undo.RotateVector(F.Normal[N]), Mix).GetSafeNormal();
     }
-    F.Skin->UpdateMeshSection_LinearColor(0, Pose, Normals, UV, F.CollarUV, F.Pores, {}, F.Complexion, {}, false);
+    F.Skin->UpdateMeshSection_LinearColor(0, Pose, Normals, UV, F.CollarUV, F.Pores, F.ViewMix, F.Complexion, {}, false);
     TArray<V> Globes, Glints;
     double GazeYaw = 2.1 * FMath::Sin(Phase * 1.26) - 1.8 * FMath::Sin(Phase * 1.05);
     double GazePitch = .85 * FMath::Sin(Phase * 1.6);

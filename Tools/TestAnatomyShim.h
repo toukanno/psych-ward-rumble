@@ -1,6 +1,7 @@
 #pragma once
 // WardMode.cpp の実装はそのまま使い、UEの描画APIへの引数を記録する。描画・素材ロードは行わない。
 #include "TestSurface.h"
+#include "../Source/Ward/WardPortrait.h"
 #include "../Source/Ward/WardApparel.h"
 #include "../Source/Ward/WardBodyData.h"
 #include "../Source/Ward/WardFabric.h"
@@ -10,6 +11,7 @@
 #include "../Source/Ward/WardShoulder.h"
 #include "../Source/Ward/WardTorsoLOD.h"
 #include "../Source/Ward/Profiles.inl"
+#include "../Source/Ward/PortraitUV.inl"
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
@@ -81,6 +83,7 @@ namespace FMath
 template<class T>T Min(T a,T b){return std::min(a,b);}
 template<class T>T Max(T a,T b){return std::max(a,b);}
 template<class T>T Lerp(T a,T b,double t){return a+(b-a)*t;}
+inline int Clamp(int a,int l,int h){return std::clamp(a,l,h);}
 inline double Clamp(double a,double l,double h){return std::clamp(a,l,h);}
 inline double SmoothStep(double a,double b,double x){return WardBody::Smooth(a,b,x);}
 inline double Abs(double x){return std::abs(x);}
@@ -118,10 +121,12 @@ struct FString
     }
 };
 struct UMaterialInterface {std::string Path;};
-inline bool MissingBlendMaterial=false;
+struct UTexture2D {std::string Path;};
+inline bool MissingBlendMaterial=false, MissingPortrait=false;
 template<class T> T* LoadObject(std::nullptr_t,const char* path)
 {
     if(MissingBlendMaterial && std::string(path).find("/Game/Real/M_WardFallbackV1_")==0)return nullptr;
+    if((MissingPortrait || MissingBlendMaterial) && std::string(path).find("WardWomen")!=std::string::npos)return nullptr;
     static std::map<std::string,T> objects;
     auto &material=objects[path];
     material.Path=path;
@@ -138,7 +143,7 @@ struct Section
     TArray<int32> Indices;
     bool bSectionVisible=true;
     UMaterialInterface *Material=nullptr;
-    TArray<FVector2D> BlendUV;
+    TArray<FVector2D> BlendUV, FrontUV, SideUV;
 };
 struct UProceduralMeshComponent : USceneComponent
 {
@@ -154,16 +159,18 @@ struct UProceduralMeshComponent : USceneComponent
           const TArray<FProcMeshTangent>&,bool collision,bool srgb)
     {
         if(i!=int(Sections.size()) || collision || srgb)throw std::runtime_error("Unexpected section flags");
-        Sections.push_back({v,normals,uv,tint,indices,true,nullptr,{}});
+        Sections.push_back({v,normals,uv,tint,indices,true,nullptr,{},{},{}});
     }
     void CreateMeshSection_LinearColor(int i,const TArray<FVector>& v,const TArray<int32>& indices,
           const TArray<FVector>& normals,const TArray<FVector2D>& uv,const TArray<FVector2D>& blend,
           const TArray<FVector2D>& uv2,const TArray<FVector2D>& uv3,const TArray<FLinearColor>& tint,
           const TArray<FProcMeshTangent>& tangents,bool collision,bool srgb)
     {
-        assert(blend.Num()==v.Num() && !uv2.Num() && !uv3.Num());
+        assert(blend.Num()==v.Num() && uv2.Num()==uv3.Num() && (!uv2.Num() || uv2.Num()==v.Num()));
         CreateMeshSection_LinearColor(i,v,indices,normals,uv,tint,tangents,collision,srgb);
         Sections.at(i).BlendUV=blend;
+        Sections.at(i).FrontUV=uv2;
+        Sections.at(i).SideUV=uv3;
     }
     Section* GetProcMeshSection(int i){return i>=0 && i<int(Sections.size())?&Sections[i]:nullptr;}
     const Section* GetProcMeshSection(int i)const{return i>=0 && i<int(Sections.size())?&Sections[i]:nullptr;}
@@ -186,10 +193,11 @@ template<class T> T* NewObject(AActor *owner)
 inline int Pig(int rgb){return rgb;}
 struct UMaterialInstanceDynamic : UMaterialInterface
 {
-    static UMaterialInstanceDynamic *Create(UMaterialInterface *base,UProceduralMeshComponent*)
+    static UMaterialInstanceDynamic *Create(UMaterialInterface *base,void*)
     {
         return LoadObject<UMaterialInstanceDynamic>(nullptr,base->Path.c_str());
     }
+    void SetTextureParameterValue(const char*,UTexture2D*){}
     void SetVectorParameterValue(const char*,int){}
 };
 struct FContender

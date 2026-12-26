@@ -10,6 +10,24 @@ bool MeasureRenderedSeam(const FContender &P, double &MaxGap, double &MinDot, in
     if (!Face || !Face->bSectionVisible || !P.Skin->GetMaterial(0) ||
         Face->ProcVertexBuffer.Num()!=P.FaceRimSlots.Num() || P.FaceRimSlots.Num()!=P.FaceRimBack.Num())
         return false;
+    if (!P.SkinPreviewReady)
+    {
+        // 通常の撮影では旧素材への暗黙の切替や、表情更新での追加UV消失を検知する。
+        if (P.ViewMix.Num()!=Face->ProcVertexBuffer.Num() || P.Pores.Num()!=P.ViewMix.Num())return false;
+        bool SideSeen=false, FrontSeen=false, RearSeen=false;
+        for (int K=0;K<P.ViewMix.Num();++K)
+        {
+            const auto &Point=Face->ProcVertexBuffer[K];
+            const auto &Mix=P.ViewMix[K];
+            if (Point.UV2.ContainsNaN() || Point.UV3.ContainsNaN() ||
+                (Point.UV2-P.Pores[K]).Size()>.00001 || (Point.UV3-Mix).Size()>.00001)return false;
+            if (P.FaceRimSlots[K]>=0 || Point.Color.A>127)continue;
+            SideSeen|=Mix.X>.9;
+            FrontSeen|=Mix.X<.1 && Mix.Y<.5;
+            RearSeen|=Mix.X<.1 && Mix.Y>.5;
+        }
+        if (!SideSeen || !FrontSeen || !RearSeen)return false;
+    }
     TSet<int> Seen;
     for (int I=0; I<Face->ProcVertexBuffer.Num(); ++I)
     {

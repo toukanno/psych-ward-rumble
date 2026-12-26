@@ -14,7 +14,7 @@
 | 対象ID | 実行した検査と残る確認 |
 |---|---|
 | 001–020 | 首50点を18組・7動作・61フレームで数値照合。実頂点座標・ボーン重み・法線・肌色はHead.binとBind.binの生成後に確認 |
-| 021–040 | 眼球中心・法線・瞬き・表情・毛穴UVを数値試験。口内と眉はテスト形状、鼻・唇・耳は合成面の計測、顔入力は模擬。実人物の見た目と音声同期は保留 |
+| 021–040 | 眼球中心・法線・瞬き・表情・毛穴UVを数値試験。口内と眉はテスト形状、鼻・唇・耳は合成面の計測、顔入力は模擬。予備モデルは正面・横顔・後頭部の原画を2,300,580サンプルで検査。実頭部と音声同期は保留 |
 | 041–060 | 3制服×6人物の体型差・合成頭部の頭身、袖上端、靴底、独立手モデルを数値試験。体格の自然さ、手の本編統合は保留 |
 | 061–080 | 患者衣の前面の起伏と外周を検査し、ボタン・ポケット・足元を原画で照合。毛根補間・布の減衰は数値検査、髪の生成は模擬UEのみ。材質・揺れ・貫通は保留 |
 | 081–100 | 歩行・走行1,980条件、引き戸1,098条件、補間曲線と回転の境界を試験。足の補正、着座、寝返り等はQA専用、実プレイの感触は保留 |
@@ -45,7 +45,7 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 | 003 | 首の太さ | SOURCE | 頭・喉・胴で人物別の幅を共有。18組の接合部直径は8.112〜10.475cm、輪郭を数値照合。実画面での体格バランスは保留 ／ `WardSeam.h`・`TestSeam.cpp` |
 | 004 | 首と肩の接続 | SOURCE | 首から肩の実測断面まで曲線補間。18組で5行ごとの半幅変化は最大2.984cmから2.365cmに減少 ／ `WardSeam.h`・`TestSeam.cpp` |
 | 005 | 頭部と首の肌色 | SOURCE | 頭と胴に同じ誤色が付いても検出するよう基準色と比較。透明・一様白の誤値を単体試験で拒否。撮影待ち ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp`・`TestAnatomy.cpp` |
-| 006 | 首元のテクスチャ境界 | SOURCE | 予備モデルの側面で2枚の写真を別々に読み、境界で半分ずつ合成。通常モデルは全周で両面差と基準UVとの差を検査。双方同じ0.5画素のずれを検出。撮影時許容差0.01画素 ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp`・`TestAnatomy.cpp`・`Surfaces.py`・`TestMaterials.py`・`WardMode.cpp` |
+| 006 | 首元のテクスチャ境界 | SOURCE | 予備モデルの胴は左右の端で前後の写真を半分ずつ合成。顔は独立した横顔を使用。通常モデルは全周で両面差と基準UVとの差を検査。双方同じ0.5画素のずれを検出。撮影時許容差0.01画素 ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp`・`TestAnatomy.cpp`・`Surfaces.py`・`TestMaterials.py`・`WardMode.cpp` |
 | 007 | 首のボーン位置 | SOURCE | 首と頭のボーン候補の親子関係・位置・回転と首50点への影響を監査。模擬データで検証、実Bind.bin待ち ／ `BindAudit.py`・`WardRigGuard.h`・`TestRigGuard.cpp`・`CheckNeck.py` |
 | 008 | 頭部回転時の変形 | SOURCE | 6人物×3制服×7動作×61フレーム×50点の逆回転の数値検査に合格。実Head.binでの確認待ち ／ `CheckNeck.py`・`VisualQA.inl` |
 | 009 | 首元のメッシュ貫通 | SOURCE | 接合ギャップ0.05cm以下の検査、衣服全体は目視待ち（UE未検証） ／ `CheckNeck.py`・`VisualQA.inl` |
@@ -54,7 +54,7 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 | 012 | 胸鎖乳突筋 | SOURCE | 首前側・側面の微小な筋肉起伏、接合点は固定（部分対応、UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
 | 013 | 喉周辺の形状 | SOURCE | 喉中央の微小な起伏、接合点は固定（部分対応、UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
 | 014 | 後頭部から背中への接続 | SOURCE | 予備モデルの顎とうなじを別々に補間。通常モデルは後頭部と襟の境界を逆回転で固定。首50点の位置と表裏の原画を検査、陰影は背面撮影待ち ／ `WardMode.cpp`・`WardRig.inl`・`CheckNeck.py`・`PortraitAudit.py`・`TestAnatomy.cpp` |
-| 015 | 顎下の影 | SOURCE | 予備モデルで顔全体に掛かっていた襟の影を顎下から徐々に適用。顎下の隣接断面の最大前後差を2.370cmから0.657cmに低減。影は実機確認待ち ／ `WardMode.cpp`・`WardRig.inl`・`TestAnatomy.cpp` |
+| 015 | 顎下の影 | SOURCE | 予備モデルで顔全体に掛かっていた襟の影を顎下から徐々に適用。顎下の隣接断面の最大前後差を2.370cmから0.095cmに低減。影は実機確認待ち ／ `WardMode.cpp`・`WardRig.inl`・`TestAnatomy.cpp` |
 | 016 | 襟と首の隙間 | SOURCE | 襟上の肌を制服別に指定。6区間の襟へのUV補間で背景色候補0。立体的な隙間は実画面待ち ／ `WardSeam.h`・`PortraitAudit.py` |
 | 017 | 首のスキニングウェイト | SOURCE | 首の逆回転の重みを独立化。非有限の重みを拒否し、合計1.001超を比例補正。合成データで検査、実ボーンは生成待ち ／ `WardMode.cpp`・`BindAudit.py`・`WardRigGuard.h`・`TestRigGuard.cpp` |
 | 018 | 首を傾けた際の崩れ | SOURCE | 傾きに合わせて位置と法線を逆回転。7動作の50点で位置差を照合、動作中の皮膚の伸びは未確認 ／ `WardMode.cpp`・`CheckNeck.py`・`TestGraphics.py` |
@@ -65,20 +65,20 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 
 | ID | 課題 | 状態 | 根拠・残作業 |
 |---:|---|---|---|
-| 021 | 顔の左右バランス | SOURCE | 左右の目に頭部と同じ人物別スケールを適用。18組で中心の対称性を検査、顔全体は目視待ち ／ `WardExpression.h`・`TestExpression.cpp` |
-| 022 | 目の位置 | SOURCE | 眼球にも奥行き・幅・高さ変換を適用、頭の変形後の回転中心を左右別に固定 ／ `WardMode.cpp`・`WardExpression.h`・`TestExpression.cpp` |
+| 021 | 顔の左右バランス | SOURCE | 左右の目に頭部と同じ人物別スケールを適用。18組で中心の対称性を検査し、予備モデル6人を6方向からCPU描画。UE未確認 ／ `WardExpression.h`・`TestExpression.cpp`・`WardPortrait.h`・`TestAnatomy.cpp`・`TestPortraitProjection.cpp` |
+| 022 | 目の位置 | SOURCE | 眼球にも奥行き・幅・高さ変換を適用、頭の変形後の回転中心を左右別に固定。リグ用の式で新しい瞳12個の中心とのずれが3画素以内 ／ `WardMode.cpp`・`WardExpression.h`・`TestExpression.cpp`・`WardPortrait.h`・`TestAnatomy.cpp`・`TestPortraitProjection.cpp` |
 | 023 | 眼球の大きさ | SOURCE | 回転による眼球の伸縮を防止。中心からの距離を数値検査。元のサイズの良否は実画像待ち ／ `WardExpression.h`・`TestExpression.cpp` |
 | 024 | 瞳の質感 | SOURCE | 虹彩UVの端を制限し反対側からのにじみを抑制。角膜法線を頭部の非一様変形に合わせた ／ `WardMode.cpp`・`WardExpression.h`・`TestExpression.cpp` |
 | 025 | まぶたの形状 | SOURCE | リグがない場合の上下まぶたと写真UVを閉眼に追従。実際のリグ動作は別途確認 ／ `WardMode.cpp`・`TestExpression.cpp` |
 | 026 | 瞬き | SOURCE | 30/15/10Hz相当の各100開始位相で閉眼区間を数値検査。長いフレーム遅延時は実測待ち ／ `WardExpression.h`・`TestExpression.cpp` |
-| 027 | 鼻の立体感 | SOURCE | 原型の鼻の突出量と半値幅を計測する処理を追加。合成形状で検査、生成済み頭部待ち。造形変更なし ／ `FaceLandmarks.py`・`TestFaceLandmarks.py` |
-| 028 | 唇の厚さ | SOURCE | 唇3断面の上下の峰の間隔・突出量を計測。合成形状で欠測を検査。実頭部で厚みは未判定 ／ `FaceLandmarks.py`・`TestFaceLandmarks.py` |
+| 027 | 鼻の立体感 | SOURCE | 原型の鼻の突出量と半値幅を計測する処理を追加。予備モデルは鼻筋・鼻先を局所的に隆起。実頭部は形状維持、生成待ち ／ `FaceLandmarks.py`・`TestFaceLandmarks.py`・`WardPortrait.h`・`TestAnatomy.cpp`・`TestPortraitProjection.cpp` |
+| 028 | 唇の厚さ | SOURCE | 唇3断面の上下の峰の間隔・突出量を計測。予備モデルは上下の唇を別々に隆起。実頭部で厚みは未判定 ／ `FaceLandmarks.py`・`TestFaceLandmarks.py`・`WardPortrait.h`・`TestAnatomy.cpp`・`TestPortraitProjection.cpp` |
 | 029 | 口内モデル | SOURCE | QA限定。変形に追従する口内と舌のメッシュを試作。実際の開閉時の露出と貫通は未確認 ／ `WardFaceDetails.inl`・`TestFaceDetails.cpp` |
 | 030 | 歯の質感 | SOURCE | QA限定。前歯6本とエナメル質の色・粗さを試作。歯列全体や透過表現は未実装 ／ `WardFaceDetails.inl`・`TestFaceDetails.cpp` |
-| 031 | 耳の形状 | SOURCE | 左右の耳の突出量・半値幅・左右間隔を計測。欠測は未判定とする。実形状変更なし ／ `FaceLandmarks.py`・`TestFaceLandmarks.py` |
+| 031 | 耳の形状 | SOURCE | 左右の耳の突出量・半値幅・左右間隔を計測。予備モデルでは耳を隆起させ側面写真を投影。実頭部は造形維持、描画待ち ／ `FaceLandmarks.py`・`TestFaceLandmarks.py`・`WardPortrait.h`・`TestAnatomy.cpp`・`TestPortraitProjection.cpp` |
 | 032 | 眉毛の密度 | SOURCE | QA限定。顔への追従点から人物別の眉毛束を生成。実画像との二重眉・浮きの確認待ち ／ `WardFaceDetails.inl`・`TestFaceDetails.cpp` |
-| 033 | 肌の毛穴 | SOURCE | 側面で毛穴が一列に伸びるのを緩和。耳の前後の奥行きをUVに反映し左右対称を検査 ／ `WardExpression.h`・`TestExpression.cpp` |
-| 034 | 肌のラフネス | SOURCE | 頭と襟の粗さを補間。人物素材19件を模擬UEで検査。新規配線と保存失敗を検知、旧配線と照り返しは実機待ち ／ `Portrait.py`・`Surfaces.py` |
+| 033 | 肌の毛穴 | SOURCE | 従来素材の毛穴UVを対称に補正。新素材はUV2を横顔に使い、微細な凹凸は原画のみ。実機で比較待ち ／ `WardExpression.h`・`TestExpression.cpp`・`Women.py`・`TestWomen.py` |
+| 034 | 肌のラフネス | SOURCE | 新しい4素材は粗さ0.74で統一。模擬UEで接続と保存失敗を試験、照り返しは実機待ち ／ `Portrait.py`・`Surfaces.py`・`Women.py`・`TestWomen.py` |
 | 035 | 皮膚の半透明表現 | SOURCE | 首素材を複製するSSS比較用ジェネレーター。通常プレイ無効。実材質生成・色比較待ち ／ `SkinPreview.py` |
 | 036 | 表情変化時の崩れ | SOURCE | 不正な関節出力時の復帰、表情生成失敗時に旧データの誤利用を防止。合成データと模擬UEで確認 ／ `WardRig.inl`・`BakeFaces.py`・`Expressions.py`・`TestExpressions.py` |
 | 037 | 疲労時の表情 | SOURCE | HPと経過時間による眉・目・呼吸の疲労表情（UE未検証） ／ `WardMode.cpp`・`WardRig.inl` |

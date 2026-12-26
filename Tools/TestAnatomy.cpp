@@ -27,7 +27,7 @@ void checkSurface(const Section &mesh,bool body)
         if(body)
         {
             const auto &t=mesh.Tint[i];
-            assert((mesh.BlendUV.Num()?t.A>=0.f && t.A<=.5f:t.A==1.f) && t.R>0.f && t.R<=1.f && t.G>0.f && t.G<=1.f && t.B>0.f && t.B<=1.f);
+            assert((mesh.BlendUV.Num()?t.A>=0.f && t.A<=.5f:t.A==1.f) && t.R>0.f && t.R<=1.f && t.G>=0.f && t.G<=1.f && t.B>=0.f && t.B<=1.f);
         }
     }
     for(int t=0;t<mesh.Indices.Num();t+=3)
@@ -63,6 +63,32 @@ void checkRim(const Section &m,int job,int profile,int back)
         WardSeam::UV shifted{texture.U+.5/1254.,texture.V};
         assert(std::abs(WardSeam::UVError(shifted,shifted,texture)-.5)<1.e-9);
         ++ringChecks;
+    }
+}
+
+void checkRig(int id)
+{
+    // 頭の実データがない環境でも、左右の眼球中心、耳、後頭部に対する写像を固定する。
+    const double eyes[][2]={{280,395},{272,389},{276,390},{270,391},{283,391},{280,400}};
+    const auto left=WardPortrait::Rig(id,3.185,9.555,160.745);
+    const auto right=WardPortrait::Rig(id,-3.185,9.555,160.745);
+    assert(left.Side==0. && right.Side==0.);
+    assert(std::abs(left.FrontU*1254.-.5-eyes[id][0])<=3.);
+    assert(std::abs(right.FrontU*1254.-.5-eyes[id][1])<=3.);
+    assert(WardPortrait::Rig(id,7.,2.,159.).Side==1.);
+    assert(WardPortrait::Rig(id,0.,-7.,159.).Side==0.);
+    for(int row=0;row<=270;++row)
+    {
+        const double z=145.+row*.1;
+        for(int k=0;k<=100;++k)
+        {
+            const double theta=2.*PI*k/100.;
+            const auto v=WardPortrait::Rig(id,7.5*std::sin(theta),2.+9.*std::cos(theta),z);
+            assert(v.Side>=0. && v.Side<=1. && v.FrontU>0. && v.FrontU<.42 && v.SideU>.5 && v.SideU<1.);
+            const bool bottom=id==2 || id==4 || id==5;
+            assert(v.FrontV>0. && v.FrontV<1. && (v.FrontV>.5)==bottom);
+            assert(v.SideV>0. && v.SideV<1. && (v.SideV>.5)==bottom);
+        }
     }
 }
 
@@ -161,8 +187,9 @@ void run(int job,int profile)
         auto &all=*mesh->GetProcMeshSection(0);
         checkSurface(all,true);
         assert(all.BlendUV.Num()==all.Vertices.Num());
-        assert(mesh->GetMaterial(0)->Path.find("M_WardFallbackV1_"+std::to_string(job)+".")!=std::string::npos);
-        assert(all.Tint[all.Vertices.Num()-2]==FLinearColor(1,1,1,0));
+        assert(mesh->GetMaterial(0)->Path.find("M_WardWomenBodyV1_"+std::to_string(job)+".")!=std::string::npos);
+        assert(all.FrontUV.Num()==all.Vertices.Num() && all.SideUV.Num()==all.Vertices.Num());
+        assert(all.Tint[all.Vertices.Num()-2].B==1.f && all.Tint[all.Vertices.Num()-1].B==0.f);
         for(int i=0;i<all.Vertices.Num()-2;++i)
         {
             const double row=std::round(1231.-all.Vertices[i].Z/scale);
@@ -170,15 +197,22 @@ void run(int job,int profile)
             const double side=std::sin(PI*((i%26)/25.-.5+int(back)));
             const auto original=WardCollarTint(profile,row,side);
             const auto t=all.Tint[i];
-            if(row<=170.)assert(t.R==1.f && t.G==1.f && t.B==1.f);
+            if(row<=166.)assert(t.B==1.f);
+            if(row>=186.)assert(t.B==0.f);
+            if(row<=170.)assert(t.R==1.f);
             else if(row<198.)assert(t.R>original.R && t.R<1.f);
-            else assert(t.R==original.R && t.G==original.G && t.B==original.B);
+            else assert(t.R==original.R);
             // 表裏の同じ物理点に貼る写真が、反対パネルの主UVと一致する。
             const auto &other=*spare.Meshes[!back]->GetProcMeshSection(0);
             const int col=i%26,paired=i-col+(25-col);
             assert((all.BlendUV[i]-other.UV[paired]).Size()<1.e-10);
             assert(all.BlendUV[i].Y==all.UV[i].Y && std::abs(t.A-other.Tint[paired].A)<1.e-6);
-            if(col==0 || col==25)assert(t.A==.5f);
+            if(col==0 || col==25)
+            {
+                assert(t.A==.5f && t.G==1.f);
+                assert((all.SideUV[i]-other.SideUV[paired]).Size()<1.e-9);
+                assert((all.Vertices[i]-other.Vertices[paired]).Size()<1.e-8);
+            }
             if(col==12 || col==13)assert(t.A==0.f);
             if(col>0)assert(all.UV[i].X<all.UV[i-1].X);
             if(i>=26 && row>183. && row<=198.)
@@ -187,7 +221,18 @@ void run(int job,int profile)
                 napeStep=std::max(napeStep,std::abs(all.Vertices[i].X-all.Vertices[i-26].X));
         }
     }
-    // 追加素材がまだ生成されていない場合も旧素材で同じ形状を表示できる。
+    // 旧環境では新しい顔のUVを旧素材に混ぜない。
+    AActor previous;
+    MissingPortrait=true;
+    AnatomySection(&previous,&parent,job,profile,0,0,800,V::ZeroVector,scale);
+    MissingPortrait=false;
+    assert(previous.Meshes.size()==2);
+    for(auto &mesh:previous.Meshes)
+    {
+        assert(mesh->GetMaterial(0)->Path.find("M_WardFallbackV1_"+std::to_string(job)+".")!=std::string::npos);
+        const auto *part=mesh->GetProcMeshSection(0);
+        assert(part && part->BlendUV.Num() && !part->FrontUV.Num());
+    }
     AActor legacy;
     MissingBlendMaterial=true;
     AnatomySection(&legacy,&parent,job,profile,0,0,800,V::ZeroVector,scale);
@@ -199,7 +244,10 @@ void run(int job,int profile)
         assert(mesh->GetMaterial(0)->Path.find("M_Neck"+std::to_string(job)+".")!=std::string::npos);
         auto *part=mesh->GetProcMeshSection(0);
         assert(part && !part->BlendUV.Num());
-        assert(part->Vertices==spare.Meshes[i]->GetProcMeshSection(0)->Vertices);
+        assert(part->Vertices==previous.Meshes[i]->GetProcMeshSection(0)->Vertices);
+        const auto &current=*spare.Meshes[i]->GetProcMeshSection(0);
+        for(int k=0;k<part->Vertices.Num();++k)
+            if(1231.-part->Vertices[k].Z/scale>200.5)assert(part->Vertices[k]==current.Vertices[k]);
     }
 }
 }
@@ -212,6 +260,7 @@ int main()
     assert(!WardSeam::MatchesTint(RGB{98,90,94,254},ref));
     assert(!WardSeam::MatchesTint(RGB{255,255,255,255},ref));
     assert(WardSeam::UVError({std::numeric_limits<double>::quiet_NaN(),0.},{},{})>.01);
+    for(int p=0;p<6;++p)checkRig(p);
     for(int j=0;j<3;++j)for(int p=0;p<6;++p)run(j,p);
     std::printf("AnatomySection: %d surfaces, %d triangles, %d seam samples, gap %.10g cm, min dot %.10g, fallback dx %.6f cm, nape %.6f cm\n",
                 testedMeshes,triangleCount,ringChecks,separation,lowestDot,largestStep,napeStep);

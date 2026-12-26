@@ -42,6 +42,14 @@ for %%i in (0 1 2) do if not exist "%~dp0Content\Real\M_Neck%%i.uasset" exit /b 
 for %%i in (0 1 2) do if not exist "%~dp0Content\Real\M_WardFallbackV1_%%i.uasset" exit /b 1
 for %%i in (0 1 2 3 4 5 6 8 9) do if not exist "%~dp0Content\Real\M_Scan%%i.uasset" exit /b 1
 if not exist "%~dp0Content\Real\M_Cornea.uasset" exit /b 1
+rem Import only the new portraits and create their missing materials. Keep existing head and scan assets intact.
+py -3.10 "%~dp0Tools\Women.py" --check
+if errorlevel 1 (
+ "%UE%\Binaries\Win64\UnrealEditor-Cmd.exe" "%~dp0Ward.uproject" -run=pythonscript -script="%~dp0Tools\Women.py" -nullrhi -unattended -nosplash -nop4 -stdout
+ if errorlevel 1 exit /b 1
+ py -3.10 "%~dp0Tools\Women.py" --check
+ if errorlevel 1 exit /b 1
+)
 rem Check generated instance shaders without rebuilding the head, scans or portrait materials.
 py -3.10 "%~dp0Tools\Atmosphere.py" --check
 if errorlevel 1 (

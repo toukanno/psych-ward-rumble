@@ -20,7 +20,8 @@ LOG=ROOT/"Saved/GraphicsOffline"
 TESTS=("TestGraphics.py","TestVisualQA.py","TestRelease.py","TestFaceTrack.py",
        "TestOfflineLoop.py","TestMaterials.py","TestScanAudit.py",
        "TestApparelScans.py","TestInterior.py","TestRendering.py","TestBindAudit.py","TestFaceLandmarks.py",
-       "TestExpressions.py","TestBodyProportions.py","TestBenchmark.py","TestAnatomy.py")
+       "TestExpressions.py","TestBodyProportions.py","TestBenchmark.py","TestAnatomy.py",
+       "TestWomen.py","TestPortraitProjection.py")
 STATES=("SOURCE","BASE","WAIT","OPEN","DONE")
 COUNTS=("ran","passed","skipped","failures","errors","expected_failures","unexpected_successes")
 
@@ -31,6 +32,9 @@ def source_paths(root):
                 yield path
     for scan in sorted((root/"Art").glob("Scan[0-689].png")):
         if scan.is_file():yield scan
+    for name in ("WardWomenV1.png","WardMenV1.png","WardMenV2.png"):
+        path=root/"Art"/name
+        if path.is_file():yield path
     # QAビルド中に自動生成される派生物は除外。原本と人物別DNAの差し替えには追従する。
     for name in ["M_Ward.uasset"]+[f"Real/WardCast{i}_Head.uasset" for i in range(6)]:
         path=root/"Content"/name
