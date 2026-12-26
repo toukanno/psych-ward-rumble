@@ -26,7 +26,9 @@ struct FWardRig
     FString Input;
     static bool FreshCapture(const FDateTime& Now,const FDateTime& Stamp){
         const double Age=(Now-Stamp).GetTotalSeconds();
-        return Age>=0.&&Age<.75;
+        // On Windows the file timestamp can lead the clock read by a timer tick.
+        // Allow that small skew, while rejecting stale or future-dated sessions.
+        return Age>=-.05&&Age<.75;
     }
     int Mapped = 0;
     int Style = 0;

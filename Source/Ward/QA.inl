@@ -710,6 +710,8 @@ void AWardHUD::RecordQA(){
     const auto Stamp=FDateTime::UtcNow();
     Check(TEXT("CaptureLifetime"),FWardRig::FreshCapture(Stamp,Stamp-FTimespan::FromMilliseconds(749))
         &&!FWardRig::FreshCapture(Stamp,Stamp-FTimespan::FromMilliseconds(750))
+        &&FWardRig::FreshCapture(Stamp,Stamp+FTimespan::FromMilliseconds(16))
+        &&!FWardRig::FreshCapture(Stamp,Stamp+FTimespan::FromMilliseconds(51))
         &&!FWardRig::FreshCapture(Stamp,Stamp+FTimespan::FromSeconds(1)));
     // Drive a synthetic smile through the ordinary game input, then change
     // roles. A previous player's face must return to autonomous animation.
