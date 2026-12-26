@@ -11,3 +11,19 @@ Content/Real/
 Content/WardData/
 MotionSource/
 Content/WardCast/
+
+# Visual Studio / Rider / VS Code local state
+.idea/
+*.VC.db
+*.VC.opendb
+*.opensdf
+*.sdf
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+ipch/
+obj/
+.cache/
+__pycache__/
+*.pyc
