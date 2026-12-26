@@ -111,6 +111,18 @@ class Gates(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'assertions'):
             Release.test(self.root,True)
 
+    @patch.object(Release,'run')
+    def test_separate_graphics_backends(self,runner):
+        import shutil
+        for rhi in ['d3d11','d3d12']:
+            result=self.root/('Test-'+rhi)/'Saved'
+            shutil.copytree(self.saved,result)
+            self.assertEqual(len(Release.test(self.root,True,rhi)),6)
+            cmd=runner.call_args.args[1]
+            self.assertIn('-'+rhi,cmd)
+            self.assertIn('-UserDir='+str(result.parent),cmd)
+            self.assertEqual(sum(str(arg).startswith('-d3d') for arg in cmd),1)
+
     def test_stale(self):
         self.stale.stop()
         with self.assertRaisesRegex(RuntimeError,'以前'):

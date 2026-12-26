@@ -10,6 +10,14 @@
 
 ![俯瞰視点の対戦](Battle.png)
 
+## UE 5.9 移行ブランチ
+
+5.8.4 で確認した版はコミット 308b36a。掲載中の画面は5.8版です。5.9のパッケージ・検査レポートは別名で保存します。5.9で保存したアセットを旧エディターに戻す場合に備え、元の Content は別途バックアップしてください。
+
+- 既存の6人の素材から再構築するには Migrate59.cmd を使用します。新しいクラウドリグの要求は行いません。Build.version で5.9を確認し、エディターのビルド、個別DNAと補正の検査、Shippingの起動、DX11・DX12の比較、ZIPのCRC照合を実行します。
+- 通常起動の既定値はDX11です。DX12ではSM6を使えるようにしています。Play.cmd -d3d12 で比較できます。Lumenやハードウェアレイトレーシングは強制しません。
+- Codex用にプロジェクト直下の .codex/config.toml でローカルの Unreal MCP を指定します。UE 5.9エディターの Unreal MCP サーバーが起動し、プロジェクト設定が読み込まれたときに利用できます。最初に接続先のプロジェクト名がWardであることを確認してください。
+
 ## 遊び方
 
 数字キーで役を選ぶと試合開始。患者は Tab で4人の選択画面を開き、1 で悠、2 で誠、3 で蓮、4 で美咲を操作できます。もう一度 Tab を押すと役選択に戻ります。相手のHPをゼロにすると1点入り、吹き飛んだキャラクターは2.5秒後に復帰します。7点先取、または90秒終了時に得点が多いチームの勝ちです。
@@ -46,7 +54,7 @@
 
 ## 開発用の起動方法
 
-Windows、Unreal Engine 5.8、Visual Studio 2022 の C++ ゲーム開発ツールと Windows SDK を使用します。UEの場所を変更している場合は各 cmd の UE 変数を調整してください。
+Windows、Unreal Engine 5.9、Visual Studio 2022 の C++ ゲーム開発ツールと Windows SDK を使用します。Epic Games Launcher の登録先または WARD_ENGINE を参照します。
 
 1. Build.cmd で WardEditor をビルドします。初回は同じスクリプトが Art フォルダーの PNG を取り込み、Content/Real にテクスチャとマテリアルを作成します。
 2. Play.cmd でゲームを起動します。エディタから開く場合は Ward.uproject を開いて Play を押します。マップやキャラクターはプレイ開始時に C++ で生成されます。
@@ -57,7 +65,7 @@ Windows、Unreal Engine 5.8、Visual Studio 2022 の C++ ゲーム開発ツー�
 - Source/Ward/WardMode.cpp に病棟、キャラクター、カメラ、操作、CPU、描画と試合進行を実装しています。
 - Content/M_Ward.uasset は塗装色、発光、粗さ、金属感を調整するマテリアルです。Tools/Material.py は新規作成用のUE Pythonスクリプトです。
 - 患者にはそれぞれ異なる顔の画像と形状パラメータを使っています。歩行、走行、投球の動作には実測データを使い、待機、まばたき、眉、口元、被弾時の反応はゲーム側で制御しています。
-- UE 5.8 の MetaHuman Creator と MetaHuman Animator をエディタ向けに有効化しています。Tools/Head.py はローカルの標準顔メッシュ SKM_Face の LOD 2 を読み込みます。初回ビルド後の Content/WardData は配布用パッケージ内に格納し、Git には含めません。再生成する場合は UE の Python 環境で Tools/Surfaces.py を実行します。
+- UE 5.9 の MetaHuman Creator と MetaHuman Animator をエディタ向けに有効化しています。Tools/Head.py はローカルの標準顔メッシュ SKM_Face の LOD 2 を読み込みます。初回ビルド後の Content/WardData は配布用パッケージ内に格納し、Git には含めません。再生成する場合は UE の Python 環境で Tools/Surfaces.py を実行します。
 - WardRig.inl は人物ごとに RigLogic のインスタンスを作成し、顔の寸法に合わせてバインドポーズを補正します。/Game/Real/WardCast0_Head から WardCast5_Head に個別 DNA がある場合はそれを優先します。ない場合は標準の WardDNA を使用します。顔のキャプチャーを使わないときはゲーム内の反応が入力になります。
 - Tools/Portrait.py と WardHair.inl は人物の頭部に沿って美咲専用のボブを含む6種類の Groom を生成します。毛髪は頭部に固定します。肌のマイクロノーマル、虹彩と白目のテクスチャを使い、左右の眼球を顔から分けて描画します。写真風の顔色、髪の下地や口の内部には投影テクスチャの制約があります。
 - 首は標準顔 LOD 2 の断面と胴体の上端を50点で一致させ、頭の回転を首の下端で打ち消します。頭と胴体は別々のメッシュです。素材の違いによる色の境目、肩や足の接地などに改善の余地があります。
@@ -65,19 +73,19 @@ Windows、Unreal Engine 5.8、Visual Studio 2022 の C++ ゲーム開発ツー�
 
 ## Windows 版の生成と検証を自動化する
 
-Python 3.10 の環境に `py -3.10 -m pip install Pillow` で画像検査の依存を導入します。UE 5.8 は Epic の登録先から探索します。手動指定は環境変数 WARD_ENGINE に Engine フォルダーを設定してください。ビルド環境で AutoRelease.cmd を起動します。未生成の人物の形状を Epic に送信し、ジョイントとブレンドシェイプを含むリグを要求します。Epic がブラウザで本人認証を求めた場合は、その画面でログインします。認証期限切れなどで停止した場合は、同じファイルを再度起動すると保存済みの人物をスキップします。
+Python 3.10 の環境に `py -3.10 -m pip install Pillow` で画像検査の依存を導入します。UE 5.9 は Epic の登録先から探索します。手動指定は環境変数 WARD_ENGINE に Engine フォルダーを設定してください。ビルド環境で AutoRelease.cmd を起動します。未生成の人物の形状を Epic に送信し、ジョイントとブレンドシェイプを含むリグを要求します。Epic がブラウザで本人認証を求めた場合は、その画面でログインします。認証期限切れなどで停止した場合は、同じファイルを再度起動すると保存済みの人物をスキップします。
 
 1. エディタをビルドし、未作成のモデルとマテリアルを生成します。
 2. 6人分の顔 DNA が揃い、全ファイルの内容が異なることを確認します。保存済みのキャラクターを再読み込みし、ブレンドシェイプの有無と対応する DNA を Dist/Ward03-Rigs.json に記録します。
 3. 首の接合部を検査し、新しい作業ディレクトリに Windows 版を作ります。
 4. ゲームを画面外で起動し、各人物のリグと顔の変位、試合開始から42秒までの指定フレームの出力を検査します。個別リグ版は標準リグが1人でも使われたら停止します。
-5. ZIP の CRC 検査後に Dist/Ward03-MetaHuman.zip と SHA-256 を含む同名の JSON レポートを更新します。処理中は Dist/ReleaseStatus.txt、詳細なログとテスト画面は Saved/Release 内に保存します。外部への公開処理は行いません。
+5. ZIP の CRC 検査後に Dist/Ward03-UE59-MetaHuman.zip と SHA-256 を含む同名の JSON レポートを更新します。処理中は Dist/ReleaseStatus59.txt、詳細なログとテスト画面は Saved/Release 内に保存します。外部への公開処理は行いません。
 
-Epic への自動リグ要求を行わずに検証するには、プロジェクト直下で `py -3.10 Tools/Release.py --local` を実行します。標準リグでの動作も許容し、出力名は Ward03-Local.zip になります。検査処理単体のテストは `py -3.10 -B Tools/TestRelease.py` で実行できます。
+Epic への自動リグ要求を行わずに検証するには、プロジェクト直下で `py -3.10 Tools/Release.py --local` を実行します。標準リグでの動作も許容し、出力名は Ward03-UE59-Local.zip になります。検査処理単体のテストは `py -3.10 -B Tools/TestRelease.py` で実行できます。
 
 ## 人物ごとの MetaHuman Creator アセット
 
-UE 5.8 用の MetaHuman Creator コアデータが必要です。初回に Build.cmd を実行してください。
+UE 5.9 用の MetaHuman Creator コアデータが必要です。初回に Build.cmd を実行してください。
 
 - MakeCast.cmd は PC 内で6人の顔のランドマークを調整し、Content/WardCast に編集用アセットを作ります。これらはゲームのパッケージと Git の対象外です。
 - MakeCast.cmd cloud は6人の架空の形状を Epic の自動リグサービスに送信します。Epic の本人認証が必要になることがあります。ジョイントとブレンドシェイプを要求し、顔 DNA の書き出しが成功した人物は再実行時にスキップします。6人分の処理が完了すると Windows 版を再構築します。通常のビルドとプレイはクラウドへ送信しません。
@@ -87,7 +95,7 @@ UE 5.8 用の MetaHuman Creator コアデータが必要です。初回に Build
 
 - `py -3.10 -B Tools/TestRelease.py` は配布物、検査漏れ、古いデータの混入とZIP中断を検証します。`py -3.10 -B Tools/TestFaceTrack.py` は模擬デバイスを使い、実カメラは開きません。
 - 個別リグと補正データが生成済みなら `py -3.10 -B Tools/Release.py --verify-cloud` でローカル検証できます。新たなリグ要求は行いません。テストは専用の保存場所で起動し、顔の変位とゲーム内の判定を記録します。
-- エディターでプロジェクトを `-game -WardSeries -nullrhi -unattended -nosound` 付きで起動後、`py -3.10 Tools/AnalyzeSeries.py` で90試合の集計を生成します。`py -3.10 Tools/Benchmark.py` は Dist/Windows の配布版を6回起動して測定します。
+- エディターでプロジェクトを `-game -WardSeries -nullrhi -unattended -nosound` 付きで起動後、`py -3.10 Tools/AnalyzeSeries.py` で90試合の集計を生成します。`py -3.10 Tools/Benchmark.py <Ward.exeのパス>` は指定した配布版を6回起動して測定します。
 - 首の検査は逆回転による位置補償の数値シミュレーションです。陰影や実際のモデルの継ぎ目は別途確認が必要です。
 
 ## モーションデータ

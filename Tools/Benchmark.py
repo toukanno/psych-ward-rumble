@@ -2,7 +2,8 @@
 import csv,subprocess,statistics,tempfile,sys
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
-exe=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else root/'Dist/Windows/Ward.exe'
+if len(sys.argv)<2:raise SystemExit('Specify the UE 5.9 Ward.exe to benchmark')
+exe=Path(sys.argv[1]).resolve(strict=True)
 folder=Path(tempfile.mkdtemp(prefix='Frames-',dir=root/'Saved/Release'))
 summary=[]
 for i in range(3):
@@ -19,5 +20,5 @@ for i in range(3):
         item=[i+1,hair,len(rows),round(statistics.median(times),3),median,round(1000/statistics.mean(times),2),round(1000/statistics.mean(times[-3:]),2)]
         summary.append(item)
         print(item,flush=True)
-with (root/'Dist/Groom1080.csv').open('w',newline='',encoding='utf-8-sig') as f:
+with (root/'Dist/UE59-Groom1080.csv').open('w',newline='',encoding='utf-8-sig') as f:
     w=csv.writer(f);w.writerow(['Run','Hair','Frames','MedianFrameMs','MedianGPUMs','MeanFPS','Low1PctFPS']);w.writerows(summary)

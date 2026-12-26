@@ -1,4 +1,4 @@
-"""Unreal 5.8 local release pipeline. Only --cloud can contact Epic for auto-rigging."""
+"""Unreal 5.9 local release pipeline. Only --cloud can contact Epic for auto-rigging."""
 import argparse
 import datetime
 import hashlib
@@ -19,9 +19,9 @@ DIST = ROOT / 'Dist'
 DIST.mkdir(exist_ok=True)
 from EnginePath import find_engine
 import shutil
-UE = find_engine()
+UE = None
 REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice Elbows'.split())
-STATUS = DIST / 'ReleaseStatus.txt'
+STATUS = DIST / 'ReleaseStatus59.txt'
 LOGS = ROOT / 'Saved' / 'Release'
 LOGS.mkdir(parents=True, exist_ok=True)
 HEADS = [ROOT / 'Content' / 'Real' / f'WardCast{i}_Head.uasset' for i in range(6)]
@@ -69,15 +69,15 @@ def require_fresh(user):
     if (user/'Saved').exists():
         raise RuntimeError('以前の検証データが残っています。新しい出力先が必要です')
 
-def test(build, require_cloud):
+def test(build, require_cloud, rhi=None):
     exe = build / 'Windows' / 'Ward.exe'
     for f in (exe, exe.parent / 'FaceTrack.py', exe.parent / 'FaceCapture.cmd'):
         if not f.is_file():
             raise RuntimeError(f'Missing {f.name}')
-    user = build / 'Test'
+    user = build / ('Test' if not rhi else 'Test-'+rhi)
     require_fresh(user)
-    run('Test Windows build', [exe, '-unattended', '-RenderOffscreen', '-ResX=1280',
-        '-ResY=720', '-windowed', '-WardTest', '-NoSound', f'-UserDir={user}'], timeout=300)
+    run('Test-'+(rhi or 'default')+' Windows build', [exe, '-unattended', '-RenderOffscreen', '-ResX=1280',
+        '-ResY=720', '-windowed', '-WardTest', '-NoSound', f'-UserDir={user}']+(['-'+rhi] if rhi else []), timeout=300)
     saved = user / 'Saved'
     reports = []
     for i in range(6):
@@ -108,9 +108,14 @@ def preflight(cloud):
         raise RuntimeError('Epic Launcherで MetaHuman Creator Core Data を追加してください')
 
 def release(args):
+    global UE
+    status("UE 5.9 のインストール確認")
+    UE = find_engine()
+    version=json.loads((UE/'Build/Build.version').read_text(encoding='utf-8-sig'))
+    status(f"UE 5.9.{version['PatchVersion']}")
     status('事前確認')
     preflight(args.cloud and not all(h.is_file() for h in HEADS))
-    strict = args.cloud or args.verify_cloud
+    strict = args.cloud or args.verify_cloud or args.rebuild_cast
     if not args.verify_cloud and not args.test_local:
         run('Build Editor', ['cmd.exe', '/d', '/c', 'Build.cmd'])
         if args.cloud and not all(h.is_file() for h in HEADS):
@@ -131,14 +136,20 @@ def release(args):
              '-nullrhi', '-unattended', '-nosplash', '-nop4', '-stdout'])
         run('Resample expressions',[sys.executable,ROOT / 'Tools/Expressions.py'])
     run('CheckNeck geometry', [sys.executable, ROOT / 'Tools/CheckNeck.py'])
-    name = 'Ward03-MetaHuman' if strict else 'Ward03-Local'
+    name = 'Ward03-UE59-MetaHuman' if strict else 'Ward03-UE59-Local'
     stage = Path(tempfile.mkdtemp(prefix=name+'-', dir=LOGS))
     run('Package Shipping', ['cmd.exe','/d','/c','Package.cmd'], {'WARD_ARCHIVE': str(stage)})
-    verify_and_archive(stage, name, strict)
+    verify_and_archive(stage, name, strict, args.compare_rhi)
 
 
-def verify_and_archive(stage, name, strict):
+def verify_and_archive(stage, name, strict, compare_rhi=False):
     reports = test(stage, strict)
+    if compare_rhi:
+        for api in ['d3d11','d3d12']:
+            test(stage,strict,api)
+            target=stage/('Test-'+api)/'Saved/Screenshots/Windows'
+            for key in ['Ward1','Ward3','Ward6','Ward14','Ward42','Curtain']:
+                shutil.copyfile(target/(key+'.png'),DIST/f'UE59-{api}-{key}.png')
     status('Checking Windows archive')
     temp = stage / (name + '.zip')
     with zipfile.ZipFile(temp, 'w', zipfile.ZIP_DEFLATED, compresslevel=1) as z:
@@ -154,7 +165,14 @@ def verify_and_archive(stage, name, strict):
         for part in iter(lambda: source.read(1024*1024), b''):
             sha.update(part)
     report = stage / (name + '.json')
-    report.write_text(json.dumps({'sha256':sha.hexdigest(), 'rigs':reports,
+    git={}
+    try:
+        def revision(*args):
+            return subprocess.check_output(['git',*args],cwd=ROOT,stderr=subprocess.DEVNULL).decode().strip()
+        git={'commit':revision('rev-parse','HEAD'), 'modified':bool(revision('status','--porcelain'))}
+    except (OSError,subprocess.CalledProcessError):pass
+    report.write_text(json.dumps({'sha256':sha.hexdigest(),'source':git,'renderTests':['default','d3d11','d3d12'] if compare_rhi else ['default'],
+        'engine':json.loads((UE/'Build/Build.version').read_text(encoding='utf-8-sig')), 'rigs':reports,
         'cases':(stage/'Test/Saved/Cases.txt').read_text(encoding='utf-8-sig').splitlines(),
         'cloudRequired':strict,'finished':datetime.datetime.now().isoformat()}, indent=2))
     temp.replace(DIST / temp.name)
@@ -166,9 +184,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--cloud', action='store_true')
+    mode.add_argument('--rebuild-cast', action='store_true')
     mode.add_argument('--verify-cloud', action='store_true')
     mode.add_argument('--local', action='store_true')
     mode.add_argument('--test-local', action='store_true')
+    parser.add_argument('--compare-rhi',action='store_true')
     args = parser.parse_args()
     with (LOGS / 'build.lock').open('a+b') as lock:
         limit = time.monotonic() + 1800
