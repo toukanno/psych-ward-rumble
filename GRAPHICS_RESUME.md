@@ -1,0 +1,22 @@
+# グラフィック作業の再開・実画面検証
+
+基本方針：既存の Windows / UE 5.8 / DX11 ゲームを維持する。main には統合していない。
+
+## オフラインで確認できたもの
+- `py -3.10 -B Tools/TestGraphics.py`：プロファイル、首のデータ、オプションの互換性、ベンチマーク計算。
+- `py -3.10 -B Tools/TestVisualQA.py`：合成画像を用いた欠損・重複・白黒画面・解像度・比較レポートの検査。ゲーム画面ではない。
+- `py -3.10 -B Tools/TestRelease.py`：既存のリリース検査（模擬データ）。
+- `py -3.10 -B Tools/TestFaceTrack.py`：既存の顔入力経路（模擬デバイス）。
+
+## 実機側の順序
+1. `Build.cmd` で UE Editor をコンパイルし、欠けている生成物を作成する。
+2. `py -3.10 Tools/Release.py --local` で Shipping パッケージ、180枚の専用画像、通常のゲーム回帰を実行する。Epic のクラウド登録不要。
+3. `Saved/Release/Ward03-Local-*/VisualQA/manifest.json` と同じディレクトリの `Saved/Screenshots/Windows` を確認する。
+4. 各画像は portrait 00-05、制服 0-2、view 00-09（正面・左・背面・右・上・下・待機・歩行・走行・被弾）を網羅する。
+5. ピクセルの異常、首の継ぎ目、影、貫通、膝やゲームプレイを目視確認し、課題台帳の SOURCE/BASE/WAIT を更新する。
+6. 前回の比較元の Saved を保持し、次回の実行は新しいディレクトリに出力する。比較例：
+   `py -3.10 Tools/VisualQA.py Dist/Windows/Ward.exe Saved/QA-next --baseline Saved/QA-before/Saved`
+7. `py -3.10 Tools/Benchmark.py --resolution 1280x720 --resolution 1920x1080` にて実機性能を比較する。
+
+自動検査はファイルの欠損・サイズ・重複・画像内容の粗い異常、回帰テストの失敗を検出する。画質、人体の自然さ、60FPS達成は実際の画像と計測で判定する。自動検査だけで DONE にしない。
+未適用の項目、とくに追加モーション、屋外や別施設、特殊マテリアル、Groom・LOD・病棟ホラー演出は実機上で既存ゲーム体験を確認して順次対応する。

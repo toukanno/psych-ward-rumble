@@ -28,9 +28,10 @@ class Gates(unittest.TestCase):
         shots = self.saved / 'Screenshots/Windows'
         shots.mkdir(parents=True)
         self.image=Image.effect_noise((400,240),40).convert('RGB')
-        for n in (1, 3, 6, 15, 19, 42):
+        for n in (1,3,4,6,7,8,9,12,13,14,15,16,19,22,24,25,42):
             self.image.save(shots / f'Ward{n}.png')
-        self.image.save(shots/'Curtain.png')
+        for name in ('Curtain','Settings','Keys'):
+            self.image.save(shots/f'{name}.png')
         (self.saved/'Cases.txt').write_text(''.join(f'{k}=1\n' for k in Release.REQUIRED))
         for n in range(6):
             self.write(n, 1, .25)

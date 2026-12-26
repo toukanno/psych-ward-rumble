@@ -103,13 +103,39 @@ void AWardHUD::BuildBays()
         }
         Box(0, 0, 274, {238, 20, 78}, 0xe8e4d8);
         Box(0, -12, 251, {228, 6, 11}, Color);
-        Box(0, -18, 267, {98, 6, 19}, Snow, 1);
+        Box(0, -18, 267, {98, 6, 19}, Snow, .25f);
+        // Physical room number; attached to the divider so the overhead cutaway stays consistent.
+        auto Number = NewObject<UTextRenderComponent>(Dividers);
+        Number->SetupAttachment(Dividers->GetRootComponent());
+        Number->SetRelativeLocation(D + V(0, -S * 23, 260));
+        Number->SetRelativeRotation(R(0, S > 0 ? -90 : 90, 0));
+        Number->SetHorizontalAlignment(EHTA_Center);
+        Number->SetWorldSize(15);
+        Number->SetTextRenderColor(Pig(Ink).ToFColorSRGB());
+        Number->SetText(FText::AsNumber(301+i));
+        Number->RegisterComponent();
+        for (int J : {-1, 1})
+        {
+            Box(J * 108, -12, 230, {5, 6, 18}, Steel);
+            Box(J * 240, 302, 5, {6, 573, 10}, 0x858e85);
+        }
         // Bedside cabinet, slippers and folded linens.
         double X = D.X - 163, Y = D.Y + S * 496;
         // A matching bedside light, book stack and blanket make each bay easy to identify.
         const int Palette[]={0x4e9491,0xe59955,0x697dbc,0xd2ac53,0xaf6991,0x5b9074};
         int Accent=Palette[i];
         Part(Room,{D.X,S*1150.,94},{107,55,4},Accent);
+        // Bed linen seams and rounded pillow edges; visual-only details.
+        for (int k : {-1, 1})
+        {
+            Part(Room, {D.X + k * 51, S * 1150., 96}, {2, 53, 1}, 0xd2dcda);
+            Part(Room, {D.X + k * 38, S * 1255., 86}, {11, 43, 13}, Snow, 1);
+        }
+        Part(Room, {D.X, S * 1124., 96}, {98, 2, 1}, 0xd2dcda);
+        Box(242, 180, 200, {4, 45, 62}, 0xd6d7ce);
+        Box(239, 180, 212, {2, 35, 37}, Snow);
+        for (int k=0;k<4;++k)
+            Box(237,180,204+k*5,{1,26,1},0x8e9b97);
         for(int n=0;n<=i;n++)Part(Room,{X+16,Y,97.+n*3},{29,22,3},n%2?Snow:Accent);
         Part(Room,{X-18,Y,112},{4,4,40},Steel,2);
         Part(Room,{X-18,Y,132},{25,25,21},Accent,2,.32f);

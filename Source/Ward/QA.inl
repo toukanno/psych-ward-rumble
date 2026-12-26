@@ -130,5 +130,27 @@ void AWardHUD::RecordQA(){
         Bends&=Sides==3;
     }
     Check(TEXT("Elbows"),Bends);
+    bool KneeBends=true;
+    for(auto &Person:People)
+    {
+        int Sides=0;
+        for(int degrees=0;degrees<=100;degrees+=10)
+        {
+            for(int k=0;k<2;k++)Person.Knees[k]->SetRelativeRotation(R(degrees,0,0));
+            Person.SkinArms();
+            for(auto &Leg:Person.TrouserLegs)
+            {
+                Sides|=1<<Leg.Side;
+                for(int i=0;i<Leg.Rest.Num();i++)
+                {
+                    auto P=Leg.Current[i];
+                    KneeBends&=!P.ContainsNaN()&&FMath::Abs(V::Dist(P,Leg.Pivot)-V::Dist(Leg.Rest[i],Leg.Pivot))<.002;
+                    if(Leg.Weights[i]==1)KneeBends&=P.Equals(Leg.Pivot+R(degrees,0,0).RotateVector(Leg.Rest[i]-Leg.Pivot),.002);
+                }
+            }
+        }
+        KneeBends&=Sides==3;
+    }
+    Check(TEXT("Knees"),KneeBends);
     FFileHelper::SaveStringToFile(Result,*(FPaths::ProjectSavedDir()/TEXT("Cases.txt")));
 }

@@ -96,3 +96,12 @@ The data used in this project was obtained from mocap.cs.cmu.edu. The database w
 
 [CMU Graphics Lab Motion Capture Database](https://mocap.cs.cmu.edu/) の 07_01（歩行）、09_01（走行）、113_24（投球）を使用しています。[Bruce Hahne による BVH 変換版のミラー](https://github.com/una-dinosauria/cmu-mocap) から動作の一部を抽出し、ゲーム用に関節角と腕の向きへ変換したデータが Source/Ward/Locomotion.inl です。
 動作データを再生成するには 07_01.bvh、09_01.bvh、113_24.bvh を MotionSource に揃え、リポジトリのルートで `node Tools/Capture.cjs` を実行します。通常のビルドには不要です。
+
+
+## グラフィックQA（改善ブランチ）
+
+- `GRAPHICS_TASKS.md` に200項目の対応状態、`GRAPHICS_RESUME.md` に再開・実機検証手順を記録しています。
+- グラフィック設定には3段階の品質設定、演出軽減、昼間風/夜間/非常灯風の照明モードを追加しました。点滅は追加していません。
+- `Tools/VisualQA.py` は Shipping 版を起動して、6人物×3制服×10視点の180枚を撮影・検査します。撮影ファイルの検証と人による画像レビューは別です。
+- `py -3.10 Tools/Benchmark.py --resolution 1280x720 --resolution 1920x1080` で複数解像度の計測ができます。
+- このブランチはオフラインでソースとPythonの回帰テストを確認しました。UEのコンパイル、Shipping版の起動、新規撮影、実GPU計測はまだ確認していません。

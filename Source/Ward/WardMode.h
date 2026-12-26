@@ -4,6 +4,8 @@
 #include "GameFramework/HUD.h"
 #include "WardMode.generated.h"
 
+class UPointLightComponent;
+
 UCLASS()
 class AWardMode : public AGameModeBase
 {
@@ -28,7 +30,8 @@ struct FContender
     class UProceduralMeshComponent *Skin = nullptr;
     TArray<FVector> Neutral, Normal, BindPose;
     TArray<int32> BindIndices;
-    double FaceScale = 1;
+    TArray<float> NeckAnchor;
+    double FaceScale = 1, BodyScale = .145;
     TArray<FVector2D> FaceUV, CollarUV, Pores;
     TArray<FLinearColor> Complexion;
     TArray<int> EyeIndices;
@@ -44,8 +47,10 @@ struct FContender
         TArray<float> Weights;
         FVector Pivot;
         int Side = 0;
+        FQuat LastBend = FQuat::Identity;
+        bool HasBend = false;
     };
-    TArray<FArmSurface> Sleeves;
+    TArray<FArmSurface> Sleeves, TrouserLegs;
     void SkinArms();
     float SpawnAge = 100;
     bool SpecialHit = false;
@@ -100,7 +105,7 @@ class AWardHUD : public AHUD
     float Flash = 0;
     FString Callout;
     float HitClock = 0, LastAngle = 0;
-    int Cursor = 0, Options[15]{};
+    int Cursor = 0, Options[18]{};
     float CamPitch = 0, ManualHold = 0;
     bool Choosing = false, EditKeys = false;
     FKey Bound[10];
@@ -130,7 +135,11 @@ class AWardHUD : public AHUD
     UStaticMeshComponent *Part(AActor *A, FVector P, FVector Size, int Color, int Shape = 0, float Glow = 0,
                                USceneComponent *Parent = nullptr, FRotator Rot = FRotator::ZeroRotator);
     void Build();
-    void Make(int I, int Job);
+    void Make(int I, int Job, int PortraitOverride = -1);
+    void DrawVisualQA();
+    void ApplyLighting();
+    struct FWardLight { UPointLightComponent *Component; FLinearColor Color; float Intensity; };
+    TArray<FWardLight> WardLights;
     void BeginRound(int K);
     void Play(float Dt);
     void Damage(int I, int J, float D, FVector Dir);

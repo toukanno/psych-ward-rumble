@@ -4,7 +4,6 @@ import datetime
 import hashlib
 import json
 import math
-import msvcrt
 import os
 from pathlib import Path
 import subprocess
@@ -19,8 +18,8 @@ DIST = ROOT / 'Dist'
 DIST.mkdir(exist_ok=True)
 from EnginePath import find_engine
 import shutil
-UE = find_engine()
-REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice Elbows'.split())
+UE = None  # Resolve only when actually building; offline tests do not require UE.
+REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice Elbows Knees'.split())
 STATUS = DIST / 'ReleaseStatus.txt'
 LOGS = ROOT / 'Saved' / 'Release'
 LOGS.mkdir(parents=True, exist_ok=True)
@@ -90,10 +89,12 @@ def test(build, require_cloud):
                                     not 0 < float(stats['MorphCm']) < 10))):
             raise RuntimeError(f'Invalid rig {i}: {data}')
         reports.append(stats)
-    for t in ('Ward1', 'Ward3', 'Ward6', 'Ward15', 'Ward19', 'Ward42', 'Curtain'):
+    for t in (*[f'Ward{n}' for n in (1,3,4,6,7,8,9,12,13,14,15,16,19,22,24,25,42)], 'Curtain','Settings','Keys'):
         shot = saved / 'Screenshots' / 'Windows' / f'{t}.png'
         if not shot.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
             raise RuntimeError(f'Bad screenshot {t}')
+        with Image.open(shot) as decoded:
+            decoded.verify()
         if t in ('Ward1','Ward3','Ward6','Ward19','Ward42'):
             check_view(shot)
     cases=dict(pair.split('=') for pair in (saved/'Cases.txt').read_text(encoding='utf-8-sig').splitlines())
@@ -108,6 +109,8 @@ def preflight(cloud):
         raise RuntimeError('Epic Launcherで MetaHuman Creator Core Data を追加してください')
 
 def release(args):
+    global UE
+    UE = find_engine()
     status('事前確認')
     preflight(args.cloud and not all(h.is_file() for h in HEADS))
     strict = args.cloud or args.verify_cloud
@@ -134,6 +137,8 @@ def release(args):
     name = 'Ward03-MetaHuman' if strict else 'Ward03-Local'
     stage = Path(tempfile.mkdtemp(prefix=name+'-', dir=LOGS))
     run('Package Shipping', ['cmd.exe','/d','/c','Package.cmd'], {'WARD_ARCHIVE': str(stage)})
+    from VisualQA import capture
+    capture(stage/'Windows/Ward.exe',stage/'VisualQA')
     verify_and_archive(stage, name, strict)
 
 
@@ -156,13 +161,15 @@ def verify_and_archive(stage, name, strict):
     report = stage / (name + '.json')
     report.write_text(json.dumps({'sha256':sha.hexdigest(), 'rigs':reports,
         'cases':(stage/'Test/Saved/Cases.txt').read_text(encoding='utf-8-sig').splitlines(),
-        'cloudRequired':strict,'finished':datetime.datetime.now().isoformat()}, indent=2))
+        'cloudRequired':strict,'visualReviewRequired':True,
+        'visualQA':str(stage/'VisualQA/manifest.json'), 'finished':datetime.datetime.now().isoformat()}, indent=2))
     temp.replace(DIST / temp.name)
     report.replace(DIST / report.name)
     status(f'Passed: {name}.zip (6 rigs, game test, ZIP CRC). Build: {stage.name}')
 
 
 if __name__ == '__main__':
+    import msvcrt  # Actual Windows release only.
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--cloud', action='store_true')

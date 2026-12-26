@@ -6,12 +6,17 @@ if not defined UE exit /b 1
 call "%UE%\Build\BatchFiles\Build.bat" WardEditor Win64 Development -Project="%~dp0Ward.uproject" -WaitMutex -MaxParallelActions=4
 if errorlevel 1 exit /b 1
 set "WARD_REFRESH="
+if not exist "%~dp0Content\WardData\Head.bin" set "WARD_REFRESH=1"
+if not exist "%~dp0Content\WardData\Bind.bin" set "WARD_REFRESH=1"
+for %%i in (0 1 2 3 4 5 6 8 9) do if not exist "%~dp0Content\Real\Scan%%i.uasset" set "WARD_REFRESH=1"
 for %%i in (0 1 2 3 4 5) do if not exist "%~dp0Content\Real\M_WardFaceSeamV1_%%i.uasset" set "WARD_REFRESH=1"
 if defined WARD_REFRESH (
  "%UE%\Binaries\Win64\UnrealEditor-Cmd.exe" "%~dp0Ward.uproject" -run=pythonscript -script="%~dp0Tools\Surfaces.py" -nullrhi -unattended -nosplash -nop4 -stdout
  if errorlevel 1 exit /b 1
 )
 for %%i in (0 1 2 3 4 5) do if not exist "%~dp0Content\Real\M_WardFaceSeamV1_%%i.uasset" exit /b 1
+if not exist "%~dp0Content\WardData\Head.bin" exit /b 1
+if not exist "%~dp0Content\WardData\Bind.bin" exit /b 1
 if not exist "%~dp0Content\Real\MisakiBob.uasset" (
  "%UE%\Binaries\Win64\UnrealEditor-Cmd.exe" "%~dp0Ward.uproject" -run=pythonscript -script="%~dp0Tools\BakeFaces.py" -nullrhi -unattended -nosplash -nop4 -stdout
  if errorlevel 1 exit /b 1
