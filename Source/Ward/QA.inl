@@ -42,6 +42,68 @@ void AWardHUD::RecordQA(){
         Rooms&=Bay(Constrain(Side-V(0,Sign*100,0),Side+V(0,Sign*200,0)))==-1;
     }
     Check(TEXT("DoorBoundary"),Rooms);
+    auto Travel=[](V Pos,V Goal){
+        for(int Tick=0;Tick<540;Tick++){
+            if(V::Dist2D(Pos,Goal)<18)return true;
+            V Direction=RightLane(Pos,(ViaDoor(Pos,Goal)-Pos).GetSafeNormal());
+            Pos=Constrain(Pos,Pos+Direction.GetClampedToMaxSize(1)*8.66);
+            if(WallHit(Pos,29))return false;
+        }
+        return false;
+    };
+    bool ReturnTrip=true,Adjacent=true,BehindBed=true,Redirect=true;
+    for(int k=0;k<6;k++){
+        const auto Inside=[](int Id){auto D=Door(Id);return D+V(0,FMath::Sign(D.Y)*206,0);};
+        V Start=Inside(k);
+        ReturnTrip &= Travel(Start,V::ZeroVector) && Travel(V::ZeroVector,Start);
+        BehindBed &= Travel(V(Start.X+142,FMath::Sign(Start.Y)*1230,0),V::ZeroVector);
+        for(int j=0;j<6;j++)if(j!=k){
+            Adjacent &= Travel(Start,Inside(j));
+            Redirect &= Travel(Door(k)-V(0,FMath::Sign(Start.Y)*12,0),Inside(j));
+        }
+    }
+    Check(TEXT("RoundTrips"),ReturnTrip);
+    Check(TEXT("RoomTransfer"),Adjacent);
+    Check(TEXT("BehindBed"),BehindBed);
+    Check(TEXT("RetargetRoom"),Redirect);
+    bool Bed=true,Locker=true,Window=true,DoorGap=true,Slide=true,Seat=true;
+    for(int k=0;k<6;++k){
+        V EntryPoint=Door(k);
+        double Sy=FMath::Sign(EntryPoint.Y);
+        for(double Dx:{-1.,1.})for(double Dy:{-1.,1.}){
+            auto At=[&](double X,double Y){return V(EntryPoint.X+X,Sy*Y,0);};
+            Bed &= WallHit(At(Dx*57.,1185+Dy*110),0) && !WallHit(At(Dx*58.,1185+Dy*110),0);
+            Locker &= WallHit(At(-163+Dx*46,1226+Dy*32),0) && !WallHit(At(-163+Dx*47,1226+Dy*32),0);
+            DoorGap &= !WallHit(At(Dx*77,730+Dy*12),29) && WallHit(At(Dx*78,730+Dy*12),29);
+            V Stop=Constrain(At(Dx*145,600),At(Dx*192,810));
+            Slide &= FMath::Abs(Stop.Y)<=688.01 && FMath::Abs(Stop.X)>190;
+            Window &= FMath::Abs(Constrain(At(154,950),At(154,1690)).Y)<=1280;
+            Seat &= Constrain(At(0,460),V(920,Sy*680,0)).X<=708.;
+        }
+    }
+    Check(TEXT("BedCorners"),Bed);
+    Check(TEXT("LockerCorners"),Locker);
+    Check(TEXT("DoorGap"),DoorGap);
+    Check(TEXT("WallSlide"),Slide);
+    Check(TEXT("WindowLimit"),Window);
+    Check(TEXT("SeatLimit"),Seat);
+    bool AllySafe=true;
+    for(int k=0;k<6;k++){
+        V D=Door(k),Shift(0,FMath::Sign(D.Y)*9,0);
+        AllySafe &= Bay(SeparateFighter(D+Shift,Shift*-3,true))==k && Bay(SeparateFighter(D+Shift,Shift*-3,false))==-1;
+    }
+    Check(TEXT("FriendlyPush"),AllySafe);
+    Check(TEXT("AimFade"),AimOpacity(1280)==1. && AimOpacity(1281)<.5 && AimOpacity(1281)>0);
+    Check(TEXT("PillowRadius"),PillowHit==68.);
+    Fresh(0);
+    People[0].P=V(155,600,0);
+    People[3].P=V(155,829,0);
+    Shots.Add({Root(),V(155,655,114),V(0,4000,0),0,0});
+    Play(.045f);
+    Check(TEXT("ThinWall"),Shots.IsEmpty()&&People[3].HP==100);
+    Check(TEXT("WallImpact"),WallFlash>0 && FMath::Abs(LastWallImpact.Y-703.)<1.);
+    Fresh(0);
+    Check(TEXT("ImpactReset"),WallFlash==0);
     Fresh(1);
     CallState=2; CallBay=4; CallTime=1;Couple[0]=4;Couple[1]=5;Responder=0;
     People[0].P=Door(4)-V(0,100,0);Points[1]=6;
@@ -239,6 +301,40 @@ void AWardHUD::RecordQA(){
         }
     }
     Check(TEXT("CorrectiveDelta"),MorphOK);
+    bool NeckOK=true;
+    FString Seam=TEXT("Style,Motion,UniqueRim,PeakGapCm,Frame,NormalError\n");
+    const R Poses[]={R(0,60,0),R(28,0,0),R(-34,0,0),R(6,8,5),R(18,42,15),R(-25,17,9),R(34,10,25)};
+    const TCHAR* Motions[]={TEXT("turn"),TEXT("lookUp"),TEXT("nod"),TEXT("run"),TEXT("throw"),TEXT("cart"),TEXT("hurt")};
+    for(int Slot=0;Slot<6;Slot++){
+        auto& Person=People[Slot];
+        if(!Person.Skin){NeckOK=false;continue;}
+        TSet<int32> UniqueRim;
+        for(int Id:Person.RimVertices)UniqueRim.Add(Person.BindIndices[Id]);
+        NeckOK &= UniqueRim.Num()==50;
+        for(int Action=0;Action<7;Action++){
+            double Peak=-1.,WorstNormal=0.;
+            int WorstFrame=0;
+            for(int Sample=0;Sample<=10;Sample++){
+                const R Probe=Poses[Action]*FMath::Cos(PI*Sample/10.);
+                Person.LastFace=Time-1;
+                AnimateFace(Slot,&Probe);
+                const auto* Section=Person.Skin->GetProcMeshSection(0);
+                if(!Section){NeckOK=false;break;}
+                const FQuat Rotation=Person.Head->GetRelativeRotation().Quaternion();
+                for(int Id:Person.RimVertices){
+                    const auto& Vertex=Section->ProcVertexBuffer[Id];
+                    const double Gap=V::Dist(Rotation.RotateVector(Vertex.Position),Person.Neutral[Id]);
+                    const double NormalDelta=V::Dist(Rotation.RotateVector(Vertex.Normal),Person.Normal[Id]);
+                    NeckOK &= Gap<.001 && NormalDelta<.001;
+                    if(Gap>Peak){Peak=Gap;WorstFrame=Sample;}
+                    WorstNormal=FMath::Max(WorstNormal,NormalDelta);
+                }
+            }
+            Seam+=FString::Printf(TEXT("%d,%s,%d,%.9f,%d,%.9f\n"),Person.Portrait,Motions[Action],UniqueRim.Num(),Peak,WorstFrame,WorstNormal);
+        }
+    }
+    Check(TEXT("NeckRim"),NeckOK);
+    FFileHelper::SaveStringToFile(Seam,*(FPaths::ProjectSavedDir()/TEXT("NeckRim.csv")));
     FFileHelper::SaveStringToFile(Measurements,*(FPaths::ProjectSavedDir()/TEXT("ExpressionDelta.csv")));
     FFileHelper::SaveStringToFile(Result,*(FPaths::ProjectSavedDir()/TEXT("Cases.txt")));
 }

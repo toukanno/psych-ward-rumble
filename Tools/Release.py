@@ -21,7 +21,7 @@ DIST.mkdir(exist_ok=True)
 from EnginePath import find_engine
 import shutil
 UE = None
-REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice Elbows KOBodyWall CameraHide CameraRecover CorrectiveDelta MatchLabel FinalRespawn SafeLane AimStable AimReplace AimShield ExcludePrivate AllyShot ShotDistance SlowClock'.split())
+REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice Elbows KOBodyWall CameraHide CameraRecover CorrectiveDelta MatchLabel FinalRespawn SafeLane AimStable AimReplace AimShield ExcludePrivate AllyShot ShotDistance SlowClock BedCorners LockerCorners DoorGap WallSlide WindowLimit SeatLimit NeckRim FriendlyPush AimFade PillowRadius ThinWall WallImpact ImpactReset RoundTrips RoomTransfer BehindBed RetargetRoom'.split())
 STATUS = DIST / 'ReleaseStatus59.txt'
 LOGS = ROOT / 'Saved' / 'Release'
 LOGS.mkdir(parents=True, exist_ok=True)
@@ -102,6 +102,17 @@ def test(build, require_cloud, rhi=None):
         if t in ('Ward1','Ward3','Ward6','Ward19','Ward42'):
             check_view(shot)
     if require_cloud:
+        motions=('turn','lookUp','nod','run','throw','cart','hurt')
+        missing={(str(i),m) for i in range(6) for m in motions}
+        with (saved/'NeckRim.csv').open(encoding='utf-8-sig',newline='') as f:
+            for row in csv.DictReader(f):
+                key=(row['Style'],row['Motion'])
+                if (key not in missing or int(row['UniqueRim'])!=50 or not 0<=int(row['Frame'])<=10 or
+                        not 0<=float(row['PeakGapCm'])<.001 or not 0<=float(row['NormalError'])<.001):
+                    raise RuntimeError(f'Invalid neck sample {row}')
+                missing.remove(key)
+        if missing:
+            raise RuntimeError(f'Missing neck motions {missing}')
         expected={(str(i), name) for i in range(6) for name in ('Smile','Jaw')}
         with (saved/'ExpressionDelta.csv').open(encoding='utf-8-sig',newline='') as f:
             for row in csv.DictReader(f):

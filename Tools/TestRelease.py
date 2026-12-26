@@ -36,9 +36,21 @@ class Gates(unittest.TestCase):
         for n in range(6):
             self.write(n, 1, .25)
 
+        self.rim=self.saved/'NeckRim.csv'
+        self.rim.write_text('Style,Motion,UniqueRim,PeakGapCm,Frame,NormalError\n'+
+            ''.join(f'{n},{motion},50,0,3,0\n' for n in range(6)
+                    for motion in ('turn','lookUp','nod','run','throw','cart','hurt')))
         self.delta=self.saved/'ExpressionDelta.csv'
         self.delta.write_text('Style,Expression,ChangedVertices,PeakDeltaCm\n'+
             ''.join(f'{n},{name},123,0.25\n' for n in range(6) for name in ('Smile','Jaw')))
+
+    @patch.object(Release,'run')
+    def test_neck(self,runner):
+        valid=self.rim.read_text()
+        for bad in ('','0,turn,50,0,3,0\n','5,hurt,49,0,3,0\n','5,hurt,50,nan,3,0\n','5,hurt,50,0,3,.1\n'):
+            self.rim.write_text(valid.replace('5,hurt,50,0,3,0\n',bad))
+            with self.assertRaises(RuntimeError):
+                Release.test(self.root,True)
 
     @patch.object(Release,'run')
     def test_expression_delta(self,runner):

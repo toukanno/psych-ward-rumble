@@ -163,7 +163,12 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                 double Up = !Section && Y < 78 ? (78 - Y) / 47. : 0.;
                 Surface.Normals.Add(V(C, S * Depth / FMath::Max(1., Width), Up).GetSafeNormal());
                 double Edge = FMath::Min(6., (H - L) * .32);
-                Surface.UV.Add({((H + L) * .5 + (Back ? S : -S) * ((H - L) * .5 - Edge)) / 1254., (Y + .5) / 1254.});
+                // Share the head rim sample, then return to the uniform at
+                // the next body ring without spanning the atlas gutter.
+                if (!Section && Lo==200 && Y==200 && !Back)
+                    Surface.UV.Add({((Row[3]+Row[4])*.5-S*(Row[4]-Row[3])*.24)/1254.,200.5/1254.});
+                else
+                    Surface.UV.Add({((H + L) * .5 + (Back ? S : -S) * ((H - L) * .5 - Edge)) / 1254., (Y + .5) / 1254.});
             }
             Surface.Row(Cols + 1);
         }
@@ -569,8 +574,10 @@ bool FitFace(FContender &F, double Scale)
         if (Triangle.X >= 8243)
             continue;
         bool Globe = Triangle.X >= 7799;
-        bool Back =
-            Source.Positions[Triangle.X].Y + Source.Positions[Triangle.Y].Y + Source.Positions[Triangle.Z].Y < 6.;
+        const V Midpoint=(Source.Positions[Triangle.X]+Source.Positions[Triangle.Y]+Source.Positions[Triangle.Z])/3.;
+        const double TempleBand=FMath::SmoothStep(4.6,6.,FMath::Abs(Midpoint.X))*
+            FMath::SmoothStep(150.,153.,Midpoint.Z)*(1.-FMath::SmoothStep(159.,162.,Midpoint.Z));
+        const bool Back=Midpoint.Y<2.+2.7*TempleBand;
         for (int N : {Triangle.X, Triangle.Z, Triangle.Y})
         {
             if (Globe)
@@ -595,6 +602,7 @@ bool FitFace(FContender &F, double Scale)
                 F.CollarUV.Add({0, 0});
                 F.Pores.Add({0, 0});
                 F.Complexion.Add(FLinearColor::White);
+                F.NeckWeight.Add(0);
                 int J = F.EyeIndices.Add(Index);
                 EyeTris.Add(J);
                 EyeSeen.Add(N, J);
@@ -638,7 +646,7 @@ bool FitFace(FContender &F, double Scale)
             }
             double C = FMath::Cos(A), S = FMath::Sin(A);
             // Keep both sides of each triangle inside the same photograph.
-            double L = Collar[Back ? 5 : 3], H = Collar[Back ? 6 : 4];
+            double L = Collar[3], H = Collar[4];
             double Mix = Locked ? 1. : 1. - FMath::SmoothStep(147.7, 151.4, Z);
             Mix *= Locked ? 1. : 1. - FMath::SmoothStep(5.8, 9.8, Q.Y);
             double Shade = 1. - FMath::SmoothStep(190., 232., 200.);
@@ -647,10 +655,20 @@ bool FitFace(FContender &F, double Scale)
                                             : ID == 4 ? .2
                                                       : .10) *
                                                FMath::Max(Shade, 1. - FMath::SmoothStep(.35, .91, FMath::Abs(S))));
-            double SampleWidth = (H - L) * .5 - 6.;
-            F.CollarUV.Add(
-                {((H + L) * .5 + (Back ? S : -S) * SampleWidth * FMath::Lerp(.5, 1., double(Locked))) / 1254.,
-                 200.5 / 1254.});
+            // Neck compensation must be independent of albedo blending.
+            F.NeckWeight.Add(Mix);
+            if (Locked) F.RimVertices.Add(F.Neutral.Num());
+            // UV1 stays on one continuous skin strip. Never interpolate across
+            // the empty background separating the two source photographs.
+            const double Patch=Locked?0.:FMath::SmoothStep(4.2,6.,FMath::Abs(Side))*
+                FMath::SmoothStep(2.6,4.35,Q.Y)*(1.-FMath::SmoothStep(5.4,8.8,Q.Y))*
+                FMath::SmoothStep(148.,152.,Z)*(1.-FMath::SmoothStep(159.,162.,Z));
+            const double SampleWidth=(H-L)*.24;
+            F.CollarUV.Add({((H+L)*.5-S*SampleWidth)/1254.,200.5/1254.});
+            Mix=FMath::Max(Mix,Patch);
+            if (ID==2 && !Locked)
+                Mix=FMath::Max(Mix,(1.-FMath::SmoothStep(151.8,154.4,Z))*(1.-FMath::SmoothStep(2.,5.,Q.Y)));
+            Gain=FMath::Lerp(Gain,ID==2?.83:.66,Patch);
             if (!Locked)
             {
                 double Taper = (1. - FMath::SmoothStep(147., 151.3, Z)) * (1. - FMath::SmoothStep(5.2, 8., Q.Y));
@@ -658,7 +676,13 @@ bool FitFace(FContender &F, double Scale)
                 P.X = FMath::Lerp(P.X, 4.1 * C - .96, Taper);
             }
             F.Pores.Add({.5 + Side * .055, (Z - 145.) * .043});
-            F.Complexion.Add(FLinearColor(Gain, Gain * .95, Gain * .96, Mix));
+            // Let the actual helix and concha cast their own highlights instead
+            // of stretching the photographed ear across adjacent triangles.
+            const double Ear=FMath::SmoothStep(6.35,7.35,FMath::Abs(Side))*
+                FMath::SmoothStep(153.,155.3,Z)*(1.-FMath::SmoothStep(160.5,162.4,Z))*
+                (1.-FMath::SmoothStep(3.7,5.6,Q.Y))*FMath::SmoothStep(-2.,-.2,Q.Y);
+            Gain=FMath::Lerp(Gain,.49+.47*FMath::SmoothStep(7.,9.,FMath::Abs(Side)),Ear);
+            F.Complexion.Add(FLinearColor(Gain, Gain*(.95-.18*Ear), Gain*(.96-.19*Ear), FMath::Max(Mix,Ear)));
             P *= Scale / .145;
             const int *Row = Portraits[ID][FMath::Clamp(FMath::RoundToInt((171.8 - Z) * 5.), 0, 129)];
             double Left = Row[Back ? 3 : 1], Right = Row[Back ? 4 : 2];
@@ -680,7 +704,7 @@ bool FitFace(FContender &F, double Scale)
             // Use depth on the sides of the face instead of stretching one column over the ear.
             double Temple = FMath::SmoothStep(5.1, 7.15, FMath::Abs(Side)) * FMath::SmoothStep(148., 154., Z) *
                             (1. - FMath::SmoothStep(161., 165., Z));
-            double Arc = FMath::Clamp((Back ? Q.Y + 6.8 : 10.8 - Q.Y) / (Back ? 9. : 8.8), 0., 1.);
+            double Arc = FMath::Clamp((Back ? Q.Y + 6.8 : 10.8 - Q.Y) / (Back ? 11.55 : 8.8), 0., 1.);
             double Profile = Center + (Back ? 1. : -1.) * FMath::Sign(Side) * (Right - Left) * (.30 + .174 * Arc);
             U = FMath::Lerp(U, Profile, Temple);
             F.BindPose.Add(Q);
@@ -699,6 +723,27 @@ bool FitFace(FContender &F, double Scale)
             double Lip =
                 Face * FMath::Exp(-FMath::Square((Z - 153.5) / 1.15) - FMath::Square((FMath::Abs(Side) - 2.1) / 1.6));
             F.Muscles.Add(FVector4f(Eye, Brow, Lip, Z));
+        }
+    }
+    TMap<int,V> EarNormals;
+    for (int J=0;J<Indices.Num();J+=3){
+        const V A=F.Neutral[Indices[J]],B=F.Neutral[Indices[J+1]],C=F.Neutral[Indices[J+2]];
+        V Tri=V::CrossProduct(C-A,B-A);
+        for(int K=0;K<3;K++){
+            int Id=Indices[J+K];
+            if (FMath::Abs(F.BindPose[Id].X)>6.5)
+                EarNormals.FindOrAdd(F.BindIndices[Id],V::ZeroVector)+=Tri;
+        }
+    }
+    for(int J=0;J<F.Normal.Num();J++){
+        V Q=F.BindPose[J];
+        if (const V* Local=EarNormals.Find(F.BindIndices[J])){
+            double Strength=.78*FMath::SmoothStep(6.65,7.65,FMath::Abs(Q.X))*
+                FMath::SmoothStep(153.,155.,Q.Z)*(1.-FMath::SmoothStep(160.,162.,Q.Z))*
+                (1.-FMath::SmoothStep(3.8,5.5,Q.Y));
+            V N=Local->GetSafeNormal();
+            if(V::DotProduct(N,F.Normal[J])<0)N=-N;
+            F.Normal[J]=FMath::Lerp(F.Normal[J],N,Strength).GetSafeNormal();
         }
     }
     F.Skin->CreateMeshSection_LinearColor(0, F.Neutral, Indices, F.Normal, F.FaceUV, F.CollarUV, F.Pores, {},
@@ -781,7 +826,7 @@ void ApplyMotion(FContender &F, int I, double Speed, float Dt, V Aim)
                                         R(0, Aim.Rotation().Yaw + Channel(10) * .6, Channel(9) * .16));
 }
 } // namespace
-void AWardHUD::AnimateFace(int I)
+void AWardHUD::AnimateFace(int I, const FRotator* Probe)
 {
     auto &F = People[I];
     if (!F.Skin || F.Wait > 0 || Mode == 3 || Time - F.LastFace < .033f)
@@ -796,7 +841,7 @@ void AWardHUD::AnimateFace(int I)
     double Squint = FMath::Max(Blink, Hurt);
     double Jaw = .08 + Exhale * .14 + Exert * .42 + Hurt * .72;
     double Smile = Mode == 2 ? (Points[F.Side] > Points[1 - F.Side] ? 1. : -.6) : .32 * FMath::Sin(Phase * 1.7) - Hurt;
-    F.Head->SetRelativeRotation(R(1.1 * FMath::Sin(Phase * 2) + Hurt * 9, 4 * FMath::Sin(Phase * 1.05),
+    F.Head->SetRelativeRotation(Probe ? *Probe : R(1.1 * FMath::Sin(Phase * 2) + Hurt * 9, 4 * FMath::Sin(Phase * 1.05),
                                   1.4 * FMath::Cos(Phase * 1.26) + Hurt * 5));
     TArray<V> Pose = F.Neutral;
     TArray<FVector2D> UV = F.FaceUV;
@@ -833,7 +878,7 @@ void AWardHUD::AnimateFace(int I)
     TArray<V> Normals = F.Normal;
     for (int N = 0; N < Pose.Num(); N++)
     {
-        double Mix = F.Complexion[N].A;
+        double Mix = F.NeckWeight[N];
         if (Mix <= 0)
             continue;
         Pose[N] = FMath::Lerp(Pose[N], Undo.RotateVector(F.Neutral[N]), Mix);
@@ -969,6 +1014,7 @@ void AWardHUD::BeginRound(int K)
     ArmLength = 1;
     ShoulderView = Options[12] != 0;
     CamPitch = ManualHold = 0;
+    WallFlash=0;
     HitClock = 0;
     Flash = 0;
     Mode = 1;
@@ -1031,6 +1077,10 @@ const TCHAR* WardOutcome(int Ours,int Theirs)
     return Ours==Theirs?TEXT("引き分け"):Ours>Theirs?TEXT("勝利！"):TEXT("敗北");
 }
 constexpr double ThrowRange=1280.;
+constexpr double PillowWidth=61.;
+constexpr double BodyRadius=37.5;
+constexpr double PillowHit=BodyRadius+PillowWidth*.5;
+double AimOpacity(double Distance){return Distance>ThrowRange?.26:1.;}
 }
 void AWardHUD::AdvanceMatch(float Elapsed)
 {
@@ -1047,6 +1097,7 @@ void AWardHUD::Play(float Dt)
 {
     if (Mode != 1)
         return;
+    WallFlash=FMath::Max(0.f,WallFlash-Dt);
     HitClock -= Dt;
     Flash -= Dt;
     UpdateCall(Dt);
@@ -1148,7 +1199,7 @@ void AWardHUD::Play(float Dt)
                 }
             }
             if (K != I && Dist < 103 && Q.Wait <= 0)
-                F.P += (F.P - Q.P).GetSafeNormal() * (103 - Dist) * .38f;
+                F.P = SeparateFighter(F.P,(F.P - Q.P).GetSafeNormal() * (103 - Dist) * .38f,F.Side==Q.Side);
         }
         F.Target = J;
         bool Clear = J >= 0 && D<=ThrowRange && Sight(F.P, People[J].P);
@@ -1216,7 +1267,7 @@ void AWardHUD::Play(float Dt)
             auto A = Root();
             if (!F.Job)
             {
-                Part(A, {0, 0, 0}, {42, 61, 21}, 0xf5eee3, 1);
+                Part(A, {0, 0, 0}, {42, PillowWidth, 21}, 0xf5eee3, 1);
                 Part(A, {0, 0, 0}, {33, 49, 10}, 0xe1e1dc);
                 for (int U : {-1, 1})
                     for (int H : {-1, 1})
@@ -1357,7 +1408,18 @@ void AWardHUD::Play(float Dt)
         else
         {
             S.Distance+=S.V.Size()*Dt;
-            if (S.Distance>ThrowRange || !Sight(S.P - S.V * Dt, S.P) || (S.Age <= Dt && !Sight(People[S.Owner].P, S.P)))
+            V ArcStart=S.Age<=Dt?People[S.Owner].P+V(0,0,114):S.P-S.V*Dt;
+            const bool Blocked=!Sight(ArcStart,S.P);
+            if(Blocked){
+                V Lo=ArcStart,Hi=S.P;
+                for(int Step=0;Step<9;Step++){
+                    const V Mid=(Lo+Hi)*.5;
+                    if(Sight(ArcStart,Mid))Lo=Mid;else Hi=Mid;
+                }
+                LastWallImpact=Lo;
+                WallFlash=.22f;
+            }
+            if (S.Distance>ThrowRange || Blocked)
             {
                 S.Body->Destroy();
                 Shots.RemoveAtSwap(N);
@@ -1368,7 +1430,7 @@ void AWardHUD::Play(float Dt)
                 if (!Private(K) && People[K].Side != People[S.Owner].Side && People[K].Wait <= 0 &&
                     Sight(S.P, People[K].P) &&
                     FMath::PointDistToSegment(People[K].P + V(0, 0, 114), S.P - S.V * Dt, S.P) <
-                        (People[S.Owner].Job ? 51. : 68.))
+                        (People[S.Owner].Job ? 51. : PillowHit))
                 {
                     Damage(S.Owner, K, People[S.Owner].Job ? 11 : 14, S.V.GetSafeNormal());
                     Gone = true;
@@ -1491,6 +1553,24 @@ void AWardHUD::Show()
     };
     if (Mode == 1)
     {
+        if(WallFlash>0){
+            const double Reach=40.-WallFlash*125.;
+            for(int Sign:{-1,1}){
+                V Axis(Reach,Reach*Sign,Reach);
+                Line3(LastWallImpact-Axis,LastWallImpact+Axis,Amber,3);
+            }
+        }
+        if(User.Target>=0 && User.Wait<=0 && !Private(User.Target)){
+            const auto& Opponent=People[User.Target];
+            const double Range=V::Dist2D(Opponent.P,User.P);
+            if(Opponent.Wait<=0 && Sight(User.P,Opponent.P)){
+                auto Point=Project(Opponent.P+V(0,0,194));
+                auto Color=Pig(Amber);
+                Color.A=AimOpacity(Range);
+                if(Point.Z>0)for(int Sign:{-1,1})
+                    DrawLine(Point.X+Sign*10*U,Point.Y-7*U,Point.X,Point.Y,Color,2*U);
+            }
+        }
         for(auto& Fighter:People)
             if(Fighter.Wait<=0 && Fighter.Safe>0 && Fighter.Safe<=.6f)
                 Circle(Fighter.P,50.+Fighter.Safe*32.,Amber);
@@ -1721,8 +1801,23 @@ void AWardHUD::DrawHUD()
             Ceiling->SetActorHiddenInGame(true);
         }
         int Stage=Frame/32;
-        if(Stage>6){PlayerOwner->ConsoleCommand(TEXT("quit"));return;}
+        if(Stage>9){PlayerOwner->ConsoleCommand(TEXT("quit"));return;}
         Time+=1.f/30;
+        if(Stage>=7){
+            if(Frame==224){
+                BeginRound(0);
+                NextCall=-1;
+                for(auto& P:People){P.Power=6;P.Fire=10;}
+                for(int K=0;K<3;K++)Damage(3,K,120,V(0,-1,0));
+                Cam->GetCameraComponent()->SetFieldOfView(89);
+            }
+            Play(.05f);
+            Cam->SetActorLocationAndRotation(V(-494,-410,944),R(-62,0,0));
+            Show();
+            if(Frame%32==10)FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Inspection%d.png"),Stage),true,false);
+            Frame++;
+            return;
+        }
         for(int i=0;i<6;i++){
             auto &Person=People[i];
             const bool Visible= i==0 || i==(Stage==4?3:1);
@@ -1730,8 +1825,8 @@ void AWardHUD::DrawHUD()
             if(!Visible)continue;
             const double Yaw=Stage==0?90.:Stage==1?135.:Stage==2?225.:Stage==3?-90.:Stage==4?0.:180.;
             Person.Body->SetActorLocationAndRotation(V(460,i?-27:27,Stage<5?(i==1?-14:0):0),R(0,Yaw,0));
-            AnimateFace(i);
-            Person.Head->SetRelativeRotation(R::ZeroRotator);
+            const R Still=R::ZeroRotator;
+            AnimateFace(i,&Still);
             for(int k=0;k<2;k++)Person.Elbows[k]->SetRelativeRotation(R(Stage==6?120.:0.,0,0));
             Person.SkinArms();
         }

@@ -22,9 +22,14 @@ V ViaDoor(V P, V Goal)
         V Exit = Door(A);
         if (FMath::Abs(P.X - Exit.X) > 54 && FMath::Abs(P.Y) > 920)
             return V(P.X, FMath::Sign(P.Y) * 900, 0);
+        if(FMath::Abs(P.X-Exit.X)>74)
+            return Exit+V(0,FMath::Sign(Exit.Y)*116,0);
         return Exit - V(0, FMath::Sign(Exit.Y) * 120, 0);
     }
     V Entry = Door(B);
+    // Clear the jamb before turning towards another door in the same corridor.
+    if(FMath::Abs(P.Y)>664 && FMath::Abs(P.X-Entry.X)>160)
+        return V(P.X,FMath::Sign(P.Y)*608,0);
     if (FMath::Abs(P.X - Entry.X) > 65)
         return Entry - V(0, FMath::Sign(Entry.Y) * 120, 0);
     return Entry + V(0, FMath::Sign(Entry.Y) * 148, 0);
@@ -39,15 +44,23 @@ bool WallHit(V P, double Margin)
 {
     double Local=P.X-530*FMath::Clamp(FMath::RoundToInt(P.X/530.),-1,1); double X=FMath::Abs(Local);
     double Y = FMath::Abs(P.Y);
-    return (FMath::Abs(Y - Threshold) < Margin + 11 && X > 110 - Margin) ||
-           (Y > Threshold - Margin && X > 255 - Margin) || (Y > 1072 - Margin && X < 59 + Margin) ||
-        (FMath::Abs(Y-1226)<33+Margin && FMath::Abs(Local+163)<45+Margin) ||
-        (Y>870 && FMath::Abs(Local-85)<6+Margin && FMath::Abs(Y-1185)<8+Margin);
+    return (FMath::Abs(Y - Threshold) < Margin + 13 && X > 106.5 - Margin) ||
+           (Y > Threshold - Margin && X > 255 - Margin) || (FMath::Abs(Y-1185.) < 110.5 + Margin && X < 57.5 + Margin) ||
+        (FMath::Abs(Y-1226)<33+Margin && FMath::Abs(Local+163)<46.5+Margin) ||
+        (Y>870 && FMath::Abs(Local-85)<6+Margin && FMath::Abs(Y-1185)<32+Margin);
 }
 bool Sight(V A,V B,double Width=14){
     int Steps=FMath::Max(1,FMath::CeilToInt(V::Dist2D(A,B)/12.));
     for(int j=1;j<=Steps;++j)if(WallHit(FMath::Lerp(A,B,double(j)/Steps),Width))return false;
     return true;
+}
+V Constrain(V Start,V End);
+V SeparateFighter(V Start,V Push,bool Ally){
+    V Goal=Start+Push;
+    const int From=Bay(Start);
+    if(Ally && From>=0 && Bay(Goal)!=From)
+        Goal.Y=FMath::Sign(Start.Y)*(Threshold+1.);
+    return Constrain(Start,Goal);
 }
 V SpawnLane(int Slot,bool Staff){
     constexpr double Lanes[]={0.,-422.,422.};

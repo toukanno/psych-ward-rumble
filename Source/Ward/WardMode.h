@@ -31,6 +31,8 @@ struct FContender
     double FaceScale = 1;
     TArray<FVector2D> FaceUV, CollarUV, Pores;
     TArray<FLinearColor> Complexion;
+    TArray<float> NeckWeight;
+    TArray<int32> RimVertices;
     TArray<int> EyeIndices;
     TArray<FVector> EyeNormals, EyeCenters;
     TArray<FVector2D> IrisUV, WhiteUV;
@@ -82,6 +84,8 @@ class AWardHUD : public AHUD
     FContender People[6];
     TSharedPtr<struct FWardRig> Rigs[6];
     TArray<FPropShot> Shots;
+    FVector LastWallImpact=FVector::ZeroVector;
+    float WallFlash=0;
     bool Lineup = false;
     int Lead = 0;
     AActor *Dividers = nullptr, *Curtain = nullptr;
@@ -93,7 +97,7 @@ class AWardHUD : public AHUD
     void EndCall(int Side);
     bool Private(int I) const;
     void RefreshCast();
-    void AnimateFace(int I);
+    void AnimateFace(int I, const FRotator* Probe = nullptr);
     int Choice = 0, Mode = 0, Points[2]{};
     double Left = 90;
     float Time = 0, Shake = 0;
