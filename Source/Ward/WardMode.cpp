@@ -17,6 +17,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundWaveProcedural.h"
 
+#include "MatchRules.h"
 #include "Bindings.inl"
 #include "Options.inl"
 static void PopSound(UObject *Context, float Hz, float End, float Duration)
@@ -472,7 +473,8 @@ void AWardHUD::Build()
     Light({-230, 340, 278}, 0xb5ebff, 2850, 610, false);
     Light({191, 22, 252}, 0xffead3, 3800, 575, false);
     Test =
-        FParse::Param(FCommandLine::Get(), TEXT("WardTest")) || FParse::Param(FCommandLine::Get(), TEXT("WardBench"));
+        FParse::Param(FCommandLine::Get(), TEXT("WardTest")) || FParse::Param(FCommandLine::Get(), TEXT("WardBench")) ||
+        FParse::Param(FCommandLine::Get(), TEXT("WardSeries"));
     Preferences(false);
     KeyMap(true);
 }
@@ -941,7 +943,8 @@ void AWardHUD::Award(int Side)
         FirstSide = Side;
     Streak[1 - Side] = 0;
     BestRun[Side] = FMath::Max(BestRun[Side], ++Streak[Side]);
-    if (++Points[Side] >= 7 && !Practice)
+    ++Points[Side];
+    if (WardRules::WonOnScore(Practice, Points[0], Points[1]))
         Mode = 2;
 }
 void AWardHUD::BeginRound(int K)
@@ -962,6 +965,10 @@ void AWardHUD::BeginRound(int K)
     EndCall(-1);
     NextCall = (Test && !Series) ? 89.f : MatchRandom.FRandRange(83.f, 87.f);
     NoticeTime = 0;
+    RoundTime = 0;
+    TitleSettings = EditKeys = Choosing = false;
+    KeyMessage.Empty();
+    Shake = 0;
     Choice = K;
     LookYaw = K ? -90 : 90;
     ArmLength = 1;
@@ -1026,8 +1033,17 @@ void AWardHUD::Play(float Dt)
 {
     if (Mode != 1)
         return;
+    // A practice score can already exceed seven when normal play is restored.
+    if (WardRules::WonOnScore(Practice, Points[0], Points[1]))
+    {
+        Mode = 2;
+        return;
+    }
+    RoundTime += Dt;
     HitClock -= Dt;
     Flash -= Dt;
+    if ((NoCall || Practice) && CallState)
+        EndCall(-1);
     UpdateCall(Dt);
     if (Mode != 1)
         return;
@@ -1116,7 +1132,10 @@ void AWardHUD::Play(float Dt)
         F.Target = J;
         bool Clear = J >= 0 && Sight(F.P, People[J].P);
         V Aim = J < 0 ? V(1, 0, 0) : (People[J].P - F.P).GetSafeNormal();
-        V Move = Aim * (D > 420 ? 1. : D < 227 ? -.7f : 0.) + V(-Aim.Y, Aim.X, 0) * FMath::Sin(Time * 2 + I) * .71f;
+        const float Phase = RoundTime * 2 + (MatchCode % 64) * .17f;
+        V Move = Aim * (D > 420 ? 1. : D < 227 ? -.7f : 0.) +
+                 V(-Aim.Y, Aim.X, 0) * FMath::Sin(Phase + I) * .71f;
+        const auto Cpu = WardRules::CpuFor(Options[15]);
         auto Down = [this](FKey Key) { return PlayerOwner->IsInputKeyDown(Key); };
         if (!I && !Test)
             Move = R(0, ShoulderView ? LookYaw : 0, 0)
@@ -1167,7 +1186,7 @@ void AWardHUD::Play(float Dt)
         if ((I || !IdleTrial) && !Escort && !Attend && Clear && F.Fire <= 0 &&
             (I ? D < 1200 : Test || AutoFire || Down(EKeys::Gamepad_RightTrigger) || Down(Bound[5]) || Down(Bound[4])))
         {
-            F.Fire = I ? .93f : .68f;
+            F.Fire = I ? Cpu.AttackInterval : .68f;
             F.Charging = true;
         }
         if (!Clear)
@@ -1213,7 +1232,7 @@ void AWardHUD::Play(float Dt)
                 PopSound(this, 119, 920, .36f);
             Casts[F.Job]++;
             F.SpecialHit = false;
-            F.Power = I ? 8 : 6;
+            F.Power = I ? Cpu.SpecialInterval : 6.f;
             if (F.Job == 1)
             {
                 F.Windup = .29f;
@@ -1254,10 +1273,14 @@ void AWardHUD::Play(float Dt)
                 if (People[K].Side != F.Side && Sight(F.P, People[K].P) && V::Dist(F.P, People[K].P) < 158 &&
                     People[K].Safe <= 0)
                 {
+                    float PriorHP = People[K].HP;
                     Damage(I, K, 31, F.Drive);
-                    People[K].Safe = .38f;
+                    if (People[K].HP < PriorHP)
+                        People[K].Safe = .38f;
                 }
-        double Speed = (Escort || Attend) ? 485. : (I ? 308. : 435.);
+        if (Mode != 1)
+            return;
+        double Speed = (Escort || Attend) ? 485. : (I ? Cpu.Speed : 435.f);
         if (!I && IdleTrial)
             Move = V::ZeroVector;
         F.P += (Move.GetClampedToMaxSize(1) * Speed + F.V) * Dt;
@@ -1342,6 +1365,8 @@ void AWardHUD::Play(float Dt)
             S.Body->Destroy();
             Shots.RemoveAtSwap(N);
         }
+        if (Mode != 1)
+            return;
     }
 }
 void AWardHUD::Show()
@@ -1360,6 +1385,83 @@ void AWardHUD::Show()
         DrawText(Text, Pig(C), X * W - TW * .5f, Y * H, Font, U * Scale);
     };
     FLinearColor BG(.006f, .013f, .028f, .89f);
+    auto DrawSettings = [&]() {
+        if (EditKeys)
+        {
+            Bar(.23, .07, .54, .86, BG);
+            Label(TEXT("操作設定   /   キー割り当て"), .5, .105, 1.2, Amber);
+            for (int i = 0; i < 10; i++)
+            {
+                float Y = .202f + i * .052f;
+                if (ActionIndex == i)
+                    Bar(.29, Y - .005, .42, .048, Pig(0x215863));
+                Label(Actions[i], .4, Y, .93);
+                Label(KeyName(i), .612, Y, .92, i == ActionIndex ? Amber : Snow);
+            }
+            Label(KeyMessage, .5, .744, .85, Amber);
+            Label(TEXT("↑ ↓  選択    ENTER  変更    DELETE  初期化"), .5, .812, .82);
+            Label(TEXT("TAB / ESC   設定に戻る"), .5, .864, .79);
+        }
+        else
+        {
+            Bar(.22, .018, .56, .963, BG);
+            Label(TitleSettings ? TEXT("タイトル    /    設定") : TEXT("一時停止    /    設定"), .5, .045, 1.26, Amber);
+            for (int i = 0; i < NumOptions; i++)
+            {
+                float Y = .116f + i * .043f;
+                if (MenuIndex == i)
+                    Bar(.27, Y - .005, .46, .042, Pig(0x215863));
+                Label(OptionNames[i], .408, Y, .82);
+                FString Value = Options[i] ? TEXT("ON") : TEXT("OFF");
+                switch (i)
+                {
+                case 0:
+                    Value = FString::FromInt(Options[i] * 25) + TEXT("%");
+                    break;
+                case 1:
+                    Value = FString::FromInt(int(ViewFov));
+                    break;
+                case 2:
+                    Value = FString::FromInt(Options[i] + 1);
+                    break;
+                case 3:
+                    Value = Options[i] ? TEXT("右") : TEXT("左");
+                    break;
+                case 4:
+                case 5:
+                case 6:
+                case 11:
+                    Value = FString::FromInt(Options[i]);
+                    break;
+                case 7:
+                    Value = HighContrast ? TEXT("黄 / 青") : TEXT("赤 / 緑");
+                    break;
+                case 9:
+                    Value = AutoFire ? TEXT("自動") : TEXT("長押し");
+                    break;
+                case 12:
+                    Value = Options[i] ? TEXT("肩越し") : TEXT("俯瞰");
+                    break;
+                case 14:
+                    Value = Pad ? TEXT("A") : TEXT("ENTER");
+                    break;
+                case 15:
+                    Value = Options[i] == 0 ? TEXT("やさしい") : Options[i] == 2 ? TEXT("むずかしい") : TEXT("ふつう");
+                    break;
+                }
+                Label(Value, .637, Y, .82, MenuIndex == i ? Amber : Snow);
+            }
+            Label(TitleSettings
+                      ? (Pad ? TEXT("十字キー  設定    START / B  戻る") : TEXT("↑ ↓  項目     ← →  変更     P / ESC  戻る"))
+                      : (Pad ? TEXT("十字キー  設定    START  再開    B  役変更")
+                             : TEXT("↑ ↓  項目     ← →  変更     P  再開     B  役変更     ESC  終了")),
+                  .5, .844, .8, Amber);
+            Label(Pad ? TEXT("左  移動    RT  攻撃    A  必殺技    X  ノック    Y  視点")
+                      : FString::Printf(TEXT("%s  攻撃   %s  必殺技   %s  ノック   %s  視点   TAB  キー変更"), *KeyName(4),
+                                        *KeyName(6), *KeyName(8), *KeyName(9)),
+                  .5, .909, .76);
+        }
+    };
     if (!Mode)
     {
         Bar(0, 0, 1, .157f, BG);
@@ -1389,9 +1491,11 @@ void AWardHUD::Show()
         }
         const TCHAR *Partners[] = {TEXT("美咲・誠"), TEXT("美咲・蓮"), TEXT("美咲・悠"), TEXT("悠・蓮")};
         Label(Lineup ? FString::Printf(TEXT("仲間   %s"), Partners[Cursor]) : FString(TEXT("")), .5, .873, .83, Amber);
-        Label(Pad ? TEXT("十字キー  選択     A  決定     Y  患者一覧 / 戻る     RT  連射     X  ノック")
+        Label(Pad ? TEXT("十字キー  選択     A  決定     Y  患者一覧 / 戻る     START  設定")
                   : TEXT("TAB  患者4人 / 戻る     ← →  選択     ENTER  決定     攻撃キー長押し  連射     P  設定"),
               .5, .935, .82);
+        if (TitleSettings)
+            DrawSettings();
         return;
     }
     for (int I = 0; I < 6; I++)
@@ -1555,76 +1659,8 @@ void AWardHUD::Show()
         Label(FString::Printf(TEXT("復帰まで %.1f秒"), User.Wait), .5f, .43f, 1.5f);
     else if (User.Safe > 0 && Mode == 1)
         Label(FString::Printf(TEXT("無敵 %.1f秒"), User.Safe), .5, .82, .96, Amber);
-    if (Mode == 3 && EditKeys)
-    {
-        Bar(.23, .07, .54, .86, BG);
-        Label(TEXT("操作設定   /   キー割り当て"), .5, .105, 1.2, Amber);
-        for (int i = 0; i < 10; i++)
-        {
-            float Y = .202f + i * .052f;
-            if (ActionIndex == i)
-                Bar(.29, Y - .005, .42, .048, Pig(0x215863));
-            Label(Actions[i], .4, Y, .93);
-            Label(KeyName(i), .612, Y, .92, i == ActionIndex ? Amber : Snow);
-        }
-        Label(KeyMessage, .5, .744, .85, Amber);
-        Label(TEXT("↑ ↓  選択    ENTER  変更    DELETE  初期化"), .5, .812, .82);
-        Label(TEXT("TAB   設定に戻る"), .5, .864, .79);
-    }
-    else if (Mode == 3)
-    {
-        Bar(.22, .018, .56, .963, BG);
-        Label(TEXT("一時停止    /    設定"), .5, .045, 1.26, Amber);
-        for (int i = 0; i < NumOptions; i++)
-        {
-            float Y = .122f + i * .046f;
-            if (MenuIndex == i)
-                Bar(.27, Y - .005, .46, .045, Pig(0x215863));
-            Label(OptionNames[i], .408, Y, .82);
-            FString Value = Options[i] ? TEXT("ON") : TEXT("OFF");
-            switch (i)
-            {
-            case 0:
-                Value = FString::FromInt(Options[i] * 25) + TEXT("%");
-                break;
-            case 1:
-                Value = FString::FromInt(int(ViewFov));
-                break;
-            case 2:
-                Value = FString::FromInt(Options[i] + 1);
-                break;
-            case 3:
-                Value = Options[i] ? TEXT("右") : TEXT("左");
-                break;
-            case 4:
-            case 5:
-            case 6:
-            case 11:
-                Value = FString::FromInt(Options[i]);
-                break;
-            case 7:
-                Value = HighContrast ? TEXT("黄 / 青") : TEXT("赤 / 緑");
-                break;
-            case 9:
-                Value = AutoFire ? TEXT("自動") : TEXT("長押し");
-                break;
-            case 12:
-                Value = Options[i] ? TEXT("肩越し") : TEXT("俯瞰");
-                break;
-            case 14:
-                Value = Pad ? TEXT("A") : TEXT("ENTER");
-                break;
-            }
-            Label(Value, .637, Y, .82, MenuIndex == i ? Amber : Snow);
-        }
-        Label(Pad ? TEXT("十字キー  設定    START  再開    B  役変更")
-                  : TEXT("↑ ↓  項目     ← →  変更     P  再開     B  役変更     ESC  終了"),
-              .5, .844, .8, Amber);
-        Label(Pad ? TEXT("左  移動    RT  攻撃    A  必殺技    X  ノック    Y  視点")
-                  : FString::Printf(TEXT("%s  攻撃   %s  必殺技   %s  ノック   %s  視点   TAB  キー変更"), *KeyName(4),
-                                    *KeyName(6), *KeyName(8), *KeyName(9)),
-              .5, .909, .76);
-    }
+    if (Mode == 3)
+        DrawSettings();
     else if (Mode == 2)
     {
         Bar(.22, .213, .56, .563, BG);
@@ -1711,23 +1747,51 @@ void AWardHUD::DrawHUD()
             CaptureOff = true;
         }
     }
-    if (Mode == 3)
+    // Opening a settings menu consumes the triggering key, so it cannot also start a fight.
+    const bool SettingsKey = Press(EKeys::P) || Press(EKeys::Gamepad_Special_Right);
+    if (!Test && !Mode && !TitleSettings && SettingsKey)
     {
-        if (Press(EKeys::Tab) && !Choosing)
+        TitleSettings = true;
+        Show();
+        return;
+    }
+    if (!Test && (Mode == 3 || TitleSettings))
+    {
+        if (EditKeys)
         {
-            EditKeys = !EditKeys;
-            KeyMessage.Empty();
+            if (!Choosing && (Press(EKeys::Tab) || Press(EKeys::Escape) || SettingsKey))
+            {
+                EditKeys = false;
+                KeyMessage.Empty();
+            }
+            else
+                ChangeKeys();
+            Show();
+            return;
         }
-        if (EditKeys && !Test)
+        if (Press(EKeys::Tab))
         {
-            ChangeKeys();
+            EditKeys = true;
+            KeyMessage.Empty();
+            Show();
+            return;
+        }
+        if (TitleSettings)
+        {
+            if (SettingsKey || Press(EKeys::Escape) || Press(EKeys::Gamepad_FaceButton_Right))
+                TitleSettings = false;
+            else
+                Settings();
             Show();
             return;
         }
     }
     bool ExitKey = Press(EKeys::Escape);
     if (ExitKey && Mode != 1)
+    {
         PlayerOwner->ConsoleCommand(TEXT("quit"));
+        return;
+    }
     if (!Mode)
     {
         for (int I = 0; I < (Lineup ? 4 : 3); I++)
