@@ -7,4 +7,4 @@ if errorlevel 1 (
  pause
  exit /b 1
 )
-echo Verified: Dist\Ward03-MetaHuman.zip
+echo Verified: See Dist\ReleaseStatus.txt for the engine-specific archive name.
