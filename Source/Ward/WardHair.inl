@@ -9,9 +9,9 @@
 bool AWardMode::BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial)
 {
 #if WITH_EDITOR
-    if (Style < 0 || Style > 4 || !HairMaterial)
+    if (Style < 0 || Style > 5 || !HairMaterial)
         return false;
-    FString Name = FString::Printf(TEXT("Hair%d"), Style);
+    FString Name = Style==5 ? TEXT("MisakiBob") : FString::Printf(TEXT("Hair%d"), Style);
     FString Path = TEXT("/Game/Real/") + Name;
     UPackage *Package = CreatePackage(*Path);
     auto Groom = NewObject<UGroomAsset>(Package, *Name, RF_Public | RF_Standalone);
@@ -21,7 +21,7 @@ bool AWardMode::BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial)
     auto Shape = [&](FVector Q) {
         double H = FMath::Clamp((Q.Z - 158.) / 7., 0., 1.);
         double Loft = Style == 3 ? .2 : Style == 4 ? 1.48 : .84;
-        double W = Style == 3 ? 1.11 : Style == 1 ? .96 : 1.02;
+        double W = Style == 3 ? 1.11 : (Style == 1 || Style == 5) ? .96 : 1.02;
         double S = FMath::Clamp(Q.X, -6.2, 6.2);
         return FVector((Q.Y - 2.7) * (1 + H * .07), (S + .63 * (Q.X - S)) * W * (1 + H * Loft * .09) * .97,
                        (Q.Z - 147) * (Style == 3   ? .98
@@ -62,6 +62,7 @@ bool AWardMode::BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial)
             auto Dir = FVector(-.8, Root.Y > .5 ? 1. : -1., -1.4);
             if (Style == 1)
                 Dir = FVector(-2, -Root.Y * .12, -.6);
+            if(Style==5) Dir=FVector(-.58, Root.Y > -1.3 ? 1. : -1., -2.7);
             if (Style == 4)
                 Dir.X = .1;
             auto D = FVector::VectorPlaneProject(Dir, N).GetSafeNormal();
@@ -75,6 +76,11 @@ bool AWardMode::BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial)
                 double t = k / 7., s = L * t;
                 auto P = Root + D * s + N * (-.09 + Loft * FMath::Sin(t * 2.62) - s * s * .054) +
                          FVector::CrossProduct(D, N) * (Wave * FMath::Sin(4 * t));
+                if(Style==5){
+                    const double Side=Root.Y> -1.3?1.:-1.;
+                    double Drape=FMath::SmoothStep(2.,6.,FMath::Abs(Root.Y))*(1.-FMath::SmoothStep(1.,6.,Root.X));
+                    P+=FVector(-1.3*t,Side*(1.75*t-1.4*t*t*t),-9.8*t*t*Drape);
+                }
                 auto Vid = Desc.AddVertex();
                 SetHairVertexAttribute(Desc, Vid, HairAttribute::Vertex::Position, FVector3f(P));
                 SetHairVertexAttribute(Desc, Vid, HairAttribute::Vertex::Width, float(.012 * (1 - .91 * t * t)));

@@ -23,3 +23,34 @@ for profile,scale in enumerate([177,165,181,177*.975,177*1.018,164]):
         worst=max(worst,math.dist(body,neck))
 assert worst<1e-8
 print('50 connected edges x 6 profiles, rest-pose max gap (cm)',worst)
+
+# Sweep the exact rim compensation used in AnimateFace, including inverse normals.
+import csv
+log=root/'Saved'/'Release'/'Neck.csv'
+log.parent.mkdir(parents=True,exist_ok=True)
+assert 'Undo.RotateVector(F.Neutral[N])' in src
+assert 'Undo.RotateVector(F.Normal[N])' in src
+def rotate(p,yaw,pitch,roll,inverse=False):
+    v=list(p)
+    seq=[(1,2,roll),(2,0,pitch),(0,1,yaw)]
+    for x,y,a in (reversed(seq) if inverse else seq):
+        r=math.radians(-a if inverse else a)
+        c,s=math.cos(r),math.sin(r)
+        v[x],v[y]=c*v[x]-s*v[y],s*v[x]+c*v[y]
+    return v
+with log.open('w',newline='') as stream:
+    writer=csv.writer(stream)
+    writer.writerow(['Profile','Motion','MaxGapCm','Frame','Yaw','Pitch','Roll','Vertex'])
+    for p,h in enumerate([177,165,181,177*.975,177*1.018,164]):
+        for motion,axes in [('turn',(60,0,0)),('lookUp',(0,28,0)),('nod',(0,-34,0)),('run',(8,6,5)),('throw',(42,18,15)),('cart',(17,-25,9)),('hurt',(10,34,25))]:
+            best=(-1,)
+            for f in range(61):
+                angles=[a*(math.sin(math.pi*f/60) if motion in ('lookUp','nod') else math.cos(math.pi*f/60)) for a in axes]
+                for i in range(50):
+                    a=math.pi*(i/25-.5)
+                    p0=[x*h/1213 for x in [30*math.cos(a)-6,(32 if p==3 else 28)*math.sin(a),-5]]
+                    gap=math.dist(p0,rotate(rotate(p0,*angles,inverse=True),*angles))
+                    best=max(best,(gap,f,*angles,i))
+            assert best[0]<1e-6
+            writer.writerow([p,motion,*best])
+print('Neck compensation simulation:',log)

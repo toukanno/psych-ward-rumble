@@ -1,10 +1,14 @@
 @echo off
 setlocal
+chcp 65001 >nul
 cd /d "%~dp0"
 if not "%~1"=="" goto setup
-echo Start local webcam tracking? No video is saved. Close Ward to stop.
-choice /c YN /n /m "Y to start, N to cancel "
-if errorlevel 2 exit /b
+echo 顔の表情をゲームに反映します。映像の保存・送信はありません。F8 で停止。
+choice /c YN /n /m "Y でカメラを使用、N で通常プレイ "
+if errorlevel 2 (
+ start "" "%CD%\Ward.exe"
+ exit /b
+)
 :setup
 set "PY=%~dp0FaceEnv\Scripts\python.exe"
 if exist "%~dp0FaceEnv\ready.txt" goto play

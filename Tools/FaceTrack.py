@@ -27,19 +27,22 @@ def track(args, dst):
         base_options=mp.tasks.BaseOptions(model_asset_buffer=model(args.model)),
         running_mode=vision.RunningMode.VIDEO, output_face_blendshapes=True, num_faces=1)
     with vision.FaceLandmarker.create_from_options(options) as detector:
-        cap = cv2.VideoCapture(0 if args.camera else str(args.video))
+        cap = cv2.VideoCapture(args.device if args.camera else str(args.video))
         game = None
         try:
             if not cap.isOpened():
-                raise RuntimeError("Cannot open selected input")
+                raise RuntimeError("カメラの使用中のアプリを閉じ、Windows の権限を確認してください。" if args.camera else "動画を開けませんでした。")
+            if args.camera:print(f"使用中のカメラ #{args.device} ({cap.getBackendName()})   F8 で停止",flush=True)
             fps = min(120, max(1, cap.get(cv2.CAP_PROP_FPS) or 30))
             start = time.monotonic()
             old, count, found, previous = -1, 0, 0, None
             while game is None or game.poll() is None:
+                if dst.with_suffix(".stop").exists():break
                 ok, frame = cap.read()
                 if not ok:
                     if args.camera or args.once or not found:
                         break
+                    previous = None
                     cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
                     ok, frame = cap.read()
                     if not ok:
@@ -66,7 +69,7 @@ def track(args, dst):
                     if found == 1:
                         print("Face detected. Tracking locally.", flush=True)
                         if args.game:
-                            game = subprocess.Popen([str(args.game.resolve()), "-WardFace="+str(dst.resolve())])
+                            game = subprocess.Popen([str(args.game.resolve()), "-WardFace="+str(dst.resolve()),"-WardCaptureActive"])
                 else:
                     previous = None
                     try:
@@ -87,9 +90,14 @@ if __name__ == "__main__":
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--camera", action="store_true")
     source.add_argument("--video", type=Path)
+    parser.add_argument("--device",type=int,default=0)
     parser.add_argument("--game", type=Path)
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--model", type=Path, default=Path(__file__).with_name("face.task"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="WardFace-") as folder:
-        track(args, Path(folder)/"current.ward")
+        try:
+            track(args, Path(folder)/"current.ward")
+        except (RuntimeError,ValueError,OSError,cv2.error) as exc:
+            print(str(exc) if isinstance(exc,RuntimeError) else "入力またはモデルを確認してください。",flush=True)
+            raise SystemExit(1)

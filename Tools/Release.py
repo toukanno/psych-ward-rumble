@@ -12,11 +12,15 @@ import sys
 import tempfile
 import time
 import zipfile
+from PIL import Image,ImageStat
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / 'Dist'
 DIST.mkdir(exist_ok=True)
-UE = Path('C:/Program Files/Epic Games/UE_5.8/Engine')
+from EnginePath import find_engine
+import shutil
+UE = find_engine()
+REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice Elbows'.split())
 STATUS = DIST / 'ReleaseStatus.txt'
 LOGS = ROOT / 'Saved' / 'Release'
 LOGS.mkdir(parents=True, exist_ok=True)
@@ -48,12 +52,30 @@ def check_heads():
         raise RuntimeError('Duplicate character DNA files')
 
 
+def check_view(shot):
+    # Ignore score and action bars. Test tile detail across the field, not average HUD brightness.
+    with Image.open(shot) as im:
+        im.load()
+        w,h=im.size
+        if im.format!='PNG' or w<320 or h<180:
+            raise RuntimeError(f'Bad screenshot {shot.name}')
+        gray=im.convert('L').crop((0,h//5,w,4*h//5)).resize((160,90))
+        textured=sum(ImageStat.Stat(gray.crop((x,y,x+20,y+15))).stddev[0]>6
+                     for y in range(0,90,15) for x in range(0,160,20))
+        if textured<9:
+            raise RuntimeError(f'Obstructed camera {shot.name}: {textured} detailed tiles')
+
+def require_fresh(user):
+    if (user/'Saved').exists():
+        raise RuntimeError('以前の検証データが残っています。新しい出力先が必要です')
+
 def test(build, require_cloud):
     exe = build / 'Windows' / 'Ward.exe'
     for f in (exe, exe.parent / 'FaceTrack.py', exe.parent / 'FaceCapture.cmd'):
         if not f.is_file():
             raise RuntimeError(f'Missing {f.name}')
     user = build / 'Test'
+    require_fresh(user)
     run('Test Windows build', [exe, '-unattended', '-RenderOffscreen', '-ResX=1280',
         '-ResY=720', '-windowed', '-WardTest', '-NoSound', f'-UserDir={user}'], timeout=300)
     saved = user / 'Saved'
@@ -62,18 +84,32 @@ def test(build, require_cloud):
         data = (saved / f'RigTest{i}.txt').read_text(encoding='utf-8-sig')
         stats = dict(pair.split('=', 1) for pair in data.split())
         peak = float(stats['PeakCm'])
-        if (int(stats['Mapped']) < 1 or int(stats['Controls']) < 21 or
+        if (int(stats['Style'])!=i or int(stats['Mapped']) < 1 or int(stats['Controls']) < 21 or
                 not math.isfinite(peak) or peak <= 0 or
-                (require_cloud and stats['Individual'] != '1')):
+                (require_cloud and (stats['Individual'] != '1' or int(stats['Shapes'])<1 or
+                                    not 0 < float(stats['MorphCm']) < 10))):
             raise RuntimeError(f'Invalid rig {i}: {data}')
         reports.append(stats)
     for t in ('Ward1', 'Ward3', 'Ward6', 'Ward15', 'Ward19', 'Ward42', 'Curtain'):
         shot = saved / 'Screenshots' / 'Windows' / f'{t}.png'
         if not shot.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
             raise RuntimeError(f'Bad screenshot {t}')
+        if t in ('Ward1','Ward3','Ward6','Ward19','Ward42'):
+            check_view(shot)
+    cases=dict(pair.split('=') for pair in (saved/'Cases.txt').read_text(encoding='utf-8-sig').splitlines())
+    if not REQUIRED.issubset(cases) or any(v!='1' for v in cases.values()):
+        raise RuntimeError(f'In-game assertions failed {cases}')
     return reports
 
+def preflight(cloud):
+    if shutil.disk_usage(ROOT).free<5*1024**3:
+        raise RuntimeError('作業用の空き容量が5 GiB未満です')
+    if cloud and not (UE/'Plugins/MetaHuman/MetaHumanCharacter/Content/Optional').is_dir():
+        raise RuntimeError('Epic Launcherで MetaHuman Creator Core Data を追加してください')
+
 def release(args):
+    status('事前確認')
+    preflight(args.cloud and not all(h.is_file() for h in HEADS))
     strict = args.cloud or args.verify_cloud
     if not args.verify_cloud and not args.test_local:
         run('Build Editor', ['cmd.exe', '/d', '/c', 'Build.cmd'])
@@ -89,6 +125,11 @@ def release(args):
             UE / 'Binaries/Win64/UnrealEditor-Cmd.exe', ROOT / 'Ward.uproject',
             '-run=pythonscript', f'-script={ROOT / "Tools/CheckCast.py"}',
             '-nullrhi', '-unattended', '-nosplash', '-nop4', '-stdout'])
+    if not (args.test_local or args.verify_cloud):
+        run('Prepare expressions', [UE / 'Binaries/Win64/UnrealEditor-Cmd.exe', ROOT / 'Ward.uproject',
+             '-run=pythonscript', f'-script={ROOT / "Tools/BakeFaces.py"}',
+             '-nullrhi', '-unattended', '-nosplash', '-nop4', '-stdout'])
+        run('Resample expressions',[sys.executable,ROOT / 'Tools/Expressions.py'])
     run('CheckNeck geometry', [sys.executable, ROOT / 'Tools/CheckNeck.py'])
     name = 'Ward03-MetaHuman' if strict else 'Ward03-Local'
     stage = Path(tempfile.mkdtemp(prefix=name+'-', dir=LOGS))
@@ -114,6 +155,7 @@ def verify_and_archive(stage, name, strict):
             sha.update(part)
     report = stage / (name + '.json')
     report.write_text(json.dumps({'sha256':sha.hexdigest(), 'rigs':reports,
+        'cases':(stage/'Test/Saved/Cases.txt').read_text(encoding='utf-8-sig').splitlines(),
         'cloudRequired':strict,'finished':datetime.datetime.now().isoformat()}, indent=2))
     temp.replace(DIST / temp.name)
     report.replace(DIST / report.name)
@@ -141,5 +183,5 @@ if __name__ == '__main__':
         try:
             release(args)
         except Exception as error:
-            status(f'Stopped: {error}')
+            status(f'処理を停止しました。直前の工程 {STATUS.read_text(encoding="utf8").strip()[-100:] if STATUS.exists() else "事前確認"} / {error}')
             raise

@@ -21,16 +21,8 @@ for i in range(6):
         lib.connect_material_property(c,'',u.MaterialProperty.MP_BASE_COLOR)
         scalar(.44,u.MaterialProperty.MP_ROUGHNESS,240)
         save()
-    if not u.EditorAssetLibrary.does_asset_exist('/Game/Real/Hair'+str(i)):
-        if i==5:
-            src=u.load_asset('/Game/Real/Hair1')
-            hair=tools.duplicate_asset('Hair5','/Game/Real',src)
-            slots=hair.get_editor_property('hair_groups_materials')
-            for slot in slots:slot.set_editor_property('material',u.load_asset('/Game/Real/'+name))
-            hair.set_editor_property('hair_groups_materials',slots)
-            u.EditorAssetLibrary.save_loaded_asset(hair,False)
-        else:
-            assert u.WardMode.build_ward_groom(i,u.load_asset('/Game/Real/'+name))
+    if not u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+('MisakiBob' if i==5 else 'Hair'+str(i))):
+        assert u.WardMode.build_ward_groom(i,u.load_asset('/Game/Real/'+name))
 def sample(texture,x,y):
     t=node(u.MaterialExpressionTextureSample,x,y)
     if texture.startswith('/MetaHumanCharacter/'):

@@ -39,6 +39,32 @@ struct FWardRig
                            (P.Z - 159.) * (H[Style] - 1)) *
                        Face;
     }
+    struct FOffset{int Vertex;FVector3f Delta;};
+    struct FShape{int Channel;TArray<FOffset> Offsets;};
+    TArray<FShape> Shapes;
+    TArray<FVector3f> Correction;
+    void LoadCorrections(){
+        TArray<uint8> Bytes;
+        if(!FFileHelper::LoadFileToArray(Bytes,*(FPaths::ProjectContentDir()/FString::Printf(TEXT("WardData/Corrections%d.bin"),Style))))return;
+        FMemoryReader Stream(Bytes);
+        int Tag=0,Id=0,N=0;
+        Stream<<Tag<<Id<<N;
+        if(Tag!=0x57415244 || Id!=Style || N<1 || N>4096)return;
+        TArray<FShape> Temp;
+        for(int i=0;i<N;i++){
+            FShape Shape{};
+            int Count=0;
+            Stream<<Shape.Channel<<Count;
+            if(Count<0 || Count>5999 || Stream.IsError())return;
+            Shape.Offsets.SetNumUninitialized(Count);
+            for(auto &O:Shape.Offsets){
+                Stream<<O.Vertex<<O.Delta;
+                if(Stream.IsError() || O.Vertex<0 || O.Vertex>=5999 || O.Delta.ContainsNaN())return;
+            }
+            Temp.Add(MoveTemp(Shape));
+        }
+        if(Stream.AtEnd()&&!Stream.IsError())Shapes=MoveTemp(Temp);
+    }
     bool Individual = false;
     bool Tested = false;
     explicit FWardRig(int32 Portrait)
@@ -118,6 +144,7 @@ struct FWardRig
             return;
         Instance = MakeUnique<FRigInstance>(Context->RigLogic.Get());
         Instance->SetLOD(0);
+        if(Individual)LoadCorrections();
     }
     bool Solve(FContender &F, TArray<FVector> &Pose, float Blink, float Brow, float Smile, float Jaw, float Hurt,
                bool Player)
@@ -143,7 +170,7 @@ struct FWardRig
         if (Player && !Input.IsEmpty())
         {
             TArray<uint8> Buf;
-            if (FFileHelper::LoadFileToArray(Buf, *Input) && Buf.Num() == sizeof(Values))
+            if ((FDateTime::UtcNow()-IFileManager::Get().GetTimeStamp(*Input)).GetTotalSeconds()<.75 && FFileHelper::LoadFileToArray(Buf, *Input) && Buf.Num() == sizeof(Values))
             {
                 Captured = true;
                 for (int i = 0; i < 21; i++)
@@ -169,6 +196,15 @@ struct FWardRig
                 Set(FString(Keys[j]) + (k ? TEXT("R") : TEXT("L")), Values[1 + k * 10 + j]);
         Context->RigLogic->Calculate(Instance.Get());
         auto D = Instance->GetJointOutputs();
+        auto Blends=Instance->GetBlendShapeOutputs();
+        Correction.Reset();Correction.AddZeroed(5999);
+        double MorphPeak=0;
+        for(const auto &Shape:Shapes){
+            if(!Blends.IsValidIndex(Shape.Channel))continue;
+            float A=Blends[Shape.Channel];
+            if(!FMath::IsFinite(A)||FMath::Abs(A)<.0001f)continue;
+            for(const auto &O:Shape.Offsets)Correction[O.Vertex]+=O.Delta*A;
+        }
         for (auto &B : Bones)
         {
             FTransform L = B.Local;
@@ -191,20 +227,22 @@ struct FWardRig
             if (!Weights.IsValidIndex(F.BindIndices[n]))
                 continue;
             auto Ref = F.BindPose[n];
+            FVector Offset = Correction.IsValidIndex(F.BindIndices[n])? FVector(Correction[F.BindIndices[n]]):FVector::ZeroVector;
+            MorphPeak=FMath::Max(MorphPeak,Offset.Size());
             FVector Delta = FVector::ZeroVector;
             for (auto &L : Weights[F.BindIndices[n]])
-                Delta += (Bones[L.Bone].World.TransformPosition(Ref) - Ref) * L.Weight;
+                Delta += (Bones[L.Bone].World.TransformPosition(Ref+Offset) - Ref) * L.Weight;
             if (Delta.ContainsNaN())
                 continue;
             Peak = FMath::Max(Peak, Delta.Size());
             Pose[n] += FVector(Delta.Y, Delta.X, Delta.Z).GetClampedToMaxSize(4.) * F.FaceScale;
         }
-        if (!Tested && FParse::Param(FCommandLine::Get(), TEXT("WardTest")) && Peak > .001 &&
+        if (!Tested && FParse::Param(FCommandLine::Get(), TEXT("WardTest")) && Peak > .001 && (Shapes.IsEmpty()||MorphPeak>0.00001) &&
             (!Player || Input.IsEmpty() || Captured))
         {
             FFileHelper::SaveStringToFile(
-                FString::Printf(TEXT("Individual=%d Mapped=%d Controls=%d Capture=%d PeakCm=%f"), int(Individual),
-                                Mapped, Controls.Num(), int(Captured), Peak),
+                FString::Printf(TEXT("Individual=%d Mapped=%d Controls=%d Capture=%d PeakCm=%f Shapes=%d MorphCm=%.8f Style=%d"), int(Individual),
+                                Mapped, Controls.Num(), int(Captured), Peak,Shapes.Num(),MorphPeak,Style),
                 *(FPaths::ProjectSavedDir() / FString::Printf(TEXT("RigTest%d.txt"), Style)));
             Tested = true;
         }

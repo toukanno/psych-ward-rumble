@@ -29,12 +29,34 @@ V ViaDoor(V P, V Goal)
         return Entry - V(0, FMath::Sign(Entry.Y) * 120, 0);
     return Entry + V(0, FMath::Sign(Entry.Y) * 148, 0);
 }
+V RightLane(V P,V Move){
+    int Lane=FMath::Clamp(FMath::RoundToInt(P.X/530.),-1,1);
+    if(FMath::Abs(FMath::Abs(P.Y)-730)<168 && FMath::Abs(Move.Y)>.28 && FMath::Abs(P.X-Lane*530.)<110)
+        Move.X=FMath::Clamp((Lane*530.+FMath::Sign(Move.Y)*55-P.X)/45.,-1.,1.);
+    return Move;
+}
 bool WallHit(V P, double Margin)
 {
-    double X = FMath::Abs(P.X - 530 * FMath::Clamp(FMath::RoundToInt(P.X / 530.), -1, 1));
+    double Local=P.X-530*FMath::Clamp(FMath::RoundToInt(P.X/530.),-1,1); double X=FMath::Abs(Local);
     double Y = FMath::Abs(P.Y);
     return (FMath::Abs(Y - Threshold) < Margin + 11 && X > 110 - Margin) ||
-           (Y > Threshold - Margin && X > 255 - Margin) || (Y > 1072 - Margin && X < 59 + Margin);
+           (Y > Threshold - Margin && X > 255 - Margin) || (Y > 1072 - Margin && X < 59 + Margin) ||
+        (FMath::Abs(Y-1226)<33+Margin && FMath::Abs(Local+163)<45+Margin) ||
+        (Y>870 && FMath::Abs(Local-85)<6+Margin && FMath::Abs(Y-1185)<8+Margin);
+}
+bool Sight(V A,V B,double Width=14){
+    int Steps=FMath::Max(1,FMath::CeilToInt(V::Dist2D(A,B)/12.));
+    for(int j=1;j<=Steps;++j)if(WallHit(FMath::Lerp(A,B,double(j)/Steps),Width))return false;
+    return true;
+}
+V SpawnLane(int Slot,bool Staff){
+    constexpr double Lanes[]={0.,-422.,422.};
+    return V(Lanes[Slot%3],Staff?553.:-553.,0);
+}
+bool InReach(V Point,int RoomId){
+    auto D=Door(RoomId);
+    return (Bay(Point)<0||Bay(Point)==RoomId)&&FMath::Abs(Point.X-D.X)<102 &&
+        V::Dist2D(Point,D)<=166 && Sight(Point,D,7);
 }
 V Constrain(V Start, V End)
 {
@@ -84,6 +106,17 @@ void AWardHUD::BuildBays()
         Box(0, -18, 267, {98, 6, 19}, Snow, 1);
         // Bedside cabinet, slippers and folded linens.
         double X = D.X - 163, Y = D.Y + S * 496;
+        // A matching bedside light, book stack and blanket make each bay easy to identify.
+        const int Palette[]={0x4e9491,0xe59955,0x697dbc,0xd2ac53,0xaf6991,0x5b9074};
+        int Accent=Palette[i];
+        Part(Room,{D.X,S*1150.,94},{107,55,4},Accent);
+        for(int n=0;n<=i;n++)Part(Room,{X+16,Y,97.+n*3},{29,22,3},n%2?Snow:Accent);
+        Part(Room,{X-18,Y,112},{4,4,40},Steel,2);
+        Part(Room,{X-18,Y,132},{25,25,21},Accent,2,.32f);
+        for(int k:{-1,1}){
+            Part(Room,{D.X+k*54,S*1185.,86},{5,167,4},Steel);
+            for(int j:{-1,1})Part(Room,{D.X+k*54,S*1185.+j*72,92},{7,7,21},Steel,2);
+        }
         Part(Room, {X, Y, 44}, {88, 62, 88}, 0xb08765);
         Part(Room, {X, Y, 91}, {93, 66, 6}, Snow);
         for (int j = 0; j < 3; j++)
@@ -117,18 +150,17 @@ void AWardHUD::EndCall(int Side)
         if (People[I].Body)
         {
             People[I].Body->SetActorHiddenInGame(false);
-            People[I].Safe = 1;
+            People[I].Safe = Side<0?0.f:1.f;
         }
     Curtain->SetActorHiddenInGame(true);
     CallState = 0;
-    NextCall = Left - FMath::FRandRange(11.f, 19.f);
+    NextCall = Left - MatchRandom.FRandRange(11.f, 19.f);
     if (Side < 0)
         return;
     Notice = Side ? TEXT("ノック成功！  ご歓談は談話室で   医療 +1") : TEXT("消灯後の密会成功！  患者 +1");
     NoticeTime = 2.6f;
     PopSound(this, Side ? 200 : 680, Side ? 870 : 240, .27f);
-    if (++Points[Side] >= 7)
-        Mode = 2;
+    Award(Side);
     // The intervention sets off an absurd pillow fountain.
     for (int J = 0; J < 12; J++)
     {
@@ -139,20 +171,23 @@ void AWardHUD::EndCall(int Side)
         Shots.Add({A, P, R(0, 30 * J, 0).RotateVector(V(420, 0, 390 + J * 12)), -3, 0});
     }
 }
+bool AWardHUD::ReadyToKnock()const{
+    return CallState==2 && Responder>=0 && People[Responder].Wait<=0 && InReach(People[Responder].P,CallBay);
+}
 void AWardHUD::UpdateCall(float Dt)
 {
     NoticeTime -= Dt;
-    if (!CallState && Left <= NextCall && Left > 11)
+    if (!NoCall && !Practice && !CallState && Left <= NextCall && Left > 11)
     {
         NextCall = Left - 6;
-        if (!Test && FMath::FRand() > .8)
+        if ((!Test||Series) && MatchRandom.FRand() > .8)
             return;
         int Start = Choice ? 3 : 0;
         Couple[0] = Start + 1;
         Couple[1] = Start + 2;
         if (People[Couple[0]].Wait > 0 || People[Couple[1]].Wait > 0)
             return;
-        CallBay = Test ? 4 : FMath::RandRange(0, 5);
+        CallBay = (Test&&!Series) ? 4 : MatchRandom.RandRange(0, 5);
         CallState = 1;
         CallTime = 8;
         Responder = -1;
@@ -198,9 +233,15 @@ void AWardHUD::UpdateCall(float Dt)
     else
     {
         Curtain->SetActorLocation(D + V(0, 0, 3 * FMath::Sin(Time * 4)));
-        if (Responder >= 0 && People[Responder].Wait <= 0 && V::Dist2D(People[Responder].P, D) < 204 &&
-            ((Responder || Test) ? CallTime < 4.7 : PlayerOwner->IsInputKeyDown(EKeys::F)))
+        if(Responder>=0&&People[Responder].Wait>0 && Responder!=0){
+            for(int k=0;k<6;++k)if(People[k].Job==1&&People[k].Wait<=0){Responder=k;break;}
+        }
+        if ((Responder||!IdleTrial)&&ReadyToKnock() &&
+            ((Responder || Test) ? CallTime < 2.9 : (PlayerOwner->WasInputKeyJustPressed(Bound[8])||PlayerOwner->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Left))))
+        {
+            People[Responder].Knocks++;
             EndCall(1);
+        }
         else if (CallTime <= 0)
             EndCall(0);
     }

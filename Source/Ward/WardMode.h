@@ -11,6 +11,8 @@ class AWardMode : public AGameModeBase
   public:
     AWardMode();
     UFUNCTION(BlueprintCallable, Category = "Ward")
+    static bool BakeExpressions(int32 Style);
+    UFUNCTION(BlueprintCallable, Category = "Ward")
     static bool BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial);
 };
 
@@ -34,6 +36,22 @@ struct FContender
     TArray<FVector2D> IrisUV, WhiteUV;
     TArray<FLinearColor> EyeTint;
     TArray<FVector4f> Muscles;
+    struct FArmSurface
+    {
+        class UProceduralMeshComponent *Mesh = nullptr;
+        TArray<FVector> Rest, Normal, Current, Directions;
+        TArray<FVector2D> UV;
+        TArray<float> Weights;
+        FVector Pivot;
+        int Side = 0;
+    };
+    TArray<FArmSurface> Sleeves;
+    void SkinArms();
+    float SpawnAge = 100;
+    bool SpecialHit = false;
+    float Windup = 0;
+    FVector Drive{};
+    int Target = -1, KOs = 0, Knocks = 0;
     bool Fitted = false, Charging = false;
     float LastFace = -1, Blend = 0;
     int Portrait = 0;
@@ -48,6 +66,8 @@ struct FPropShot
     FVector P, V;
     int Owner;
     float Age;
+    int Caster = -1;
+    bool Landed = false, Connected = false;
 };
 
 UCLASS()
@@ -76,7 +96,35 @@ class AWardHUD : public AHUD
     int Choice = 0, Mode = 0, Points[2]{};
     float Time = 0, Left = 90, Shake = 0;
     bool HasCallShot = false, Test = false, ShoulderView = false;
-    float LookYaw = 0;
+    float LookYaw = 0, ArmLength = 1.f;
+    float Flash = 0;
+    FString Callout;
+    float HitClock = 0, LastAngle = 0;
+    int Cursor = 0, Options[15]{};
+    float CamPitch = 0, ManualHold = 0;
+    bool Choosing = false, EditKeys = false;
+    FKey Bound[10];
+    int ActionIndex = 0;
+    FString KeyMessage;
+    void KeyMap(bool Load);
+    void ChangeKeys();
+    FString KeyName(int i) const;
+    bool CaptureOff = false;
+    bool Pad = false;
+    bool ReadyToKnock() const;
+    void Settings();
+    float ShakeLevel = 1, ViewFov = 74, Zoom = 1, ShoulderSide = 1, SoundLevel = 1, TurnRate = 248, TextSize = 1;
+    bool HighContrast = false, NoCall = false, Practice = false, AutoFire = false;
+    int MenuIndex = 0;
+    void Preferences(bool Write);
+    void RecordQA();
+    void SeriesStep();
+    bool Series = false, IdleTrial = false;
+    int Deal[2]{}, Casts[3]{}, Hits[3]{}, RepeatKO = 0, ShotCount = 0, FirstSide = -1, Streak[2]{}, BestRun[2]{};
+    FRandomStream MatchRandom;
+    void Award(int Side);
+    int MatchCode = 0;
+    bool ReplaySeed = false;
     AActor *Root();
     USceneComponent *Joint(AActor *A, USceneComponent *Parent, FVector Pos);
     UStaticMeshComponent *Part(AActor *A, FVector P, FVector Size, int Color, int Shape = 0, float Glow = 0,
