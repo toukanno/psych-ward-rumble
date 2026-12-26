@@ -1,4 +1,5 @@
 #include "DNA.h"
+#include "RigValidation.h"
 #include "RigInstance.h"
 #include "SharedRigRuntimeContext.h"
 
@@ -106,6 +107,8 @@ struct FWardRig
             Ar.Serialize(Name, Len);
             float T[7] = {};
             Ar.Serialize(T, sizeof(T));
+            if (Ar.IsError() || !WardRigValidation::ValidTransform(T))
+                return;
             B.Local = FTransform(FQuat(T[3], T[4], T[5], T[6]).GetNormalized(), FVector(T[0], T[1], T[2]));
             B.World = B.Parent < 0 ? B.Local : B.Local * Bones[B.Parent].World;
             B.Inverse = B.World.Inverse();
@@ -129,15 +132,24 @@ struct FWardRig
         {
             int Size = 0;
             Ar << Size;
-            if (Size < 0 || Size > 64)
+            if (Ar.IsError() || Size < 0 || Size > 64)
                 return;
+            double Total = 0.;
             while (Size--)
             {
                 FLink L{};
                 Ar << L.Bone << L.Weight;
-                if (!Bones.IsValidIndex(L.Bone))
+                if (Ar.IsError() || !WardRigValidation::ValidInfluence(L.Bone, Bones.Num(), L.Weight))
                     return;
+                Total += L.Weight;
                 W.Add(L);
+            }
+            // 重みの総和が1からずれると、首や顎の変形量に差が出る。
+            if (!W.IsEmpty())
+            {
+                if (!WardRigValidation::Normalizable(Total))
+                    return;
+                for (auto &L : W) L.Weight = float(L.Weight / Total);
             }
         }
         if (Ar.IsError() || !Ar.AtEnd() || !Mapped)
@@ -147,9 +159,9 @@ struct FWardRig
         if(Individual)LoadCorrections();
     }
     bool Solve(FContender &F, TArray<FVector> &Pose, float Blink, float Brow, float Smile, float Jaw, float Hurt,
-               bool Player)
+               bool Player, bool ApplyMorph=true)
     {
-        if (!Instance)
+        if (!Instance || F.BindIndices.Num() != Pose.Num() || F.BindPose.Num() != Pose.Num())
             return false;
         float Values[21] = {Jaw};
         for (int k = 0; k < 2; k++)
@@ -170,7 +182,7 @@ struct FWardRig
         if (Player && !Input.IsEmpty())
         {
             TArray<uint8> Buf;
-            if ((FDateTime::UtcNow()-IFileManager::Get().GetTimeStamp(*Input)).GetTotalSeconds()<.75 && FFileHelper::LoadFileToArray(Buf, *Input) && Buf.Num() == sizeof(Values))
+            if (WardRigValidation::FreshCapture((FDateTime::UtcNow()-IFileManager::Get().GetTimeStamp(*Input)).GetTotalSeconds()) && FFileHelper::LoadFileToArray(Buf, *Input) && Buf.Num() == sizeof(Values))
             {
                 Captured = true;
                 for (int i = 0; i < 21; i++)
@@ -211,11 +223,16 @@ struct FWardRig
             if (B.Joint >= 0 && D.IsValidIndex(10 * B.Joint + 9))
             {
                 auto A = D.GetData() + 10 * B.Joint;
-                L.AddToTranslation(FVector(A[0], A[1], A[2]));
-                FQuat Q(A[3], A[4], A[5], A[6]);
-                if (Q.IsNormalized())
-                    L.SetRotation((L.GetRotation() * Q).GetNormalized());
-                L.SetScale3D(FVector(1 + A[7], 1 + A[8], 1 + A[9]));
+                bool Valid = true;
+                for (int K = 0; K < 10; ++K) Valid &= FMath::IsFinite(A[K]);
+                if (Valid)
+                {
+                    L.AddToTranslation(FVector(A[0], A[1], A[2]));
+                    FQuat Q(A[3], A[4], A[5], A[6]);
+                    if (Q.IsNormalized())
+                        L.SetRotation((L.GetRotation() * Q).GetNormalized());
+                    L.SetScale3D(FVector(1 + A[7], 1 + A[8], 1 + A[9]));
+                }
             }
             B.World = B.Parent < 0 ? L : L * Bones[B.Parent].World;
         }
@@ -227,7 +244,7 @@ struct FWardRig
             if (!Weights.IsValidIndex(F.BindIndices[n]))
                 continue;
             auto Ref = F.BindPose[n];
-            FVector Offset = Correction.IsValidIndex(F.BindIndices[n])? FVector(Correction[F.BindIndices[n]]):FVector::ZeroVector;
+            FVector Offset = ApplyMorph && Correction.IsValidIndex(F.BindIndices[n])? FVector(Correction[F.BindIndices[n]]):FVector::ZeroVector;
             MorphPeak=FMath::Max(MorphPeak,Offset.Size());
             FVector Delta = FVector::ZeroVector;
             for (auto &L : Weights[F.BindIndices[n]])

@@ -12,7 +12,7 @@ Move with WASD. Hold Space or left click to throw. Press Left Shift or E for a s
 
 When the curtain closes, the nurse can approach the marked doorway and press F to knock. A successful knock scores a point for staff. If seven seconds elapse first, patients score. This event can be disabled under 密会イベント.
 
-P pauses or resumes. Use the arrows to change settings. Open key bindings with Tab while paused, select an action with Enter and press a new key. Delete restores default bindings. B returns to role selection from pause or results. After a match, press Enter to play again or R to reuse the random seed. Esc pauses during play and exits from the pause or results screen. F8 stops optional face capture. The standard launch does not use a camera. The interface is in Japanese.
+P pauses or resumes. At the title, P opens settings and P or Esc returns. Use the arrows to change settings. Three CPU difficulty levels adjust movement and attack intervals for all five CPU characters; Normal keeps the original tuning. Open key bindings with Tab in settings, select an action with Enter and press a new key. Delete restores default bindings. B returns to role selection from pause or results. After a match, press Enter to play again or R to reuse the random seed. Esc pauses during play and exits from the pause or results screen. F8 stops optional face capture. The standard launch does not use a camera. The interface is in Japanese.
 
 ## 内容説明案
 
@@ -43,7 +43,7 @@ GTX 1070 Tiで1080p、各240フレームを3回ずつ比較した開発途中の
 |体と病棟|Source/Ward の生成処理と制作素材|外部モデル、フォント、テクスチャの取得記録とクレジットを確認する|
 |表情入力|Tools/FaceTrack.py と初回取得するモデル、依存パッケージ|各バージョンのライセンス・通知文とカメラ利用説明を照合する|
 |モーション|CMU Motion Capture Database の歩行、走行、投球。出典はREADME末尾|配布版のクレジットにも謝辞を記載する|
-|エンジンと音|UE 5.8、ゲーム内の効果音生成処理|同梱ライブラリの表記と最終ファイル一覧を照合する|
+|エンジンと音|UE 5.8 既存版 / UE 5.9 移行候補（未検証）、ゲーム内の効果音生成処理|同梱ライブラリの表記と最終ファイル一覧を照合する|
 
 ## 出荷と差し戻し
 
@@ -51,3 +51,6 @@ GTX 1070 Tiで1080p、各240フレームを3回ずつ比較した開発途中の
 2. 新規フォルダーでZIPを展開する。検証JSONとファイルハッシュの一致、6人の個別リグ、起動、3役、再戦、終了、更新前の設定引き継ぎを確認する。
 3. 公開前に権利、内容説明、入力、最低要件を確定し、Steamの非公開テスト環境で起動・更新・オフライン動作を確認する。未確認の項目があれば公開を保留する。
 4. 不具合時は対象版と再現条件を記録し、配信を止める。前回合格したビルドIDへ戻し、別フォルダーで前版のハッシュと起動・再戦を再確認する。設定が読めない場合は退避した旧設定をコピーして確認する。Steamでの実運用は未実施。
+
+## 5.9出荷候補との整合
+新規ルールは標準7点/90秒、短期3点/45秒、長期10点/120秒。談話室は追加候補。実機で確認できたもののみ販売ページに掲載する。Steamデポ用のステージングは任意の顔追跡用Python/CMDを除外するので、その機能を必須・標準搭載として記載しない。物理パッド、最低動作スペック、新規キャラクターの発売時収録は実機・実素材の確認後に確定。SteamRelease59.md の手順に従い、素材一覧と実際の許諾証拠を対応させる。

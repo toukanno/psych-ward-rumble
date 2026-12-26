@@ -1,5 +1,5 @@
 """Opt-in local face tracking for Ward. Frames stay in memory."""
-import argparse, hashlib, os, struct, subprocess, tempfile, time, urllib.request
+import argparse, hashlib, math, struct, subprocess, tempfile, time, urllib.request
 from pathlib import Path
 import cv2
 import mediapipe as mp
@@ -21,7 +21,26 @@ def model(path):
         path.write_bytes(data)
     return data
 
+def remove_capture_file(path):
+    # A short-lived Windows read lock must not prevent release of the camera.
+    for _ in range(4):
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            time.sleep(.02)
+
+def blend_values(result):
+    if not result.face_blendshapes:
+        return None
+    scores = {s.category_name:s.score for s in result.face_blendshapes[0]}
+    values = [scores.get(key) for key in CHANNELS]
+    if any(v is None or not math.isfinite(v) or not 0 <= v <= 1 for v in values):
+        return None
+    return values
+
 def track(args, dst):
+    stop, tmp = dst.with_suffix(".stop"), dst.with_suffix(".tmp")
     vision = mp.tasks.vision
     options = vision.FaceLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(model_asset_buffer=model(args.model)),
@@ -33,16 +52,19 @@ def track(args, dst):
             if not cap.isOpened():
                 raise RuntimeError("カメラの使用中のアプリを閉じ、Windows の権限を確認してください。" if args.camera else "動画を開けませんでした。")
             if args.camera:print(f"使用中のカメラ #{args.device} ({cap.getBackendName()})   F8 で停止",flush=True)
-            fps = min(120, max(1, cap.get(cv2.CAP_PROP_FPS) or 30))
+            fps = cap.get(cv2.CAP_PROP_FPS) or 30
+            fps = min(120, max(1, fps)) if math.isfinite(fps) else 30
             start = time.monotonic()
             old, count, found, previous = -1, 0, 0, None
+            last_sample, repeats = None, 0
             while game is None or game.poll() is None:
-                if dst.with_suffix(".stop").exists():break
+                if stop.exists():break
                 ok, frame = cap.read()
                 if not ok:
                     if args.camera or args.once or not found:
                         break
                     previous = None
+                    last_sample, repeats = None, 0
                     cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
                     ok, frame = cap.read()
                     if not ok:
@@ -53,17 +75,29 @@ def track(args, dst):
                 old, count = stamp, count+1
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 result = detector.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), stamp)
-                if result.face_blendshapes:
-                    scores = {s.category_name:s.score for s in result.face_blendshapes[0]}
-                    values = [scores[key] for key in CHANNELS]
+                if stop.exists() or (game is not None and game.poll() is not None):
+                    break
+                values = blend_values(result)
+                if values is not None:
+                    # カメラのフリーズ中に同じ表情を保持し続けない。
+                    repeats = repeats + 1 if last_sample == values else 1
+                    last_sample = values
+                    if args.camera and repeats >= 60:
+                        if repeats == 60:
+                            print("顔の入力が60フレーム変化していません。",flush=True)
+                        previous = None
+                        remove_capture_file(dst)
+                        continue
                     if previous:
                         values = [a*.75+b*.25 for a,b in zip(values, previous)]
                     previous = values
-                    tmp = dst.with_suffix(".tmp")
-                    tmp.write_bytes(struct.pack("<21f", *values))
                     try:
+                        tmp.write_bytes(struct.pack("<21f", *values))
+                        if stop.exists():
+                            break
                         tmp.replace(dst)
                     except PermissionError:
+                        remove_capture_file(tmp)
                         continue
                     found += 1
                     if found == 1:
@@ -72,18 +106,19 @@ def track(args, dst):
                             game = subprocess.Popen([str(args.game.resolve()), "-WardFace="+str(dst.resolve()),"-WardCaptureActive"])
                 else:
                     previous = None
-                    try:
-                        dst.unlink(missing_ok=True)
-                    except PermissionError:
-                        pass
+                    last_sample, repeats = None, 0
+                    remove_capture_file(dst)
                     if not found and time.monotonic()-start > 20:
                         break
             print(f"Tracked {found}/{count} frames")
             if not found:
                 raise RuntimeError("No face detected")
         finally:
-            cap.release()
-            dst.unlink(missing_ok=True)
+            try:
+                cap.release()
+            finally:
+                for path in (dst, tmp, stop):
+                    remove_capture_file(path)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

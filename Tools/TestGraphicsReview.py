@@ -1,0 +1,130 @@
+"""Offline contact-sheet tests reuse the small synthetic release-gate fixtures."""
+from html.parser import HTMLParser
+import json
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+from unittest.mock import patch
+from urllib.parse import unquote
+
+import GraphicsReview as review
+import TestSteamGate
+import VisualQA
+
+
+class Index(HTMLParser):
+    def __init__(self, path):
+        super().__init__()
+        self.images, self.links, self.headings = [], [], []
+        self.feed(path.read_text(encoding="utf-8"))
+
+    def handle_starttag(self, tag, attrs):
+        attr = dict(attrs)
+        if tag == "img":
+            self.images.append(attr)
+        elif tag == "a":
+            self.links.append(attr["href"])
+        elif tag == "h2":
+            self.headings.append(attr["id"])
+        elif tag in ("base", "script", "iframe", "form"):
+            raise AssertionError(tag)
+
+
+class Review(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.stage = self.root / "Ward & QA"
+        self.previous = self.root / "前回 #1"
+        size = patch.object(VisualQA, "SIZE", (24, 16))
+        size.start()
+        self.addCleanup(size.stop)
+        TestSteamGate.Gate().visual_fixture(self.stage)
+
+    def test_offline_relative_index(self):
+        page = review.generate(self.stage)
+        html = page.read_text(encoding="utf-8")
+        self.assertIn('lang="ja"', html)
+        self.assertIn("目視確認が必要", html)
+        self.assertIn("Ward &amp; QA", html)
+        self.assertNotIn(str(self.stage), html)
+        self.assertNotIn("https:", html)
+        index = Index(page)
+        self.assertEqual(index.headings, list(review.SUITES))
+        self.assertEqual(len(index.images), 350)
+        for item in index.images:
+            self.assertTrue(item["alt"])
+            self.assertEqual(item["loading"], "lazy")
+            self.assertIn(item["src"], index.links)
+            self.assertTrue((self.stage / unquote(item["src"])).is_file())
+
+    def test_matching_previous_views(self):
+        shutil.copytree(self.stage, self.previous)
+        page = review.generate(self.stage, self.previous)
+        index = Index(page)
+        self.assertEqual(len(index.images), 700)
+        self.assertIn("%20%231/", index.images[0]["src"])
+        self.assertIn("前回", index.images[0]["alt"])
+        self.assertIn("今回", index.images[1]["alt"])
+        for item in index.images:
+            self.assertTrue((self.stage / unquote(item["src"])).is_file())
+
+    def test_previous_portraits_only(self):
+        saved = self.previous / "VisualQA/Saved"
+        shutil.copytree(self.stage / "VisualQA/Saved", saved)
+        page = review.generate(self.stage, saved)
+        self.assertEqual(len(Index(page).images), 530)
+
+    def test_previous_pose_metadata_must_match(self):
+        shutil.copytree(self.stage, self.previous)
+        manifest = self.previous / "HandQA/manifest.json"
+        data = json.loads(manifest.read_text())
+        data["screenshots"][0]["pose"] = "other"
+        manifest.write_text(json.dumps(data))
+        self.assertEqual(len(Index(review.generate(self.stage, self.previous)).images), 699)
+
+    def test_untrusted_paths_rejected(self):
+        manifest = self.stage / "VisualQA/manifest.json"
+        data = json.loads(manifest.read_text())
+        for path in ("../danger.png", "https://example.invalid/x.png", "C:/test.png",
+                     r"Screenshots\Windows\..\x.png", 'Screenshots/Windows/"><script>.png'):
+            data["screenshots"][0]["file"] = path
+            manifest.write_text(json.dumps(data))
+            with self.assertRaises(ValueError):
+                review.generate(self.stage)
+        self.assertFalse((self.stage / "GraphicsReview.html").exists())
+
+    def test_different_drive_keeps_original_bytes(self):
+        shot = next((self.stage / "VisualQA/Saved/Screenshots/Windows").glob("*.png"))
+        digest = review.hashlib.sha256(shot.read_bytes()).hexdigest()
+        with patch.object(review.os.path, "relpath", side_effect=ValueError("different drive")):
+            tag = review.picture(self.stage, shot, "比較", digest)
+        name = "Previous-" + digest + ".png"
+        self.assertIn(name, tag)
+        self.assertEqual((self.stage / name).read_bytes(), shot.read_bytes())
+
+    def test_current_digest_and_previous_digest_verified(self):
+        shutil.copytree(self.stage, self.previous)
+        for root in (self.previous, self.stage):
+            manifest = root / "VisualQA/manifest.json"
+            data = json.loads(manifest.read_text())
+            data["screenshots"][0]["sha256"] = "a" * 64
+            manifest.write_text(json.dumps(data))
+            with self.assertRaises(ValueError):
+                review.generate(self.stage, self.previous)
+
+    def test_link_to_external_image_rejected(self):
+        shot = next((self.stage / "VisualQA/Saved/Screenshots/Windows").glob("*.png"))
+        target = shot.replace(self.root / "elsewhere.png")
+        try:
+            shot.symlink_to(target)
+        except OSError:
+            self.skipTest("Symbolic link creation not available")
+        with self.assertRaisesRegex(ValueError, "Link outside"):
+            review.generate(self.stage)
+
+
+if __name__ == "__main__":
+    unittest.main()

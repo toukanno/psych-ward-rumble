@@ -1,3 +1,4 @@
+#include "WardWing.h"
 // Six bays. World-space dimensions are in centimetres.
 namespace
 {
@@ -22,9 +23,14 @@ V ViaDoor(V P, V Goal)
         V Exit = Door(A);
         if (FMath::Abs(P.X - Exit.X) > 54 && FMath::Abs(P.Y) > 920)
             return V(P.X, FMath::Sign(P.Y) * 900, 0);
+        if(FMath::Abs(P.X-Exit.X)>74)
+            return Exit+V(0,FMath::Sign(Exit.Y)*116,0);
         return Exit - V(0, FMath::Sign(Exit.Y) * 120, 0);
     }
     V Entry = Door(B);
+    // Clear the jamb before turning towards another door in the same corridor.
+    if(FMath::Abs(P.Y)>664 && FMath::Abs(P.X-Entry.X)>160)
+        return V(P.X,FMath::Sign(P.Y)*608,0);
     if (FMath::Abs(P.X - Entry.X) > 65)
         return Entry - V(0, FMath::Sign(Entry.Y) * 120, 0);
     return Entry + V(0, FMath::Sign(Entry.Y) * 148, 0);
@@ -35,30 +41,53 @@ V RightLane(V P,V Move){
         Move.X=FMath::Clamp((Lane*530.+FMath::Sign(Move.Y)*55-P.X)/45.,-1.,1.);
     return Move;
 }
-bool WallHit(V P, double Margin)
+bool BaseWallHit(V P, double Margin)
 {
     double Local=P.X-530*FMath::Clamp(FMath::RoundToInt(P.X/530.),-1,1); double X=FMath::Abs(Local);
     double Y = FMath::Abs(P.Y);
-    return (FMath::Abs(Y - Threshold) < Margin + 11 && X > 110 - Margin) ||
-           (Y > Threshold - Margin && X > 255 - Margin) || (Y > 1072 - Margin && X < 59 + Margin) ||
-        (FMath::Abs(Y-1226)<33+Margin && FMath::Abs(Local+163)<45+Margin) ||
-        (Y>870 && FMath::Abs(Local-85)<6+Margin && FMath::Abs(Y-1185)<8+Margin);
-}
-bool Sight(V A,V B,double Width=14){
-    int Steps=FMath::Max(1,FMath::CeilToInt(V::Dist2D(A,B)/12.));
-    for(int j=1;j<=Steps;++j)if(WallHit(FMath::Lerp(A,B,double(j)/Steps),Width))return false;
-    return true;
+    return (FMath::Abs(Y - Threshold) < Margin + 13 && X > 106.5 - Margin) ||
+           (Y > Threshold - Margin && X > 255 - Margin) || (FMath::Abs(Y-1185.) < 110.5 + Margin && X < 57.5 + Margin) ||
+        (FMath::Abs(Y-1226)<33+Margin && FMath::Abs(Local+163)<46.5+Margin) ||
+        (Y>870 && FMath::Abs(Local-85)<6+Margin && FMath::Abs(Y-1185)<32+Margin);
 }
 V SpawnLane(int Slot,bool Staff){
     constexpr double Lanes[]={0.,-422.,422.};
     return V(Lanes[Slot%3],Staff?553.:-553.,0);
 }
-bool InReach(V Point,int RoomId){
-    auto D=Door(RoomId);
-    return (Bay(Point)<0||Bay(Point)==RoomId)&&FMath::Abs(Point.X-D.X)<102 &&
-        V::Dist2D(Point,D)<=166 && Sight(Point,D,7);
+
+bool CameraOverlap(V P,V Eye,bool Self,float Length)
+{
+    return (Self && Length<.32f)||V::DistSquared2D(P,Eye)<78.*78.;
 }
-V Constrain(V Start, V End)
+} // namespace
+bool AWardHUD::WallHit(V P, double Margin) const
+{
+    return BaseWallHit(P, Margin) || (RoundArena == 1 && WardCombat::LoungeBlocked(P.X,P.Y,Margin));
+}
+float AWardHUD::WallFraction(V A,V B,double Width) const
+{
+    int Steps=FMath::Max(1,FMath::CeilToInt(V::Dist2D(A,B)/6.));
+    if(WallHit(A,Width))return 0;
+    for(int j=1;j<=Steps;++j)if(WallHit(FMath::Lerp(A,B,double(j)/Steps),Width))
+    {
+        double Low=double(j-1)/Steps, High=double(j)/Steps;
+        for(int k=0;k<8;k++){double Mid=(Low+High)*.5; if(WallHit(FMath::Lerp(A,B,Mid),Width))High=Mid;else Low=Mid;}
+        return float(High);
+    }
+    return 2;
+}
+bool AWardHUD::Sight(V A,V B,double Width) const
+{
+    const int Steps=FMath::Max(1,FMath::CeilToInt(V::Dist2D(A,B)/12.));
+    for(int j=0;j<=Steps;++j)if(WallHit(FMath::Lerp(A,B,double(j)/Steps),Width))return false;
+    return true;
+}
+bool AWardHUD::InReach(V P,int RoomId) const
+{
+    const V D=Door(RoomId);
+    return (Bay(P)<0||Bay(P)==RoomId)&&FMath::Abs(P.X-D.X)<102&&V::Dist2D(P,D)<=166&&Sight(P,D,7);
+}
+V AWardHUD::Constrain(V Start, V End) const
 {
     int Steps = FMath::Max(1, FMath::CeilToInt((End - Start).Size() / 12.));
     V D = (End - Start) / Steps;
@@ -75,12 +104,119 @@ V Constrain(V Start, V End)
     }
     return Start;
 }
-} // namespace
+V AWardHUD::SeparateFighter(V Start,V Push,bool Ally) const
+{
+    V Goal=Start+Push;
+    const int From=Bay(Start);
+    if(Ally && From>=0 && Bay(Goal)!=From)
+        Goal.Y=FMath::Sign(Start.Y)*(Threshold+1.);
+    return Constrain(Start,Goal);
+}
+// The character root is at the soles. Keep the rotated torso and legs inside the free floor area.
+double AWardHUD::KnockScale(V P, float Wait, const FQuat& Attitude) const
+{
+    const double ScaleLimit=FMath::Clamp((Wait-1.76)*1.35,.001,.7);
+    const double Span=65. + 191.*Attitude.GetAxisZ().Size2D();
+    if(!WallHit(P,Span*ScaleLimit))return ScaleLimit;
+    double Low=0.,High=ScaleLimit;
+    for(int i=0;i<10;i++){
+        const double Mid=(Low+High)*.5;
+        if(WallHit(P,Mid*Span))High=Mid;
+        else Low=Mid;
+    }
+    return FMath::Max(.001,Low);
+}
+V AWardHUD::BehindPlayer(V P,R Direction,double Side,float Dt,float& Length) const
+{
+    const V Pivot=P+V(0,0,173);
+    V End=P+Direction.RotateVector(V(-237,64*Side,183));
+    End.X=FMath::Clamp(End.X,-786.,786.);
+    End.Y=FMath::Clamp(End.Y,-1320.,1320.);
+    // 談話室の家具にも共通の連続判定を使い、障害物手前でカメラを止める。
+    const float Contact=WallFraction(Pivot,End,16);
+    const float Limit=Contact<=1.f ? FMath::Max(0.f,Contact-.025f) : 1.f;
+    Length=FMath::Min(Limit,FMath::FInterpTo(Length,Limit,Dt,8.f));
+    return Pivot+(End-Pivot)*Length;
+}
 void AWardHUD::BuildBays()
 {
+    // 西棟は天井と一緒に切り替える。俯瞰カメラや人物撮影時には非表示。
+    if (!Series)
+    {
+        TMap<int,UInstancedStaticMeshComponent*> Batches;
+        WardWing::Build([&](const WardWing::Piece &Piece) {
+            auto &Batch=Batches.FindOrAdd(Piece.Batch());
+            if (!Batch)
+            {
+                // 空の色だけは照明に追従する。固定色の複製を作らず既存の天井材で形状を取得。
+                const int Prototype=Piece.Color==WardWing::Sky ? WardWing::Plaster : Piece.Color;
+                auto Model=Part(Ceiling,V::ZeroVector,V(1.),Prototype,Piece.Shape,Piece.Glow());
+                if (!Model) return;
+                Batch=NewObject<UInstancedStaticMeshComponent>(Ceiling);
+                Batch->SetupAttachment(Ceiling->GetRootComponent());
+                Batch->SetStaticMesh(Model->GetStaticMesh());
+                Batch->SetMaterial(0,Model->GetMaterial(0));
+                if (Piece.Color==WardWing::Sky && Base)
+                {
+                    WestSky=UMaterialInstanceDynamic::Create(Base,this);
+                    if (WestSky)
+                    {
+                        WestSky->SetVectorParameterValue(TEXT("Paint"),Pig(WardWing::Sky));
+                        WestSky->SetVectorParameterValue(TEXT("Glow"),Pig(WardWing::Sky)*.65f);
+                        Batch->SetMaterial(0,WestSky);
+                    }
+                }
+                Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                Batch->SetCastShadow(false);
+                if (Piece.Detail) Batch->SetCullDistances(WardWing::NearStart,WardWing::NearEnd);
+                Batch->RegisterComponent();
+                Model->DestroyComponent();
+            }
+            Batch->AddInstance(FTransform(R(0,0,Piece.Roll),V(Piece.X,Piece.Y,Piece.Z),
+                                          V(Piece.Depth,Piece.Width,Piece.Height)*.01));
+        });
+        auto Plaque=[&](double X,double Y,double Z,const TCHAR *Name) {
+            auto Text=NewObject<UTextRenderComponent>(Ceiling);
+            Text->SetupAttachment(Ceiling->GetRootComponent());
+            Text->SetRelativeLocation(V(X,Y,Z));
+            Text->SetHorizontalAlignment(EHTA_Center);
+            Text->SetWorldSize(19);
+            Text->SetTextRenderColor(Pig(Snow).ToFColorSRGB());
+            Text->SetText(FText::FromString(Name));
+            Text->SetCastShadow(false);
+            Text->RegisterComponent();
+        };
+        Plaque(-1085,-487,281,TEXT("EXAM  03"));
+        Plaque(-1085,487,281,TEXT("DINING"));
+        Plaque(-1230,1135,228,TEXT("WC"));
+    }
+    Lounge = Root();
+    Lounge->SetActorHiddenInGame(true);
+    for (int Sign : {-1,1})
+    {
+        const double X = Sign * 440.;
+        // Two upholstered booth islands, inside the same collision footprints.
+        Part(Lounge,{X,0,1},{258,286,2},0x9b896b);
+        Part(Lounge,{X,0,26},{192,222,52},0x544b42);
+        Part(Lounge,{X,0,51},{200,230,22},0x426e70,1);
+        Part(Lounge,{X+Sign*83,0,84},{34,230,70},0x426e70,1);
+        for (int End : {-1,1})
+            Part(Lounge,{X,End*98.,74},{200,34,46},0x365b60,1);
+        for(int Cushion=-1;Cushion<=1;++Cushion)
+        {
+            Part(Lounge,{X-Sign*8,Cushion*57.,64},{138,54,13},0x6d9a94,1);
+            Part(Lounge,{X+Sign*70,Cushion*57.,100},{22,54,37},0x6d9a94,1);
+        }
+        Part(Lounge,{X-Sign*42,-36,79},{42,30,12},0xd0af89,1);
+        Part(Lounge,{X-Sign*46,42,80},{42,28,12},0xd7d9c1,1);
+    }
+    Part(Lounge,{0,0,1},{300,490,2},0x537b7d);
+    for(int Mark:{-1,1})
+        Part(Lounge,{Mark*137.,0,2},{5,472,1},0xb4c7b6);
     Dividers = Root();
     Curtain = Root();
     Curtain->SetActorHiddenInGame(true);
+    auto WearMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Real/M_WardWearV1.M_WardWearV1"));
     for (int i = 0; i < 6; i++)
     {
         V D = Door(i);
@@ -103,13 +239,56 @@ void AWardHUD::BuildBays()
         }
         Box(0, 0, 274, {238, 20, 78}, 0xe8e4d8);
         Box(0, -12, 251, {228, 6, 11}, Color);
-        Box(0, -18, 267, {98, 6, 19}, Snow, 1);
+        // Open sliding leaf parked beside the entrance; its handle remains outside the walking lane.
+        Box(174, -20, 119, {116, 6, 238}, 0xb7a48c);
+        Box(174, -24, 119, {110, 2, 230}, 0xc6b79e);
+        Box(125, -28, 115, {5, 7, 27}, Steel);
+        Box(125, -32, 115, {3, 6, 19}, 0x77817e);
+        if (WearMaterial)
+        {
+            FWardSurface Wear;
+            V Center = D + V(-187, -S*17, 51);
+            Wear.Vertices = {Center + V(-63,0,42), Center + V(63,0,42), Center + V(-63,0,-42), Center + V(63,0,-42)};
+            Wear.Normals.Init(V(0,-S,0),4);
+            Wear.UV = {{0,0},{1,0},{0,1},{1,1}};
+            Wear.Indices = {0,1,2,2,1,3};
+            auto Layer = Wear.Finish(Dividers,Dividers->GetRootComponent(),3);
+            Layer->SetMaterial(0,WearMaterial);
+            Layer->SetCastShadow(false);
+        }
+        Box(0, -18, 267, {98, 6, 19}, Snow, .25f);
+        // Physical room number; attached to the divider so the overhead cutaway stays consistent.
+        auto Number = NewObject<UTextRenderComponent>(Dividers);
+        Number->SetupAttachment(Dividers->GetRootComponent());
+        Number->SetRelativeLocation(D + V(0, -S * 23, 260));
+        Number->SetRelativeRotation(R(0, S > 0 ? -90 : 90, 0));
+        Number->SetHorizontalAlignment(EHTA_Center);
+        Number->SetWorldSize(15);
+        Number->SetTextRenderColor(Pig(Ink).ToFColorSRGB());
+        Number->SetText(FText::AsNumber(301+i));
+        Number->RegisterComponent();
+        for (int J : {-1, 1})
+        {
+            Box(J * 108, -12, 230, {5, 6, 18}, Steel);
+            Box(J * 240, 302, 5, {6, 573, 10}, 0x858e85);
+        }
         // Bedside cabinet, slippers and folded linens.
         double X = D.X - 163, Y = D.Y + S * 496;
         // A matching bedside light, book stack and blanket make each bay easy to identify.
         const int Palette[]={0x4e9491,0xe59955,0x697dbc,0xd2ac53,0xaf6991,0x5b9074};
         int Accent=Palette[i];
         Part(Room,{D.X,S*1150.,94},{107,55,4},Accent);
+        // Bed linen seams and rounded pillow edges; visual-only details.
+        for (int k : {-1, 1})
+        {
+            Part(Room, {D.X + k * 51, S * 1150., 96}, {2, 53, 1}, 0xd2dcda);
+            Part(Room, {D.X + k * 38, S * 1255., 86}, {11, 43, 13}, Snow, 1);
+        }
+        Part(Room, {D.X, S * 1124., 96}, {98, 2, 1}, 0xd2dcda);
+        Box(242, 180, 200, {4, 45, 62}, 0xd6d7ce);
+        Box(239, 180, 212, {2, 35, 37}, Snow);
+        for (int k=0;k<4;++k)
+            Box(237,180,204+k*5,{1,26,1},0x8e9b97);
         for(int n=0;n<=i;n++)Part(Room,{X+16,Y,97.+n*3},{29,22,3},n%2?Snow:Accent);
         Part(Room,{X-18,Y,112},{4,4,40},Steel,2);
         Part(Room,{X-18,Y,132},{25,25,21},Accent,2,.32f);
@@ -129,15 +308,31 @@ void AWardHUD::BuildBays()
             Part(Room, {D.X + 130 + j * 14, D.Y + S * 333, 5}, {19, 39, 10}, Color, 1);
         Part(Room, D + V(0, -S * 46, 1), {204, 55, 1}, Color);
     }
+    UMaterialInstanceDynamic *Fabric[2]{};
+    if (auto Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Real/M_WardCurtainV1.M_WardCurtainV1")))
+    {
+        for (int I = 0; I < 2; ++I)
+        {
+            Fabric[I] = UMaterialInstanceDynamic::Create(Material, Curtain);
+            Fabric[I]->SetVectorParameterValue(TEXT("Paint"), Pig(I ? 0x537f89 : 0x86b4b9));
+        }
+    }
     for (int j = -13; j <= 13; j++)
-        Part(Curtain, {j * 8., j % 2 * 4., 113}, {9, 8, 222}, j % 2 ? 0x537f89 : 0x86b4b9);
+    {
+        int I = FMath::Abs(j) % 2;
+        // 織物を使う時は専用の単色マテリアルを重複生成しない。
+        const int Paint = Fabric[I] ? Snow : (I ? 0x537f89 : 0x86b4b9);
+        auto Fold = Part(Curtain, {j * 8., j % 2 * 4., 113}, {9, 8, 222}, Paint);
+        if (Fabric[I])
+            Fold->SetMaterial(0, Fabric[I]);
+    }
     Part(Curtain, {0, 0, 228}, {236, 9, 7}, Steel);
     for (int k = 0; k < 26; k++)
     {
         double t = k * 2 * PI / 26.;
         double x = 16 * FMath::Pow(FMath::Sin(t), 3.);
         double z = 13 * FMath::Cos(t) - 5 * FMath::Cos(2 * t) - 2 * FMath::Cos(3 * t) - FMath::Cos(4 * t);
-        Part(Curtain, {x * 2.2, 0, 282 + z * 2.2}, {11, 11, 11}, 0xfa5676, 1, 2.4);
+        Part(Curtain, {x * 2.2, 0, 282 + z * 2.2}, {11, 11, 11}, 0xfa5676, 1, 2.4f);
     }
 }
 bool AWardHUD::Private(int I) const
@@ -172,7 +367,8 @@ void AWardHUD::EndCall(int Side)
     }
 }
 bool AWardHUD::ReadyToKnock()const{
-    return CallState==2 && Responder>=0 && People[Responder].Wait<=0 && InReach(People[Responder].P,CallBay);
+    if(CallState!=2 || Responder<0 || People[Responder].Wait>0)return false;
+    return InReach(People[Responder].P,CallBay);
 }
 void AWardHUD::UpdateCall(float Dt)
 {
@@ -197,7 +393,7 @@ void AWardHUD::UpdateCall(float Dt)
                 Responder = i;
                 break;
             }
-        PopSound(this, 580, 980, .2);
+        PopSound(this, 580, 980, .2f);
     }
     if (!CallState)
         return;
@@ -225,7 +421,7 @@ void AWardHUD::UpdateCall(float Dt)
                 People[I].Body->SetActorHiddenInGame(true);
             Curtain->SetActorLocation(D);
             Curtain->SetActorHiddenInGame(false);
-            PopSound(this, 440, 890, .32);
+            PopSound(this, 440, 890, .32f);
         }
         else if (CallTime <= 0)
             EndCall(-1);

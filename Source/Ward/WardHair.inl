@@ -1,3 +1,4 @@
+#include "WardHairProfile.h"
 #include "GroomAsset.h"
 #include "GroomComponent.h"
 #if WITH_EDITOR
@@ -57,6 +58,7 @@ bool AWardMode::BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial)
                 Line += 1.1;
             if (Q.Z < Line + Rng.FRandRange(-.35f, .35f) || Q.Y > 10. || (Q.Z < 161.8 && Q.Y > 0))
                 continue;
+            const double EdgeWeight = WardHairProfile::Edge(Q.Z, Line);
             auto Root = Shape(Q);
             auto N = FVector(Root.X + 2.2, Root.Y * 1.38, (Root.Z - 13.) * .86).GetSafeNormal();
             auto Dir = FVector(-.8, Root.Y > .5 ? 1. : -1., -1.4);
@@ -66,7 +68,7 @@ bool AWardMode::BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial)
             if (Style == 4)
                 Dir.X = .1;
             auto D = FVector::VectorPlaneProject(Dir, N).GetSafeNormal();
-            double L = Rng.FRandRange(.68f, 1.16f) * (Style == 3 ? 1.4 : Style == 4 ? 3.8 : 3.);
+            double L = WardHairProfile::LengthFactor(EdgeWeight) * Rng.FRandRange(.68f, 1.16f) * (Style == 3 ? 1.4 : Style == 4 ? 3.8 : 3.);
             double Loft = Rng.FRandRange(.18f, .65f) * (Style == 3 ? .43 : Style == 4 ? 1.28 : .83);
             double Wave = Rng.FRandRange(-.12, .12);
             auto Id = Desc.AddStrand();
@@ -74,7 +76,7 @@ bool AWardMode::BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial)
             for (int k = 0; k < 8; k++)
             {
                 double t = k / 7., s = L * t;
-                auto P = Root + D * s + N * (-.09 + Loft * FMath::Sin(t * 2.62) - s * s * .054) +
+                auto P = Root + D * s + N * (WardHairProfile::Offset(EdgeWeight,t) + Loft * FMath::Sin(t * 2.62) - s * s * .054) +
                          FVector::CrossProduct(D, N) * (Wave * FMath::Sin(4 * t));
                 if(Style==5){
                     const double Side=Root.Y> -1.3?1.:-1.;
@@ -83,7 +85,7 @@ bool AWardMode::BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial)
                 }
                 auto Vid = Desc.AddVertex();
                 SetHairVertexAttribute(Desc, Vid, HairAttribute::Vertex::Position, FVector3f(P));
-                SetHairVertexAttribute(Desc, Vid, HairAttribute::Vertex::Width, float(.012 * (1 - .91 * t * t)));
+                SetHairVertexAttribute(Desc, Vid, HairAttribute::Vertex::Width, float(.012 * WardHairProfile::RadiusFactor(t,EdgeWeight)));
             }
             Count++;
         }

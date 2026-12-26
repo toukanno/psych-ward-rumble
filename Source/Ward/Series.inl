@@ -4,11 +4,12 @@ void AWardHUD::SeriesStep(){
     static FString Data=TEXT("Run,Variant,Job,Patient,Medical,Seconds,FirstPoint,PlayerDamage,CpuDamage,QuickKO,Calls,Knocks,PatientUses,PatientHits,CartUses,CartHits,StampUses,StampHits,Shots,PeakShots,EndHP,PrivateSeconds,CartSeconds,MemoryMiB\n");
     if(Run>=90){
         FFileHelper::SaveStringToFile(Data,*(FPaths::ProjectSavedDir()/TEXT("Series.csv")));
-        PlayerOwner->ConsoleCommand(TEXT("quit"));return;
+        FPlatformMisc::RequestExit(false);return;
     }
     int Seed=Run/3,Variant=Run%3;
     Test=true;Series=true;IdleTrial=Variant==2;NoCall=Variant==1;
-    MatchRandom.Initialize(51833+Seed);
+    MatchCode=51833+Seed;
+    MatchRandom.Initialize(MatchCode);
     Time=Seed*.541f; Lead=Seed%4;
     BeginRound(Seed%3);
     int First=-1,Peak=0,Calls=0;

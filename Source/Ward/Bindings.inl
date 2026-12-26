@@ -1,4 +1,11 @@
 namespace{
+bool WardStoreText(const FString &Data,const FString &Path){
+    const FString Temp=Path+TEXT(".tmp");
+    if(!FFileHelper::SaveStringToFile(Data,*Temp))return false;
+    if(IFileManager::Get().Move(*Path,*Temp,true,true))return true;
+    IFileManager::Get().Delete(*Temp,false,true);
+    return false;
+}
 const TCHAR* Actions[]={TEXT("前進"),TEXT("後退"),TEXT("左へ移動"),TEXT("右へ移動"),TEXT("攻撃"),TEXT("攻撃 予備"),TEXT("必殺技"),TEXT("必殺技 予備"),TEXT("ノック"),TEXT("視点")};
 const FKey InitialKeys[]={EKeys::W,EKeys::S,EKeys::A,EKeys::D,EKeys::SpaceBar,EKeys::LeftMouseButton,EKeys::LeftShift,EKeys::E,EKeys::F,EKeys::Q};
 bool AllowedKey(FKey Key){
@@ -7,24 +14,37 @@ bool AllowedKey(FKey Key){
       &&Key!=EKeys::Delete&&Key!=EKeys::Left&&Key!=EKeys::Right&&Key!=EKeys::Up&&Key!=EKeys::Down
       &&Key!=EKeys::LeftAlt&&Key!=EKeys::RightAlt&&Key!=EKeys::LeftCommand&&Key!=EKeys::RightCommand;
 }
+bool RestoreKeys(const FString &Data, FKey (&Restored)[10]){
+    for(int i=0;i<10;++i)Restored[i]=InitialKeys[i];
+    TArray<FString> Saved;
+    Data.ParseIntoArray(Saved,TEXT(","),false);
+    if(Saved.Num()==11&&Saved.Last().TrimStartAndEnd().IsEmpty())Saved.Pop();
+    if(Saved.Num()!=10)return false;
+    TSet<FKey> Unique;
+    FKey Candidate[10];
+    for(int i=0;i<10;++i){
+        FString Value=Saved[i].TrimStartAndEnd();
+        if(Value.IsEmpty()||Value.Len()>64)return false;
+        Candidate[i]=FKey(FName(*Value));
+        if(!AllowedKey(Candidate[i])||Unique.Contains(Candidate[i]))return false;
+        Unique.Add(Candidate[i]);
+    }
+    for(int i=0;i<10;++i)Restored[i]=Candidate[i];
+    return true;
 }
-void AWardHUD::KeyMap(bool Load){
+}
+bool AWardHUD::KeyMap(bool Load){
     FString Path=FPaths::ProjectSavedDir()/TEXT("Controls.ini");
     if(Load){
-        FString Data;TArray<FString> Saved;
+        FString Data;
         if(!Test)FFileHelper::LoadFileToString(Data,*Path);
-        Data.ParseIntoArray(Saved,TEXT(","),true);
-        TSet<FKey> Unique;
-        if(Saved.Num()==10)for(int i=0;i<10;++i){
-            Bound[i]=FKey(FName(*Saved[i]));
-            if(AllowedKey(Bound[i]))Unique.Add(Bound[i]);
-        }
-        if(Unique.Num()!=10)for(int i=0;i<10;i++)Bound[i]=InitialKeys[i];
+        return RestoreKeys(Data,Bound);
     }else if(!Test){
         FString Data;
         for(auto &Key:Bound)Data+=Key.ToString()+TEXT(",");
-        FFileHelper::SaveStringToFile(Data,*Path);
+        return WardStoreText(Data,Path);
     }
+    return true;
 }
 FString AWardHUD::KeyName(int i)const{
     auto Key=Bound[i];
@@ -46,7 +66,7 @@ void AWardHUD::ChangeKeys(){
             for(int i=0;i<10;i++)if(i!=ActionIndex&&Bound[i]==Key){
                 KeyMessage=FString::Printf(TEXT("使用中   %s"),Actions[i]);return;
             }
-            Bound[ActionIndex]=Key;Choosing=false;KeyMap(false);KeyMessage=TEXT("保存しました");return;
+            Bound[ActionIndex]=Key;Choosing=false;KeyMessage=KeyMap(false)?TEXT("保存しました"):TEXT("保存できません（今回のみ適用）");return;
         }
     }else{
         if(Press(EKeys::Up))ActionIndex=(ActionIndex+9)%10;
@@ -54,7 +74,7 @@ void AWardHUD::ChangeKeys(){
         if(Press(EKeys::Enter)){Choosing=true;KeyMessage=TEXT("キーを押してください   /   ESC 取消");}
         if(Press(EKeys::Delete)){
             for(int i=0;i<10;i++)Bound[i]=InitialKeys[i];
-            KeyMap(false);KeyMessage=TEXT("初期設定に戻しました");
+            KeyMessage=KeyMap(false)?TEXT("初期設定に戻しました"):TEXT("保存できません（今回のみ適用）");
         }
     }
 }
