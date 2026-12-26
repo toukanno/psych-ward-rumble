@@ -231,7 +231,7 @@ def verify_once(root, baseline=None):
         report["renderer"]=AssetAudit.render_info(stage / "Test/Saved/GraphicsCVars.csv")
         counts = {}
         for name, expected in {"VisualQA": len(VisualQA.expected()), "EnvironmentQA": 28, "PoseQA": 90,
-                               "FacilityQA": 16, "HandQA": 36, "Test": 20}.items():
+                               "FacilityQA": 16, "HandQA": 36, "Test": len(Release.GAMEPLAY_SHOTS)}.items():
             manifest = json.loads((stage / name / "manifest.json").read_text(encoding="utf-8"))
             if (manifest["count"] != expected or len(manifest["screenshots"]) != expected
                     or manifest["captureValidated"] is not True):

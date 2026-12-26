@@ -1,18 +1,24 @@
 # WARD 03 発売前レビュー用原稿
 
+> UE 5.9 統合版は Windows でのビルド、実画面の撮影、物理コントローラーでの操作確認が未実施です。以下の撮影枚数は検査計画です。
+
 ## ストア短文案
 
 消灯後、枕が飛び、カートが突っ込み、巨大ハンコが床に「要再提出」を刻む。架空の精神科病棟を舞台に、患者・看護師・医師から主役を選ぶ、ひとり用の3対3アクション。仲間と7点先取を狙おう。
 
 ## English controls
 
-Choose Patient (1), Nurse (2) or Doctor (3). Press Tab at the title to select one of four patients. The other five characters are computer-controlled. Score a knockout for one point. First to seven wins, or lead when the 90-second clock expires.
+Choose Patient (1), Nurse (2) or Doctor (3). Press Tab at the title to select one of four patients. The other five characters are computer-controlled. Score a knockout for one point. Under the standard rules, be first to seven points or lead when the 90-second clock expires.
 
 Move with WASD. Hold Space or left click to throw. Press Left Shift or E for a spinning pillow attack, cart dash or giant stamp, depending on your role. Q switches between overhead and shoulder views. In shoulder view, W moves forward relative to the camera.
 
+As the nurse or doctor, tap the right mouse button (RMB) or LT just before a pillow arrives. You have 0.35 seconds to return one regular pillow. The quilt takes two seconds to recharge. During the director’s patrol, keep moving to dodge incoming attacks. Nobody can start a new attack for 0.8 seconds.
+
 When the curtain closes, the nurse can approach the marked doorway and press F to knock. A successful knock scores a point for staff. If seven seconds elapse first, patients score. This event can be disabled under 密会イベント.
 
-P pauses or resumes. At the title, P opens settings and P or Esc returns. Use the arrows to change settings. Three CPU difficulty levels adjust movement and attack intervals for all five CPU characters; Normal keeps the original tuning. Open key bindings with Tab in settings, select an action with Enter and press a new key. Delete restores default bindings. B returns to role selection from pause or results. After a match, press Enter to play again or R to reuse the random seed. Esc pauses during play and exits from the pause or results screen. F8 stops optional face capture. The standard launch does not use a camera. The interface is in Japanese.
+P pauses or resumes. At the title, P opens settings and P or Esc returns. Use the arrows to change settings. Three CPU difficulty levels adjust movement and attack intervals for all five CPU characters. Only CPU staff on Hard use the quilt. Open key bindings with Tab in settings, select an action with Enter and press a new key. Delete restores default bindings. B returns to role selection from pause or results. Esc pauses during play and exits from the pause or results screen. F8 stops optional face capture. The standard launch does not use a camera. The interface is in Japanese.
+
+On the results screen, press V or controller X to watch the selected highlight at 0.75× speed when available. Press V or Esc (controller X or B) to stop playback and return to the results. Press Enter or controller A for a new match. R or controller LB starts a rematch with the same random seed.
 
 ## 内容説明案
 
@@ -24,15 +30,32 @@ P pauses or resumes. At the title, P opens settings and P or Esc returns. Use th
 |---|---|
 |0〜4|Ward1 と Ward3 の役選択から患者4人へ切り替える。|
 |4〜11|Ward6 と同じ俯瞰構図で回転枕を見せ、7点先取の字幕を載せる。|
-|11〜18|Ward14 の肩越しからカート突進へ。空振りハンコの床印を別カットで寄る。|
+|11〜18|Ward14 の肩越しからカートの荷崩れ、布団返し、空振りハンコの「要再提出」へつなぐ。|
 |18〜25|Curtain と同じ入口でノックし、12個の枕が飛び出す瞬間へつなぐ。|
-|25〜30|勝敗と個人の記録を見せてタイトルで閉じる。|
+|25〜30|勝敗から珍プレー再生に切り替え、タイトルで閉じる。|
 
 静止画を使った絵コンテ。実機で動画を撮影し、UIなしのスクリーンショットも別途選ぶ。字幕は英語UI対応と誤認させない。
 
 ## 環境と入力
 
-GTX 1070 Tiで1080p、各240フレームを3回ずつ比較した開発途中の測定。Groom有効の平均fpsの中央値は67.36、下位1%の中央値は44.21。単一機種のため最低要件は未確定。別GPU・低メモリ機・初回起動で再測定する。パッドは左スティック移動、右スティック視点、RT攻撃、A必殺技、Xノック、Y視点、Start停止を実装。物理パッドおよびSteam Inputは未検証のためストアの対応表示は保留。
+統合前の開発版ではGTX 1070 Tiで1080p、各240フレームを3回ずつ比較した。Groom有効の平均fpsの中央値は67.36、下位1%の中央値は44.21。UE 5.9 統合版の性能は未測定。別GPU・低メモリ機・初回起動でも再測定して最低要件を決める。
+
+ゲームパッドは左スティック移動、右スティック視点、RT攻撃、LT布団返し、A必殺技、Xノック、Y視点、Start停止。結果画面ではXが珍プレー再生、Aが新規対戦、LBが同じ乱数シードでの再戦。物理パッドとSteam Inputを確認するまでストアの対応表示は保留する。
+
+## UE 5.9 実画面の確認計画
+
+Windows で `BuildTest59.cmd` を実行し、専用検査386枚、通常プレイ・メニュー20枚、追加演出6枚の計412枚を検査する。撮影検査後の `Ward03-Review.zip` には顔30枚とプレイ画面26枚の計56枚を収録する。保存先は `Saved/Graphics59/last.json` の `reviewArchive` で確認する。以下の6枚を原寸で確認し、タイミングや入力は実際にプレイして確認する。
+
+| 撮影名 | 実機で確認すること |
+|---|---|
+| ComicSpill | 看護師のカートが空振りして壁に当たると最大3個の枕が飛び出す。追加ダメージはなく、再戦時に枕が残らない。 |
+| ComicPatrol | 院長巡回は練習と密会中には発生しない。1秒の予告後、0.8秒間は移動できるが新しい攻撃は出せない。飛んでいる枕は当たる。 |
+| ComicQuilt | 看護師と医師が右クリック（RMB）または LT で患者の通常枕を0.35秒以内に1個だけ返す。威力は14で味方には当たらない。必殺技と返した枕は対象外。再使用は発動から2秒後。 |
+| ComicApproved | 巨大ハンコが発動から0.52秒後に着地し、ダメージを与えると「承認済」が読める。 |
+| ComicRejected | 着地前に避けると「要再提出」が読める。 |
+| ComicReplay | 結果画面の V / パッドの X で1場面を0.75倍速で再生。V・Esc / パッドの X・B で結果に戻り、得点が変わらない。R / LB は従来どおり同じ乱数シードで再戦できる。 |
+
+珍プレーは人物の姿勢や小道具の位置を一時的にメモリへ記録する。次の試合で消去し、練習中は記録しない。動画の書き出しや試合全体の再生には対応していない。オフラインの判定テストに合格しても、実画面・操作・性能は別途確認する。
 
 ## 素材台帳
 

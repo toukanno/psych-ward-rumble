@@ -26,6 +26,7 @@ def gameplay_unit():
         + extract(header, "FContender People[6];", "AActor *Root();")
         + extract(header, "void Make(", "void DrawVisualQA();")
         + extract(header, "void BeginRound(", "void Show();")
+        + "    void RecordMoment(){}\n"
         + "};\n"
     )
     # Make のモデル作成、FinishRound のファイル出力を外し、チーム割当と試合終了を使う。
@@ -33,12 +34,18 @@ def gameplay_unit():
         extract(game, "void AWardHUD::Make(", "auto A = F.Body;")
         + extract(game, "int Cast[4]", "if (Series)")
         + "}\n"
+        + '#include "WardCargo.inl"\n'
+        + "void AWardHUD::PoseQuilt(FContender&){}\n"
+        + "void AWardHUD::ResetMoments(){}\n"
+        + "void AWardHUD::MarkMoment(WardMoment::Kind,V){}\n"
         + bays[:bays.index("void AWardHUD::BuildBays()")]
         + bays[bays.index("bool AWardHUD::Private"):]
         + extract(game, "void AWardHUD::Award(", "if (Test || RoundSaved)")
         + "}\n"
         + extract(game, "V AWardHUD::SafeSpawn(", "void AWardHUD::Show()")
     )
+    comedy = (SOURCE / "ComedyQA.inl").read_text(encoding="utf8")
+    logic += extract(comedy, "bool AWardHUD::StageComedy(", "void AWardHUD::DrawComedyQA()")
     # ゲーム内の QA と同じ初期化、操作、判定を実行する。アサーションの欠落も失敗にする。
     after_elbows = qa[qa.index('Check(TEXT("Elbows")'):]
     assertions = (
@@ -63,6 +70,8 @@ int main()
 {
     AWardHUD hud{};
     hud.RecordQA();
+    for (int scene=0; scene<6; ++scene)
+        std::cout<<"StageComedy"<<scene<<"="<<int(hud.StageComedy(scene))<<"\n";
 }
 '''
     return program, expected
@@ -72,8 +81,8 @@ class Gameplay(unittest.TestCase):
     def test_wardtest_logic(self):
         unit, expected = gameplay_unit()
         self.assertTrue({"AimReplace", "AllyShot", "ReplayTrace", "FinalFrame", "SlowClock"} <= expected)
-        check_cases(self, unit, expected)
-        print(f"{len(expected)} offline WardTest scenarios passed (actor and math stubs).")
+        check_cases(self, unit, expected | {f"StageComedy{i}" for i in range(6)})
+        print(f"{len(expected)} offline WardTest scenarios and 6 scene setups passed (actor and math stubs).")
 
 
 if __name__ == "__main__":
