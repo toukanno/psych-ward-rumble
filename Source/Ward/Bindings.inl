@@ -7,19 +7,31 @@ bool AllowedKey(FKey Key){
       &&Key!=EKeys::Delete&&Key!=EKeys::Left&&Key!=EKeys::Right&&Key!=EKeys::Up&&Key!=EKeys::Down
       &&Key!=EKeys::LeftAlt&&Key!=EKeys::RightAlt&&Key!=EKeys::LeftCommand&&Key!=EKeys::RightCommand;
 }
+bool RestoreKeys(const FString &Data, FKey (&Restored)[10]){
+    for(int i=0;i<10;++i)Restored[i]=InitialKeys[i];
+    TArray<FString> Saved;
+    Data.ParseIntoArray(Saved,TEXT(","),false);
+    if(Saved.Num()==11&&Saved.Last().TrimStartAndEnd().IsEmpty())Saved.Pop();
+    if(Saved.Num()!=10)return false;
+    TSet<FKey> Unique;
+    FKey Candidate[10];
+    for(int i=0;i<10;++i){
+        FString Value=Saved[i].TrimStartAndEnd();
+        if(Value.IsEmpty()||Value.Len()>64)return false;
+        Candidate[i]=FKey(FName(*Value));
+        if(!AllowedKey(Candidate[i])||Unique.Contains(Candidate[i]))return false;
+        Unique.Add(Candidate[i]);
+    }
+    for(int i=0;i<10;++i)Restored[i]=Candidate[i];
+    return true;
+}
 }
 void AWardHUD::KeyMap(bool Load){
     FString Path=FPaths::ProjectSavedDir()/TEXT("Controls.ini");
     if(Load){
-        FString Data;TArray<FString> Saved;
+        FString Data;
         if(!Test)FFileHelper::LoadFileToString(Data,*Path);
-        Data.ParseIntoArray(Saved,TEXT(","),true);
-        TSet<FKey> Unique;
-        if(Saved.Num()==10)for(int i=0;i<10;++i){
-            Bound[i]=FKey(FName(*Saved[i]));
-            if(AllowedKey(Bound[i]))Unique.Add(Bound[i]);
-        }
-        if(Unique.Num()!=10)for(int i=0;i<10;i++)Bound[i]=InitialKeys[i];
+        RestoreKeys(Data,Bound);
     }else if(!Test){
         FString Data;
         for(auto &Key:Bound)Data+=Key.ToString()+TEXT(",");
