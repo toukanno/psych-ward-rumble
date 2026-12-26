@@ -1,45 +1,52 @@
-# グラフィック作業の再開・実画面検証
+# WARD 03 グラフィック検証の再開方法
 
-基本方針：既存の Windows / UE 5.8 / DX11 ゲームを維持する。main には統合していない。
+対象は Windows、UE 5.8、DX11。変更は `fix/neck-seam-offline` に保持する。進捗と未検証箇所は [200項目の台帳](GRAPHICS_TASKS.md) を参照。実機ビルド、ゲーム画面、プレイ、FPSはいずれも未確認。
 
-## オフラインで確認できたもの
-- `py -3.10 -B Tools/TestGraphics.py`：プロファイル、首のデータ、オプションの互換性、ベンチマーク計算。
-- `py -3.10 -B Tools/TestVisualQA.py`：合成画像を用いた欠損・重複・白黒画面・解像度・比較レポートの検査。ゲーム画面ではない。
-- `py -3.10 -B Tools/TestRelease.py`：既存のリリース検査（模擬データ）。
-- `py -3.10 -B Tools/TestFaceTrack.py`：既存の顔入力経路（模擬デバイス）。
+## PCに接続せずに再現できる検査
 
-## 実機側の順序
-1. `Build.cmd` で UE Editor をコンパイルし、欠けている生成物を作成する。
-2. `py -3.10 Tools/Release.py --local` で Shipping パッケージ、343枚の専用画像（人物180・環境21・姿勢90・施設16・手36）、通常のゲーム回帰を実行する。Epic のクラウド登録不要。
-3. `Saved/Release/Ward03-Local-*/VisualQA/manifest.json` と同じディレクトリの `Saved/Screenshots/Windows` を確認する。
-4. 人物画像は portrait 00-05、制服 0-2、view 00-09（正面・左・背面・右・上・下・待機・歩行・走行・被弾）を網羅する。
-   環境21枚（照明・雰囲気7条件×3視点）と姿勢90枚（6人物×5プレビュー動作×3位相）は EnvironmentQA / PoseQA に保存されます。姿勢はプレビュー専用で、ゲーム内のインタラクション追加を表すものではありません。
-5. ピクセルの異常、首の継ぎ目、影、貫通、膝やゲームプレイを目視確認し、課題台帳の SOURCE/BASE/WAIT を更新する。
-6. 同一バージョンの撮影・計測スキーマで得た比較元の Saved を保持し、次回の実行は新しいディレクトリに出力する。比較例：
-   `py -3.10 Tools/VisualQA.py Dist/Windows/Ward.exe Saved/QA-next --baseline Saved/QA-before/Saved`
-7. `py -3.10 Tools/Benchmark.py --resolution 1280x720 --resolution 1920x1080 --quality low --quality medium --quality high` にて実機性能を比較する。
+Python 3.10、Pillow、C++17が使える `c++` と、リポジトリの Art/Scan0,1,2,5,6,8,9.png を使う。全検査は次の1行で実行する。
 
-自動検査はファイルの欠損・サイズ・重複・画像内容の粗い異常、回帰テストの失敗を検出する。画質、人体の自然さ、60FPS達成は実際の画像と計測で判定する。自動検査だけで DONE にしない。
-未適用の項目、とくに追加モーション、屋外や別施設、特殊マテリアル、Groom・LOD・病棟ホラー演出は実機上で既存ゲーム体験を確認して順次対応する。
+```sh
+python -B Tools/OfflineGraphicsLoop.py
+```
 
-## オフライン反復
+- `Saved/GraphicsOffline/last.json` に集計、実行別のフォルダに各ログを出力。7スイートで人体の計算、スクリーンショット判定、配布手順、表情入力、反復処理、材質生成、実画像のUVを検査する。UE依存部分には模擬データを使用。スキップ、タイムアウト、検査中の変更は合格に含めない。
+- `--watch` を付けると変更のたびに再検査し、台帳の全200件がDONEかつ全検査合格で終了する。Ctrl+Cでも終了できる。監視は起動したプロセスの存続中のみ。ソースの自動書き換えや実画面の目視判定は行わない。
+- `python -B Tools/CheckNeck.py --analytic` は6人×3制服×7動作×61フレーム×50点の計384,300サンプルを照合する。今回の理論上の最大位置差は約2.89×10⁻¹⁴ cm。結果は `Saved/GraphicsOffline/NeckAnalytic.csv`。実メッシュは別検査。
+- `python -B Tools/ScanAudit.py --original` は白衣の裾5断面を取り除いた現行形状に対してUV端25か所の補正だけを無効化する。補正前は補間行8件、隣接行を含む検査で33件の背景色候補があり、終了コード1を返す。`python -B Tools/ScanAudit.py` で両方0件。
+- `python -B Tools/PortraitAudit.py` は6人の顔の前後と襟への補間を検査。3,234,775サンプル中、背景色候補0件。スキャン範囲は重複を含む。GPUで縮小した結果や影は未確認。
 
-- `py -3.10 -B Tools/OfflineGraphicsLoop.py`：4テストスイート、Python構文、200項目の台帳、ソースのハッシュを検査。
-- `--watch` は編集後の再テスト用で、自動でメッシュや素材を生成し直すことはありません。終了には Ctrl+C を使用します。
-- C++コンパイラが存在する環境では、UE非依存の姿勢補間・体型補間のネイティブテストも実行します。
-- 人物QAは `VisualSeam.csv` の全180ケース×50接合点で距離差0.05cm以下・法線内積0.995以上を要求します。撮影結果とUEビルドの成否は別途確認してください。
+## Windowsでのビルド・撮影・比較
 
-## 施設・リソースの追加検証
+UE 5.8 と Windows のビルド環境があるマシンで、プロジェクト直下から実行する。既存のローカル生成パイプラインを使い、クラウドでのリグ生成を要求しない。
 
-- `py -3.10 Tools/VisualQA.py Dist/Windows/Ward.exe Saved/FacilityQA --facility` は本編マップから分離した8場面×2視点を描画します。実際のプレイ・衝突・移動や材質の完成を意味しません。
-- `py -3.10 Tools/MeasureResources.py Dist/Windows/Ward.exe Saved/ResourceQA --resolution 1920x1080 --quality 2` は別の実行でプロセスツリーのCPU累積秒、ワーキングセット、プライベートメモリ、WDDM GPU専用/共有メモリを採取します。GPUカウンターの合計は推定値で、GPU全体の物理VRAM使用量ではありません。取得不能はnull。測定処理自体が負荷を生むためFPSはBenchmark.pyの独立実行を使います。
-- 残り5項目は実メッシュ・素材・UE検証を要するため、安易に代理画像や未検証の実装をDONEにしません。
+```powershell
+# 初回のビルドから開始し、ソース変更ごとに同じ手順を繰り返す
+py -3.10 -B Tools/GraphicsBuildLoop.py --watch
+```
 
-低品質設定には24cm以下の静的背景装飾のみ影無効・23.5m距離カリングを追加しました。通常/高品質では従来どおりです。実機で表示の消失が目立たないか確認してください。
+1. `Tools/Release.py --local --graphics-preview` が Build.cmd と表情生成、Head.bin の実際の首輪郭、Shippingパッケージ、撮影、通常ゲーム回帰20枚とケース検証、ZIP検証を実行。配布物は Dist、撮影と実行ファイルは `Saved/Release/Ward03-Local-*` に分けて残す。試作を省く単発ビルドは `py -3.10 Tools/Release.py --local`。
+2. 既定の撮影は人物180枚、環境21枚、姿勢90枚、施設16枚、手36枚の計343枚。各群の manifest.json と Saved/Screenshots/Windows を確認する。人物は6人×3制服×10視点で、正面・左・背面・右・上・下・待機・歩行・走行・被弾。実装した姿勢、施設、手のうち独立プレビューは本編の動作やマップに未統合。
+3. 首は物理輪郭50点の左右端を表裏で別に扱い、各画面で52サンプル照合。位置差0.05cm以内、法線内積0.995以上、UV差0.01画素以内、頂点色一致が必要。旧版の VisualSeam.csv はUV列がないため新しい形式で撮り直す。数値を満たしても、色の段差・照明・衣服との干渉・顎下の影を実画像で確認する。
+4. 追加試作は同一ビルドで無効・有効を各108枚撮影。DetailBefore と DetailAfter に原寸画像、DetailComparison.json に差分を出力。眉、被弾時の口、走行時の髪・衣服、足首の正面・背面を比較。全画像で差がなければ比較不成立とする。口内・前歯・舌と眉、減衰する袖・ズボン・補助毛束、靴下の縁はQA限定。全身の布・髪の衝突や靴下全体は未実装。
+5. 2回目以降は、直前に成功したビルドと今回の343枚を同じ構図で照合。`Saved/GraphicsBuilds/run-*/` の report.json、build.log、comparison.json に記録。初回から比較する場合は `--baseline "Saved/Release/Ward03-Local-前回の識別子"` を追加する。失敗・ビルド中に変更が起きた場合は比較元を更新しない。失敗後も新しい変更を待つ。出力は自動削除しないため空き容量に注意。
+6. 画像を確認して必要な修正を行い、再撮影後に該当IDの判定・根拠を記録する。ファイルの存在、差分値、テスト合格だけでは DONE にしない。監視の終了は Ctrl+C。
 
-## 手・LOD・皮膚の追加検証
+## 個別の撮影・計測
 
-- `py -3.10 Tools/VisualQA.py Dist/Windows/Ward.exe Saved/HandQA --hand`：6体型×3姿勢×2視点。手単体の形状試作、本編未統合。
-- `py -3.10 Tools/MeshAudit.py`：生成済みHead.binの実三角形と首50点の隣接範囲を調査する。実行結果はSaved/Release/MeshAudit.json。ポリゴンを削除しない。
-- 任意のSSS比較：Build.cmdで通常素材を生成後、UE Editor-Cmdの `-run=pythonscript -script=Tools/SkinPreview.py -nullrhi -unattended` をプロジェクト指定付きで実行し、再パッケージする。その後 `py -3.10 Tools/VisualQA.py Dist/Windows/Ward.exe Saved/SkinQA --skin-preview --baseline Saved/QA-before/Saved`。ベース素材と比較する180枚は、既定343枚とは別。素材欠損は失敗扱い。
-- 低品質時のみ遠距離のNPC顔更新を10Hzまで減らす。中・高品質は近接30Hz/遠距離15Hz、QAとプレイヤーは近接の更新間隔を維持。モデルのポリゴンLODではない。
+以下の `$exe` は上で生成した対象ビルド内の `Windows/Ward.exe` を指す。出力は毎回新しいフォルダを指定する。
+
+```powershell
+# 追加表現を個別に切り分ける場合は必要なフラグだけを残す
+py -3.10 Tools/VisualQA.py $exe Saved/DetailBefore --detail-shots
+py -3.10 Tools/VisualQA.py $exe Saved/DetailAfter --detail-shots --face-details --secondary-motion --socks --baseline Saved/DetailBefore/Saved
+py -3.10 Tools/VisualQA.py $exe Saved/FacilityQA --facility
+py -3.10 Tools/VisualQA.py $exe Saved/HandQA --hand
+py -3.10 Tools/MeasureResources.py $exe Saved/ResourceQA --resolution 1920x1080 --quality 2
+py -3.10 Tools/Benchmark.py $exe --resolution 1280x720 --resolution 1920x1080 --quality low --quality medium --quality high
+```
+
+- `Tools/MeshAudit.py` は生成済みHead.binの肌と眼球の描画三角形、首50点と隣接範囲を集計。結果は Saved/Release/MeshAudit.json。ポリゴンは削除しない。
+- SSSは別試験。通常素材を生成後、UE Editor-Cmdでプロジェクトを指定して `-run=pythonscript -script=Tools/SkinPreview.py -nullrhi -unattended` を実行し、再パッケージする。`Tools/VisualQA.py` の `--skin-preview` と通常人物180枚の `--baseline` を使用。通常素材は上書きしない。
+- 低品質では遠距離NPCの顔更新を10Hzまで抑え、24cm以下の静的装飾だけ影無効・23.5m距離カリング。中・高品質は近接30Hz、遠距離15Hz。表情の飛び、背景の突然の消失を確認する。
+- WDDMのプロセス別GPUメモリは推定値で、取得不能はnull。CPU累積秒、ワーキングセット、プライベートメモリは別実行で採取し、FPSはBenchmark.pyで独立に計測する。

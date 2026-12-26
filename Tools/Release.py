@@ -143,7 +143,30 @@ def release(args):
     capture_pose(stage/'Windows/Ward.exe',stage/'PoseQA')
     capture_facility(stage/'Windows/Ward.exe',stage/'FacilityQA')
     capture_hand(stage/'Windows/Ward.exe',stage/'HandQA')
+    if args.graphics_preview:
+        preview_changes(stage)
     verify_and_archive(stage, name, strict)
+    if args.stage_receipt:
+        # 同時実行時も自分が検査したビルドだけを呼び出し元に知らせる。
+        with args.stage_receipt.open('x',encoding='utf8') as receipt:
+            receipt.write(str(stage.resolve()))
+
+
+def preview_changes(stage):
+    '''同一ビルドで追加表現のみ切り替え、各視点の画像差分を残す。'''
+    from VisualQA import capture, compare
+    exe = stage / 'Windows/Ward.exe'
+    before, after = stage / 'DetailBefore', stage / 'DetailAfter'
+    status('Detail QA - reference')
+    capture(exe, before, details=True)
+    status('Detail QA - preview')
+    capture(exe, after, details=True, face_details=True, secondary=True, socks=True)
+    report = compare(before/'Saved', after/'Saved', details=True)
+    report['mode'] = 'preview-flags-same-build'
+    (stage/'DetailComparison.json').write_text(json.dumps(report, indent=2), encoding='utf8')
+    # 全画素が同一なら比較が成立していない。見た目の良否は実画像で判定する。
+    if not any(row['meanAbsoluteError'] > 0 for row in report['comparison']):
+        raise RuntimeError('No pixel change in any of the detail QA pairs')
 
 
 def verify_and_archive(stage, name, strict):
@@ -166,6 +189,7 @@ def verify_and_archive(stage, name, strict):
     report.write_text(json.dumps({'sha256':sha.hexdigest(), 'rigs':reports,
         'cases':(stage/'Test/Saved/Cases.txt').read_text(encoding='utf-8-sig').splitlines(),
         'cloudRequired':strict,'visualReviewRequired':True,
+        'detailComparison':str(stage/'DetailComparison.json') if (stage/'DetailComparison.json').is_file() else None,
         'visualQA':str(stage/'VisualQA/manifest.json'), 'environmentQA':str(stage/'EnvironmentQA/manifest.json'), 'poseQA':str(stage/'PoseQA/manifest.json'), 'facilityQA':str(stage/'FacilityQA/manifest.json'), 'handQA':str(stage/'HandQA/manifest.json'), 'finished':datetime.datetime.now().isoformat()}, indent=2))
     temp.replace(DIST / temp.name)
     report.replace(DIST / report.name)
@@ -180,6 +204,9 @@ if __name__ == '__main__':
     mode.add_argument('--verify-cloud', action='store_true')
     mode.add_argument('--local', action='store_true')
     mode.add_argument('--test-local', action='store_true')
+    parser.add_argument('--graphics-preview', action='store_true',
+                        help='Compare 108 matched detail views before and after enabling preview features')
+    parser.add_argument('--stage-receipt',type=Path,help=argparse.SUPPRESS)
     args = parser.parse_args()
     with (LOGS / 'build.lock').open('a+b') as lock:
         limit = time.monotonic() + 1800

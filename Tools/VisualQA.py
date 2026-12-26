@@ -10,39 +10,45 @@ from PIL import Image, ImageStat, ImageChops
 
 VIEWS = ("front", "left", "rear", "right", "high", "low",
          "full-idle", "full-walk", "full-run", "impact")
+DETAIL_VIEWS=("brow","mouth-impact","hair-run","cloth-run","ankles-front","ankles-rear")
 SIZE = (1280, 720)
 
-def expected():
+def expected(details=False):
+    views=range(len(VIEWS),len(VIEWS)+len(DETAIL_VIEWS)) if details else range(len(VIEWS))
     return [(p,j,v,f"Neck_P{p:02d}_J{j}_V{v:02d}.png")
-            for p in range(6) for j in range(3) for v in range(len(VIEWS))]
+            for p in range(6) for j in range(3) for v in views]
 
-def seam_metrics(saved):
+def seam_metrics(saved,details=False):
     with (Path(saved)/"VisualSeam.csv").open(encoding="utf-8-sig",newline="") as f:
         rows=list(csv.DictReader(f))
-    required={(p,j,v) for p,j,v,_ in expected()}
+    required={(p,j,v) for p,j,v,_ in expected(details)}
     observed=set()
     for row in rows:
         key=tuple(int(row[x]) for x in ("Portrait","Uniform","View"))
         if key in observed or key not in required:raise RuntimeError(f"Unexpected seam metrics: {key}")
         observed.add(key)
         gap,dot=float(row["MaxGapCm"]),float(row["MinNormalDot"])
-        if (row["Valid"]!="1" or int(row["Samples"])<50 or not math.isfinite(gap) or
+        if "MaxUVPixels" not in row:
+            raise RuntimeError("Missing UV metrics. Recapture with the current QA build.")
+        uv=float(row["MaxUVPixels"])
+        if (row["Valid"]!="1" or int(row["Samples"])!=52 or not 0<=uv<=.01 or not math.isfinite(gap) or
                 not math.isfinite(dot) or not 0<=gap<=.05 or not .995<=dot<=1.0001):
-            raise RuntimeError(f"Rendered seam geometry mismatch {key}: gap={gap}, dot={dot}")
+            raise RuntimeError(f"Rendered seam geometry mismatch {key}: gap={gap}, dot={dot}, uv={uv}")
     if observed!=required:raise RuntimeError("Incomplete seam metrics")
     return {"cases":len(rows),"maxGapCm":max(float(r["MaxGapCm"]) for r in rows),
+            "maxUVPixels":max(float(r["MaxUVPixels"]) for r in rows),
             "minNormalDot":min(float(r["MinNormalDot"]) for r in rows)}
 
-def validate(saved):
+def validate(saved,details=False):
     saved=Path(saved)
     marker=saved/"VisualQAComplete.txt"
     if (saved/"VisualQAError.txt").exists():
         raise RuntimeError((saved/"VisualQAError.txt").read_text())
-    if not marker.is_file() or marker.read_text(encoding="utf-8-sig").strip()!=str(len(expected())):
-        raise RuntimeError("Visual QA did not complete all 180 captures")
+    if not marker.is_file() or marker.read_text(encoding="utf-8-sig").strip()!=str(len(expected(details))):
+        raise RuntimeError(f"Visual QA did not complete all {len(expected(details))} captures")
     shots=saved/"Screenshots/Windows"
     entries=[]
-    for p,j,v,name in expected():
+    for p,j,v,name in expected(details):
         shot=shots/name
         with Image.open(shot) as im:
             im.load()
@@ -51,18 +57,25 @@ def validate(saved):
             gray=im.convert("L")
             if ImageStat.Stat(gray).stddev[0]<5:
                 raise RuntimeError(f"Blank screenshot: {name}")
-        entries.append(dict(portrait=p,uniform=j,view=VIEWS[v],file=str(shot.relative_to(saved)),
+        entries.append(dict(portrait=p,uniform=j,view=(VIEWS+DETAIL_VIEWS)[v],file=str(shot.relative_to(saved)),
                             sha256=hashlib.sha256(shot.read_bytes()).hexdigest(),review="PENDING"))
-    if len({entry["sha256"] for entry in entries})!=len(entries):
+    # 口元だけを写すと衣装違いでも同一画像になり得る。同じ人物・衣装の別視点は区別する。
+    if len({(entry["sha256"],entry["portrait"] if details else None,
+             entry["uniform"] if details else None) for entry in entries})!=len(entries):
         raise RuntimeError("Duplicate frames in visual QA")
     # File integrity, not evidence of correct anatomy or visual quality.
-    return {"count":len(entries),"captureValidated":True,"seam":seam_metrics(saved),"visualReviewRequired":True,"screenshots":entries}
+    return {"count":len(entries),"captureValidated":True,"seam":seam_metrics(saved,details),"visualReviewRequired":True,"screenshots":entries}
 
-def compare(before_saved, after_saved):
+def compare(before_saved, after_saved, details=False):
     """Pixel differences for matched rendered views; never a subjective pass/fail."""
-    before,after=validate(before_saved),validate(after_saved)
+    before,after=validate(before_saved,details),validate(after_saved,details)
+    return compare_views(before_saved,after_saved,before,after)
+
+def compare_views(before_saved,after_saved,before,after):
     results=[]
-    for a,b in zip(before["screenshots"],after["screenshots"]):
+    for a,b in zip(before["screenshots"],after["screenshots"],strict=True):
+        if a["file"]!=b["file"]:
+            raise RuntimeError("Cannot compare different views")
         with Image.open(Path(before_saved)/a["file"]) as left, Image.open(Path(after_saved)/b["file"]) as right:
             diff=ImageChops.difference(left.convert("RGB"),right.convert("RGB"))
             stats=ImageStat.Stat(diff)
@@ -204,7 +217,17 @@ def capture_hand(exe,output):
     (output/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf8")
     return manifest
 
-def capture(exe, output, skin_preview=False):
+def compare_stages(previous, current):
+    # 同じ構図だけを比較。首・人物以外も前回の全画像を読み直し、欠損を見逃さない。
+    groups={}
+    for name,validate_group in (("VisualQA",validate),("EnvironmentQA",validate_environment),
+                                ("PoseQA",validate_pose),("FacilityQA",validate_facility),("HandQA",validate_hand)):
+        left=Path(previous)/name/"Saved"
+        right=Path(current)/name/"Saved"
+        groups[name]=compare_views(left,right,validate_group(left),validate_group(right))
+    return {"visualReviewRequired":True,"groups":groups,"count":sum(g["count"] for g in groups.values())}
+
+def capture(exe, output, skin_preview=False, *, details=False, face_details=False, secondary=False, socks=False):
     exe=Path(exe).resolve()
     output=Path(output).resolve()
     if not exe.is_file():
@@ -214,8 +237,13 @@ def capture(exe, output, skin_preview=False):
         cmd=[str(exe),"-WardVisualQA","-RenderOffscreen","-windowed","-ResX=1280",
              "-ResY=720","-ForceRes","-unattended","-NoSound",f"-UserDir={output}"]
         if skin_preview:cmd.append("-WardSkinSSSPreview")
+        if details:cmd.append("-WardDetailShots")
+        if face_details:cmd.append("-WardFaceDetails")
+        if secondary:cmd.append("-WardSecondaryMotion")
+        if socks:cmd.append("-WardSockPreview")
         subprocess.run(cmd,check=True,timeout=900,stdout=log,stderr=subprocess.STDOUT)
-    manifest=validate(output/"Saved")
+    manifest=validate(output/"Saved",details)
+    manifest.update(detailShots=details,faceDetails=face_details,secondaryMotion=secondary,socks=socks)
     manifest["skinPreview"]=skin_preview
     (output/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf8")
     return manifest
@@ -230,10 +258,22 @@ if __name__=="__main__":
     suite.add_argument("--pose",action="store_true")
     suite.add_argument("--facility",action="store_true")
     suite.add_argument("--hand",action="store_true")
-    suite.add_argument("--skin-preview",action="store_true")
+    parser.add_argument("--skin-preview",action="store_true")
+    parser.add_argument("--detail-shots",action="store_true",help="108 close-ups instead of the 180 standard views")
+    parser.add_argument("--face-details",action="store_true")
+    parser.add_argument("--secondary-motion",action="store_true")
+    parser.add_argument("--socks",action="store_true")
     args=parser.parse_args()
-    if (args.environment or args.pose or args.facility or args.hand) and args.baseline:parser.error("--baseline currently applies to character QA")
-    print(json.dumps((capture_environment if args.environment else capture_pose if args.pose else capture_facility if args.facility else capture_hand if args.hand else lambda e,o:capture(e,o,args.skin_preview))(args.exe,args.output),ensure_ascii=False))
+    alternate=next((fn for enabled,fn in [(args.environment,capture_environment),(args.pose,capture_pose),
+                    (args.facility,capture_facility),(args.hand,capture_hand)] if enabled),None)
+    if alternate:
+        if args.baseline or args.skin_preview or args.detail_shots or args.face_details or args.secondary_motion or args.socks:
+            parser.error("Only character QA supports preview flags and baseline comparison")
+        result=alternate(args.exe,args.output)
+    else:
+        result=capture(args.exe,args.output,args.skin_preview,details=args.detail_shots,
+                       face_details=args.face_details,secondary=args.secondary_motion,socks=args.socks)
+    print(json.dumps(result,ensure_ascii=False))
     if args.baseline:
-        report=compare(args.baseline,args.output/"Saved")
+        report=compare(args.baseline,args.output/"Saved",args.detail_shots)
         (args.output/"comparison.json").write_text(json.dumps(report,indent=2),encoding="utf8")

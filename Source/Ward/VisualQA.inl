@@ -1,13 +1,13 @@
 // Inspect the actual procedural mesh section after posing, in world space.
 namespace
 {
-bool MeasureRenderedSeam(const FContender &P, double &MaxGap, double &MinDot, int &Samples)
+bool MeasureRenderedSeam(const FContender &P, double &MaxGap, double &MinDot, int &Samples, double &MaxUVPixels)
 {
-    MaxGap=0; MinDot=1; Samples=0;
-    if (!P.Skin || P.TorsoRimMeshes.Num()!=2)
+    MaxGap=0; MinDot=1; Samples=0; MaxUVPixels=0;
+    if (!P.Skin || !P.SeamReady || P.TorsoRimMeshes.Num()!=2)
         return false;
     auto Face=P.Skin->GetProcMeshSection(0);
-    if (!Face || Face->ProcVertexBuffer.Num()>P.FaceRimSlots.Num())
+    if (!Face || Face->ProcVertexBuffer.Num()!=P.FaceRimSlots.Num() || P.FaceRimSlots.Num()!=P.FaceRimBack.Num())
         return false;
     TSet<int> Seen;
     for (int I=0; I<Face->ProcVertexBuffer.Num(); ++I)
@@ -15,7 +15,9 @@ bool MeasureRenderedSeam(const FContender &P, double &MaxGap, double &MinDot, in
         int Slot=P.FaceRimSlots[I];
         if (Slot<0) continue;
         if (Slot>=50) return false;
-        int Half=Slot/25, Col=Slot%25;
+        const int Half=P.FaceRimBack[I];
+        const int Col=WardSeam::Column(Slot,Half!=0);
+        if (Half>1 || Col<0) return false;
         auto Mesh=P.TorsoRimMeshes[Half];
         auto Torso=Mesh ? Mesh->GetProcMeshSection(0) : nullptr;
         if (!Torso || Torso->ProcVertexBuffer.Num()<26) return false;
@@ -29,28 +31,34 @@ bool MeasureRenderedSeam(const FContender &P, double &MaxGap, double &MinDot, in
             return false;
         MaxGap=FMath::Max(MaxGap,V::Dist(FacePos,BodyPos));
         MinDot=FMath::Min(MinDot,V::DotProduct(FaceN,BodyN));
-        Seen.Add(Slot);
+        const double Pixels=(F.UV1-B.UV0).Size()*1254.;
+        if(!FMath::IsFinite(Pixels) || F.Color!=B.Color)return false;
+        MaxUVPixels=FMath::Max(MaxUVPixels,Pixels);
+        Seen.Add(Half*26+Col);
         ++Samples;
     }
-    return Seen.Num()==50 && Samples>=50;
+    // 左右境界の2頂点は正面・背面の両方を検査する。
+    return Seen.Num()==52 && Samples==52;
 }
 }
 // A real rendered QA turntable, invoked only with -WardVisualQA.
 // Captures 6 portraits x 3 uniforms x 10 viewpoints without altering normal play.
 void AWardHUD::DrawVisualQA()
 {
-    constexpr int Views = 10, FramesPerView = 12, Total = 6 * 3 * Views;
+    const bool Details=FParse::Param(FCommandLine::Get(),TEXT("WardDetailShots"));
+    const int Views=Details?6:10, FramesPerView=Details?24:12, Total=6*3*Views;
     static int Frame = 0;
-    static FString SeamReport=TEXT("Portrait,Uniform,View,MaxGapCm,MinNormalDot,Samples,Valid\n");
+    static FString SeamReport=TEXT("Portrait,Uniform,View,MaxGapCm,MinNormalDot,Samples,Valid,MaxUVPixels\n");
     int Case = Frame / FramesPerView, Within = Frame % FramesPerView;
     if (Case >= Total)
     {
         FFileHelper::SaveStringToFile(SeamReport, *(FPaths::ProjectSavedDir()/TEXT("VisualSeam.csv")));
-        FFileHelper::SaveStringToFile(TEXT("180\n"), *(FPaths::ProjectSavedDir() / TEXT("VisualQAComplete.txt")));
+        FFileHelper::SaveStringToFile(FString::FromInt(Total), *(FPaths::ProjectSavedDir() / TEXT("VisualQAComplete.txt")));
         PlayerOwner->ConsoleCommand(TEXT("quit"));
         return;
     }
     int Portrait = Case / (3 * Views), Job = Case / Views % 3, View = Case % Views;
+    const int Shot=Details?View+10:View;
     Test = true;
     CaptureOff = true;
     if (Within == 0)
@@ -83,37 +91,81 @@ void AWardHUD::DrawVisualQA()
             PlayerOwner->ConsoleCommand(TEXT("quit"));
             return;
         }
-        if (!P.Skin)
+        const TCHAR *Problem=nullptr;
+        if(FParse::Param(FCommandLine::Get(),TEXT("WardFaceDetails")) && !P.FaceDetails.IsValid())
+            Problem=TEXT("Face detail anchors could not be fitted");
+        if(FParse::Param(FCommandLine::Get(),TEXT("WardSecondaryMotion")) &&
+            (!P.Secondary.IsValid() || !P.Secondary->Tips || P.Sleeves.Num()!=4 || P.TrouserLegs.Num()!=4))
+            Problem=TEXT("Missing hair or cloth preview");
+        if(FParse::Param(FCommandLine::Get(),TEXT("WardSockPreview")) && P.SockHalves!=4)
+            Problem=TEXT("Incomplete ankle preview");
+        if(Problem)
         {
-            FFileHelper::SaveStringToFile(TEXT("Missing face geometry"), *(FPaths::ProjectSavedDir() / TEXT("VisualQAError.txt")));
+            FFileHelper::SaveStringToFile(Problem,*(FPaths::ProjectSavedDir()/TEXT("VisualQAError.txt")));
+            PlayerOwner->ConsoleCommand(TEXT("quit"));
+            return;
+        }
+        if (!P.Skin || !P.SeamReady)
+        {
+            FFileHelper::SaveStringToFile(TEXT("Missing face geometry or seam material"), *(FPaths::ProjectSavedDir() / TEXT("VisualQAError.txt")));
             PlayerOwner->ConsoleCommand(TEXT("quit"));
             return;
         }
     }
-    Time += 1.f / 60;
     auto &P = People[0];
-    if (View == 7 || View == 8)
+    // DrawHUD runs after scene submission. Hold transforms through the capture and its readback.
+    if (Within < FramesPerView - 5)
     {
-        P.Blend = 1.f;
-        ApplyMotion(P, 0, View == 7 ? 165. : 435., 1.f / 60, V(1, 0, 0));
+        Time += 1.f/60;
+        if (Shot==7 || Shot==8 || Shot==12 || Shot==13)
+        {
+            P.Blend=1.f;
+            ApplyMotion(P,0,Shot==7 ? 165.:435.,1.f/60,V(1,0,0));
+        }
+        if (Shot==9 || Shot==11)P.Impact=.19f;
+        AnimateFace(0);
+        const bool Whole=Shot>=6 && Shot<=8;
+        double Yaw=Shot<4 ? Shot*90.:Shot==7 ? 45.:Shot==8 ? -45.:0.;
+        double Elevation=Shot==4 ? 27.:Shot==5 ? -22.:0.;
+        V Aim=Whole ? P.Body->GetActorLocation()+V(0,0,88) : P.Head->GetComponentLocation()+V(0,0,5);
+        double Distance=Whole?440.:106.;
+        if (Details)
+        {
+            // 口元・眉、被弾時の開口、後頭部、服、足首の正面・背面。
+            const auto Head=P.Head->GetComponentTransform();
+            if(Shot==10 || Shot==11)
+            {
+                Aim=Head.TransformPosition(V(5,0,Shot==10?12.:7.)*P.FaceScale);
+                Distance=Shot==10?52.:35.;
+                Yaw=Shot==10?0.:12.;
+            }
+            else if (Shot==12)
+            {
+                Aim=Head.TransformPosition(V(-2,0,12)*P.FaceScale);
+                Yaw=150.; Elevation=10.; Distance=78.;
+            }
+            else if (Shot==13)
+            {
+                Aim=P.Body->GetActorLocation()+V(0,0,103);
+                Yaw=-35.; Distance=268.;
+            }
+            else
+            {
+                Aim=P.Body->GetActorLocation()+V(0,0,13);
+                Yaw=Shot==14?15.:165.; Elevation=7.; Distance=88.;
+            }
+        }
+        V Eye=Aim+R(Elevation,Yaw,0).RotateVector(V(Distance,0,0));
+        Cam->GetCameraComponent()->SetFieldOfView(Whole?47.f:42.f);
+        Cam->SetActorLocationAndRotation(Eye,(Aim-Eye).Rotation());
     }
-    if (View == 9)
-        P.Impact = .19f;
-    AnimateFace(0);
-    double Yaw = View < 4 ? View * 90. : View == 7 ? 45. : View == 8 ? -45. : 0.;
-    double Elevation = View == 4 ? 27. : View == 5 ? -22. : 0.;
-    bool Whole = View >= 6 && View <= 8;
-    V Aim = Whole ? P.Body->GetActorLocation() + V(0, 0, 88) : P.Head->GetComponentLocation() + V(0, 0, 5);
-    V Eye = Aim + R(Elevation, Yaw, 0).RotateVector(V(Whole ? 440. : 106., 0, 0));
-    Cam->GetCameraComponent()->SetFieldOfView(Whole ? 47.f : 42.f);
-    Cam->SetActorLocationAndRotation(Eye, (Aim - Eye).Rotation());
     if (Within == FramesPerView - 4)
     {
-        double Gap, Dot;
+        double Gap, Dot, UVPixels;
         int Samples;
-        bool Valid=MeasureRenderedSeam(P,Gap,Dot,Samples);
-        SeamReport+=FString::Printf(TEXT("%d,%d,%d,%.8f,%.8f,%d,%d\n"),Portrait,Job,View,Gap,Dot,Samples,int(Valid));
-        FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Neck_P%02d_J%d_V%02d.png"), Portrait, Job, View), false, false);
+        bool Valid=MeasureRenderedSeam(P,Gap,Dot,Samples,UVPixels);
+        SeamReport+=FString::Printf(TEXT("%d,%d,%d,%.8f,%.8f,%d,%d,%.8f\n"),Portrait,Job,Shot,Gap,Dot,Samples,int(Valid),UVPixels);
+        FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Neck_P%02d_J%d_V%02d.png"), Portrait, Job, Shot), false, false);
     }
     ++Frame;
 }

@@ -10,14 +10,21 @@ if not exist "%~dp0Content\WardData\Head.bin" set "WARD_REFRESH=1"
 if not exist "%~dp0Content\WardData\Bind.bin" set "WARD_REFRESH=1"
 for %%i in (0 1 2 3 4 5 6 8 9) do if not exist "%~dp0Content\Real\Scan%%i.uasset" set "WARD_REFRESH=1"
 for %%i in (0 1 2 3 4 5) do if not exist "%~dp0Content\Real\M_WardFaceSeamV1_%%i.uasset" set "WARD_REFRESH=1"
-for %%i in (Glass Droplet Curtain Wear) do if not exist "%~dp0Content\Real\M_Ward%%iV1.uasset" set "WARD_REFRESH=1"
-if not exist "%~dp0Content\Real\WardWear.uasset" set "WARD_REFRESH=1"
 if defined WARD_REFRESH (
  "%UE%\Binaries\Win64\UnrealEditor-Cmd.exe" "%~dp0Ward.uproject" -run=pythonscript -script="%~dp0Tools\Surfaces.py" -nullrhi -unattended -nosplash -nop4 -stdout
  if errorlevel 1 exit /b 1
 )
 for %%i in (0 1 2 3 4 5) do if not exist "%~dp0Content\Real\M_WardFaceSeamV1_%%i.uasset" exit /b 1
-for %%i in (Glass Droplet Curtain Wear) do if not exist "%~dp0Content\Real\M_Ward%%iV1.uasset" exit /b 1
+rem Check generated instance shaders without rebuilding the head, scans or portrait materials.
+py -3.10 "%~dp0Tools\Atmosphere.py" --check
+if errorlevel 1 (
+ "%UE%\Binaries\Win64\UnrealEditor-Cmd.exe" "%~dp0Ward.uproject" -run=pythonscript -script="%~dp0Tools\Atmosphere.py" -nullrhi -unattended -nosplash -nop4 -stdout
+ if errorlevel 1 exit /b 1
+ py -3.10 "%~dp0Tools\Atmosphere.py" --check
+ if errorlevel 1 exit /b 1
+)
+for %%i in (Glass Droplet Curtain Wear Instanced) do if not exist "%~dp0Content\Real\M_Ward%%iV1.uasset" exit /b 1
+if not exist "%~dp0Content\Real\WardWear.uasset" exit /b 1
 if not exist "%~dp0Content\WardData\Head.bin" exit /b 1
 if not exist "%~dp0Content\WardData\Bind.bin" exit /b 1
 if not exist "%~dp0Content\Real\MisakiBob.uasset" (

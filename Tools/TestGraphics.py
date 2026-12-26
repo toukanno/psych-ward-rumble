@@ -6,13 +6,15 @@ from WearTexture import generate
 from MeasureResources import summarize
 from MeshAudit import read_head, audit
 import struct
+import csv
+import CheckNeck
 from PIL import Image
 from io import BytesIO
 ROOT=Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'Source/Ward'
 CPP=(SOURCE/'WardMode.cpp').read_text(encoding='utf8')
 OPTIONS=(SOURCE/'Options.inl').read_text(encoding='utf8')
-ROWS=[tuple(map(int,match)) for match in re.findall(r'\{(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\}',(SOURCE/'Profiles.inl').read_text())]
+ROWS=[tuple(map(int,match)) for match in re.findall(r'\{(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\}',(SOURCE/'Profiles.inl').read_text(encoding='utf8'))]
 
 class Graphics(unittest.TestCase):
     def test_profile_rows(self):
@@ -29,28 +31,59 @@ class Graphics(unittest.TestCase):
             for section in (3,4):
                 self.assertLess(min(profiles[job,section]),905)
                 self.assertGreater(max(profiles[job,section]),905)
+    def test_neck_full_cast_motion_sweep(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'analytic.csv'
+            self.assertLess(CheckNeck.sweep(path),1e-6)
+            with path.open(newline='') as stream:
+                rows=list(csv.DictReader(stream))
+            self.assertEqual(len(rows),126)
+            self.assertEqual({(int(r['Profile']),int(r['Uniform']),r['Motion']) for r in rows},
+                             {(p,j,m) for p in range(6) for j in range(3) for m in CheckNeck.MOTIONS})
+            self.assertTrue(all(0<=float(r['MaxGapCm'])<1e-6 for r in rows))
+        self.assertIn("WardSeam::Scale(Job,F.Portrait)",CPP)
+        self.assertIn("Undo.RotateVector(F.Neutral[N])",CPP)
+        self.assertIn("Undo.RotateVector(F.Normal[N])",CPP)
     def test_rim_positions_uv(self):
         for job,section,y,l,h,bl,bh in ROWS:
             if section or y!=200:continue
             for back in (0,1):
-                lo,hi=(bl,bh) if back else (l,h)
+                header=(SOURCE/"WardSeam.h").read_text(encoding="utf8")
+                bands=re.findall(r"\{(\d+),(\d+),(\d+)\}",header.split("constexpr Strip Neck")[1].split("};")[0])
+                _,lo,hi=map(int,bands[job*2+back])
                 for col in range(26):
                     angle=math.pi*(col/25-.5+back)
                     c,s=math.cos(angle),math.sin(angle)
                     offset=math.pi*((col+25*back)/25-.5)
                     self.assertAlmostEqual(c,math.cos(offset))
                     self.assertAlmostEqual(s,math.sin(offset))
-                    sample=(lo+hi)/2+(s if back else -s)*((hi-lo)/2-min(6,(hi-lo)*.32))
+                    sample=(lo+hi)/2+(s if back else -s)*(hi-lo)/2
                     self.assertTrue(lo<=sample<=hi)
         self.assertIn('WardCollarTint(ID, 200., S)',CPP)
         self.assertIn('WardCollarTint(Portrait, Y, S)',CPP)
+    def test_real_neck_texture_bands(self):
+        header=(SOURCE/"WardSeam.h").read_text(encoding="utf8")
+        bands=re.findall(r"\{(\d+),(\d+),(\d+)\}",header.split("constexpr Strip Neck")[1].split("};")[0])
+        self.assertEqual(len(bands),6)
+        for idx,coords in enumerate(bands):
+            path=ROOT/"Art"/f"Scan{idx//2}.png"
+            if not path.is_file():self.skipTest(f"Original scan missing: {path.name}")
+            y,x1,x2=map(int,coords)
+            with Image.open(path) as im:
+                self.assertEqual(im.size,(1254,1254))
+                rgb=im.convert("RGB")
+                for x in range(x1,x2+1):
+                    r,g,b=rgb.getpixel((x,y))
+                    self.assertTrue(r>g and r>b and g>42,(idx,x,y,r,g,b))
+        self.assertIn("WardSeam::Sample(F.Job,Back,S",CPP)
+        self.assertIn("WardSeam::Sample(Job,Back!=0,S",CPP)
     def test_floor_batch_partition(self):
         groups=[[(x,y) for x in range(-16,10) for y in range(-14,14) if abs(x+y)%2==i] for i in (0,1)]
         self.assertEqual([len(a) for a in groups],[364,364])
         self.assertFalse(set(groups[0])&set(groups[1]))
         self.assertIn('UInstancedStaticMeshComponent',CPP)
     def test_options_backward_compatibility(self):
-        count=int(re.search(r'Options\[(\d+)\]',(SOURCE/'WardMode.h').read_text()).group(1))
+        count=int(re.search(r'Options\[(\d+)\]',(SOURCE/'WardMode.h').read_text(encoding='utf8')).group(1))
         defaults=[int(x) for x in re.search(r'WardDefaults\[\]=\{([^}]+)\}',OPTIONS).group(1).split(',')]
         maxes=[int(x) for x in re.search(r'OptionMax\[\]=\{([^}]+)\}',OPTIONS).group(1).split(',')]
         labels=re.search(r'OptionNames\[\]=\{([^}]+)\}',OPTIONS).group(1).count('TEXT(')
@@ -71,12 +104,20 @@ class Graphics(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             metrics([dict(r,FrameMs='nan') for r in rows],1280,720)
 
+    def test_seam_native(self):
+        self.native("TestSeam")
+    def test_secondary_native(self):
+        self.native("TestSecondary")
+    def test_face_details_native(self):
+        self.native("TestFaceDetails")
     def test_pose_curve_native(self):
+        self.native("TestPose")
+    def native(self,name):
         compiler=shutil.which("c++")
         if not compiler:self.skipTest("C++ compiler unavailable")
         with tempfile.TemporaryDirectory() as temp:
-            executable=Path(temp)/"pose-test"
-            subprocess.run([compiler,"-std=c++17",str(ROOT/"Tools/TestPose.cpp"),"-o",str(executable)],check=True)
+            executable=Path(temp)/(name+".exe")
+            subprocess.run([compiler,"-std=c++17","-Wall","-Wextra","-Werror",str(ROOT/"Tools"/(name+".cpp")),"-o",str(executable)],check=True)
             subprocess.run([str(executable)],check=True)
     def test_original_wear_texture(self):
         art=generate(48,9041)
@@ -89,8 +130,8 @@ class Graphics(unittest.TestCase):
             self.assertLess(lo,hi)
             self.assertLessEqual(hi,43)
     def test_atmospheric_material_contract(self):
-        generator=(ROOT/'Tools/Atmosphere.py').read_text()
-        build=(ROOT/'Build.cmd').read_text()
+        generator=(ROOT/'Tools/Atmosphere.py').read_text(encoding='utf8')
+        build=(ROOT/'Build.cmd').read_text(encoding='utf8')
         for key in ('Glass','Droplet','Curtain','Wear'):
             self.assertIn('M_Ward'+key+'V1',generator)
             self.assertIn(key,build)
@@ -132,9 +173,10 @@ class Graphics(unittest.TestCase):
             with self.assertRaises(ValueError):read_head(path)
     def test_temporal_lod_and_hand_preview_are_separate(self):
         self.assertIn("WardFaceLOD::Period(F.FaceDetailBand)",CPP)
-        self.assertIn("!Test && Mode && I!=0 && Cam",CPP)
+        self.assertIn("UseDistanceLOD && Mode && I!=0 && Cam",CPP)
+        self.assertIn('!Test || FParse::Param(FCommandLine::Get(),TEXT("WardBench"))', CPP)
         self.assertIn('TEXT("WardHandQA")',CPP)
-        hand=(SOURCE/"HandQA.inl").read_text()
+        hand=(SOURCE/"HandQA.inl").read_text(encoding='utf8')
         self.assertIn("Cases=6*Poses*Views",hand)
         self.assertNotIn("People[",hand)
     def test_small_decoration_low_quality_only(self):
@@ -143,7 +185,7 @@ class Graphics(unittest.TestCase):
         self.assertIn("SetCullDistance(Options[15]==0?2350.f:0.f)",CPP)
         self.assertIn("SetCastShadow(Options[15]!=0)",CPP)
     def test_facility_mode_is_isolated(self):
-        facility=(SOURCE/"FacilityQA.inl").read_text()
+        facility=(SOURCE/"FacilityQA.inl").read_text(encoding='utf8')
         self.assertIn('if (FParse::Param(FCommandLine::Get(), TEXT("WardFacilityQA")))', CPP)
         self.assertIn('Scene->SetActorLocation(Origin)',facility)
         self.assertNotIn('BuildBays(',facility)
@@ -151,17 +193,17 @@ class Graphics(unittest.TestCase):
         self.assertIn('Scenes=8, Views=2',facility)
         self.assertIn('DepthOfFieldFocalDistance=float(V::Dist(Eye,V(45,65,80)))',facility)
     def test_skin_scattering_preview_is_opt_in(self):
-        preview=(ROOT/"Tools/SkinPreview.py").read_text()
+        preview=(ROOT/"Tools/SkinPreview.py").read_text(encoding='utf8')
         self.assertIn("MSM_SUBSURFACE",preview)
         self.assertIn("MP_SUBSURFACE_COLOR",preview)
         self.assertIn("WardSkinSSSPreview",CPP)
         self.assertIn('TEXT("WardVisualQA")) &&',CPP)
-        qa=(SOURCE/"VisualQA.inl").read_text()
+        qa=(SOURCE/"VisualQA.inl").read_text(encoding='utf8')
         self.assertIn("!P.SkinPreviewReady",qa)
-        self.assertNotIn("SkinPreview.py",(ROOT/"Build.cmd").read_text())
+        self.assertNotIn("SkinPreview.py",(ROOT/"Build.cmd").read_text(encoding='utf8'))
     def test_neck_material_contract(self):
-        script=(ROOT/'Tools/Portrait.py').read_text()
-        build=(ROOT/'Build.cmd').read_text()
+        script=(ROOT/'Tools/Portrait.py').read_text(encoding='utf8')
+        build=(ROOT/'Build.cmd').read_text(encoding='utf8')
         self.assertIn('WardCollarTexture',script)
         self.assertIn('WardCollarTexture',CPP)
         self.assertIn('M_WardFaceSeamV1_',script)

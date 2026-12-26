@@ -19,8 +19,9 @@ def read_head(path):
     return pts,faces
 
 def audit(pts,faces,rim):
-    # Match the existing Ward head selection, without deleting the authored vertices.
-    head=[t for t in faces if t[0]<5999 and min(pts[i][2] for i in t)>145.5]
+    # 首の輪郭用の外皮、実描画の顔全体、眼球を区別する。
+    rendered=[t for t in faces if t[0]<8243 and min(pts[i][2] for i in t)>145.5]
+    head=[t for t in rendered if t[0]<5999]
     if not head:raise ValueError("No head triangles match Ward filter")
     if len(set(rim))!=len(rim) or len(rim)<3 or any(x<0 or x>=len(pts) for x in rim):
         raise ValueError("Invalid seam rim")
@@ -40,6 +41,9 @@ def audit(pts,faces,rim):
         normal=(x[1]*y[2]-x[2]*y[1],x[2]*y[0]-x[0]*y[2],x[0]*y[1]-x[1]*y[0])
         zero+=sum(v*v for v in normal)<1e-16
     return dict(vertices=len(pts),allTriangles=len(faces),headTriangles=len(head),
+                renderedFaceTriangles=sum(t[0]<7799 for t in rendered),
+                renderedEyeTriangles=sum(7799<=t[0]<8243 for t in rendered),
+                renderedTotalTriangles=len(rendered),
                 usedHeadVertices=len({i for t in head for i in t}),
                 seamMatches=boundary==expected,seamEdges=len(boundary),
                 protectedVertices=len(protected),protectedTriangles=near,

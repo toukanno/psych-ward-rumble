@@ -1,8 +1,9 @@
 """Offline release gates. No Unreal processes, sign-in or cloud traffic."""
+import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 import Release
 from PIL import Image, ImageDraw
 
@@ -39,6 +40,26 @@ class Gates(unittest.TestCase):
     def write(self, n, individual, peak):
         (self.saved / f'RigTest{n}.txt').write_text(
             f'Individual={individual} Mapped=870 Controls=263 Capture=0 PeakCm={peak} Style={n} Shapes=737 MorphCm=0.04')
+
+    def test_detail_preview_pairs(self):
+        before, after = self.root/'DetailBefore', self.root/'DetailAfter'
+        result = dict(visualReviewRequired=True, comparison=[dict(meanAbsoluteError=0.1)])
+        with patch('VisualQA.capture') as capture, patch('VisualQA.compare', return_value=result) as compare:
+            Release.preview_changes(self.root)
+            self.assertEqual(capture.call_args_list, [
+                call(self.win/'Ward.exe', before, details=True),
+                call(self.win/'Ward.exe', after, details=True, face_details=True, secondary=True, socks=True)])
+            compare.assert_called_once_with(before/'Saved', after/'Saved', details=True)
+        report = json.loads((self.root/'DetailComparison.json').read_text())
+        self.assertTrue(report['visualReviewRequired'])
+        self.assertEqual(report['mode'], 'preview-flags-same-build')
+
+    def test_detail_preview_no_change(self):
+        with patch('VisualQA.capture'), patch('VisualQA.compare', return_value={
+                'comparison':[dict(meanAbsoluteError=0.0)]}):
+            with self.assertRaisesRegex(RuntimeError,'No pixel change'):
+                Release.preview_changes(self.root)
+        self.assertTrue((self.root/'DetailComparison.json').is_file())
 
     def test_distinct_assets(self):
         with patch.object(Release, 'HEADS', self.assets):

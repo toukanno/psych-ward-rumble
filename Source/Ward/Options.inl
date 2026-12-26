@@ -26,13 +26,20 @@ void AWardHUD::Preferences(bool Write){
     TextSize=.93f+Options[6]*.07f;HighContrast=Options[7]!=0;
     NoCall=Options[8]==0;AutoFire=Options[9]!=0;
     Practice=Options[10]!=0;
+    // QA retains the engine defaults unless benchmark quality was explicitly requested.
+    int BenchQuality=-1;
+    bool FixedQuality=FParse::Param(FCommandLine::Get(),TEXT("WardBench")) &&
+        FParse::Value(FCommandLine::Get(),TEXT("WardBenchQuality="),BenchQuality) &&
+        BenchQuality>=0 && BenchQuality<=2;
+    if (FixedQuality)
+        Options[15]=BenchQuality;
     if (Cam)
     {
         auto &Post = Cam->GetCameraComponent()->PostProcessSettings;
         Post.BloomIntensity=Options[16] ? .08f : .26f;
         Post.VignetteIntensity=Options[16] ? .10f : .27f;
         Post.bOverride_ColorSaturation=true;
-        Post.ColorSaturation=FVector4(Options[19] && !Options[16] ? .94 : 1., Options[19] && !Options[16] ? .96 : 1., 1., 1.);
+        Post.ColorSaturation=decltype(Post.ColorSaturation)(Options[19] && !Options[16] ? .94 : 1., Options[19] && !Options[16] ? .96 : 1., 1., 1.);
         Post.bOverride_FilmGrainIntensity=true;
         Post.FilmGrainIntensity=Options[19] && !Options[16] ? .025f : 0.f;
     }
@@ -43,13 +50,6 @@ void AWardHUD::Preferences(bool Write){
         AtmosphericFog->GetComponent()->SetFogDensity(Options[19] && !Options[16] ? .011f : 0.f);
     if (WindowSheen)
         WindowSheen->SetScalarParameterValue(TEXT("Haze"),Options[20] && !Options[16] ? .075f : .025f);
-    // QA retains the engine defaults unless benchmark quality was explicitly requested.
-    int BenchQuality=-1;
-    bool FixedQuality=FParse::Param(FCommandLine::Get(),TEXT("WardBench")) &&
-        FParse::Value(FCommandLine::Get(),TEXT("WardBenchQuality="),BenchQuality) &&
-        BenchQuality>=0 && BenchQuality<=2;
-    if (FixedQuality)
-        Options[15]=BenchQuality;
     if (!Test || FixedQuality)
     {
         ApplyDetailQuality();

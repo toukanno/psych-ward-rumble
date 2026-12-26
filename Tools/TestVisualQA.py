@@ -18,8 +18,8 @@ class Captures(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.object(VisualQA,'SIZE',(48,32)).start()
         (self.saved/'VisualQAComplete.txt').write_text('180\n')
-        rows=['Portrait,Uniform,View,MaxGapCm,MinNormalDot,Samples,Valid']
-        rows += [f'{p},{j},{v},0.0001,0.9999,50,1' for p,j,v,_ in VisualQA.expected()]
+        rows=['Portrait,Uniform,View,MaxGapCm,MinNormalDot,Samples,Valid,MaxUVPixels']
+        rows += [f'{p},{j},{v},0.0001,0.9999,52,1,0.00001' for p,j,v,_ in VisualQA.expected()]
         (self.saved/'VisualSeam.csv').write_text('\n'.join(rows)+'\n')
         for i,(_,_,_,name) in enumerate(VisualQA.expected()):
             image=Image.new('RGB',(48,32),'black')
@@ -34,11 +34,64 @@ class Captures(unittest.TestCase):
         report=VisualQA.compare(self.saved,self.saved)
         self.assertEqual(report['count'],180)
         self.assertTrue(all(x['identical'] and x['meanAbsoluteError']==0 and x['review']=='PENDING' for x in report['comparison']))
+    def test_mismatched_pair_refused(self):
+        a={'screenshots':[{'file':'first.png'}]}
+        b={'screenshots':[{'file':'other.png'}]}
+        with self.assertRaisesRegex(RuntimeError,'different views'):
+            VisualQA.compare_views(self.saved,self.saved,a,b)
+        with self.assertRaises(ValueError):
+            VisualQA.compare_views(self.saved,self.saved,a,{'screenshots':[]})
+
+    def test_all_groups_have_matched_views(self):
+        groups={'VisualQA':180,'EnvironmentQA':21,'PoseQA':90,'FacilityQA':16,'HandQA':36}
+        for fn in ('validate','validate_environment','validate_pose','validate_facility','validate_hand'):
+            patch.object(VisualQA,fn,return_value={}).start()
+        def matched(left,right,*args):
+            self.assertEqual(left.parent.name,right.parent.name)
+            self.assertEqual(left.parent.parent.name,'old')
+            self.assertEqual(right.parent.parent.name,'new')
+            return {'count':groups[left.parent.name]}
+        with patch.object(VisualQA,'compare_views',side_effect=matched):
+            report=VisualQA.compare_stages(self.saved/'old',self.saved/'new')
+        self.assertEqual(report['count'],343)
+        self.assertTrue(report['visualReviewRequired'])
+        self.assertEqual(set(report['groups']),set(groups))
+
     def test_geometry_gap_fails_despite_valid_screenshots(self):
         path=self.saved/'VisualSeam.csv'
         path.write_text(path.read_text().replace('0.0001,0.9999','0.29,0.9999',1))
         with self.assertRaisesRegex(RuntimeError,'geometry mismatch'):
             VisualQA.validate(self.saved)
+    def test_uv_gap_and_duplicate_endpoints(self):
+        path=self.saved/'VisualSeam.csv'
+        source=path.read_text()
+        for wrong in (',52,1,0.5',',50,1,0.0',',52,1,nan'):
+            path.write_text(source.replace(',52,1,0.00001',wrong,1))
+            with self.assertRaisesRegex(RuntimeError,'geometry mismatch'):
+                VisualQA.seam_metrics(self.saved)
+    def test_detail_capture_map_and_features(self):
+        keys=VisualQA.expected(True)
+        self.assertEqual(len(set(keys)),108)
+        self.assertEqual({v for _,_,v,_ in keys},set(range(10,16)))
+        (self.saved/'VisualQAComplete.txt').write_text('108')
+        rows=['Portrait,Uniform,View,MaxGapCm,MinNormalDot,Samples,Valid,MaxUVPixels']
+        for p,j,v,name in keys:
+            rows.append(f'{p},{j},{v},0,1,52,1,0')
+            # 同一の服装違いを模擬。実画像の検証結果には使わない。
+            (self.shots/name).write_bytes((self.shots/VisualQA.expected()[v][-1]).read_bytes())
+        (self.saved/'VisualSeam.csv').write_text('\n'.join(rows))
+        result=VisualQA.validate(self.saved,True)
+        self.assertEqual(result["count"],108)
+        self.assertEqual(result["seam"]["maxUVPixels"],0)
+        with self.assertRaises(RuntimeError):VisualQA.validate(self.saved)
+        exe=self.saved/"Ward.exe"
+        exe.touch()
+        with patch.object(VisualQA.subprocess,"run") as run,patch.object(VisualQA,"validate",return_value={}):
+            VisualQA.capture(exe,self.saved/"local",details=True,face_details=True,secondary=True,socks=True)
+            command=run.call_args.args[0]
+            for key in ("-WardVisualQA","-WardDetailShots","-WardFaceDetails","-WardSecondaryMotion","-WardSockPreview"):
+                self.assertIn(key,command)
+            self.assertNotIn("-WardSkinSSSPreview",command)
     def test_missing_metrics(self):
         (self.saved/'VisualSeam.csv').unlink()
         with self.assertRaises(FileNotFoundError):

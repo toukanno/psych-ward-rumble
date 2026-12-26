@@ -4,6 +4,7 @@
 #include "GameFramework/HUD.h"
 #include "WardMode.generated.h"
 
+class UProceduralMeshComponent;
 class UPointLightComponent;
 class USpotLightComponent;
 class AExponentialHeightFog;
@@ -35,6 +36,11 @@ struct FContender
     TArray<int32> BindIndices;
     TArray<float> NeckAnchor;
     TArray<int> FaceRimSlots;
+    TArray<uint8> FaceRimBack;
+    TSharedPtr<struct FWardFaceDetails> FaceDetails;
+    TSharedPtr<struct FWardSecondary> Secondary;
+    int SockHalves=0;
+    bool SeamReady=false;
     TArray<UProceduralMeshComponent*> TorsoRimMeshes;
     double FaceScale = 1, BodyScale = .145;
     TArray<FVector2D> FaceUV, CollarUV, Pores;
@@ -56,7 +62,7 @@ struct FContender
         bool HasBend = false;
     };
     TArray<FArmSurface> Sleeves, TrouserLegs;
-    void SkinArms();
+    void SkinArms(double Dt=0., double Speed=0.);
     float SpawnAge = 100;
     bool SpecialHit = false;
     float Windup = 0;

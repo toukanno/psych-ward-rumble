@@ -1,38 +1,32 @@
-import collections,math,re
-from pathlib import Path
-root=Path(__file__).resolve().parents[1]
-from MeshAudit import read_head,audit
-import json
-xyz,faces=read_head(root/'Content/WardData/Head.bin')
-edges=collections.Counter(tuple(sorted((t[k],t[(k+1)%3]))) for t in faces if t[0]<5999 and min(xyz[i][2] for i in t)>145.5 for k in range(3))
-border={e for e,c in edges.items() if c==1 and max(xyz[i][2] for i in e)<151}
-src=(root/'Source/Ward/WardMode.cpp').read_text(encoding='utf8')
-rim=list(map(int,re.findall(r'\d+',src.split('int Rim[] = {')[1].split('}')[0])))
-report=audit(xyz,faces,rim)
-assert len(rim)==50 and report["seamMatches"] and border=={tuple(sorted((rim[k-1],rim[k])))for k in range(len(rim))}
-audit_path=root/'Saved/Release/MeshAudit.json'
-audit_path.parent.mkdir(parents=True,exist_ok=True)
-audit_path.write_text(json.dumps(report,indent=2),encoding='utf8')
-worst=0
-for profile,scale in enumerate([177,165,181,177*.975,177*1.018,164]):
-    scale/=1213
-    for k in range(50):
-        i=(k+12)%50
-        a=math.pi*(i/25-.5)
-        b=math.pi*(i%25/25-.5+i//25)
-        width=32 if profile==3 else 28
-        body=[(30*math.cos(b)-6)*scale,width*math.sin(b)*scale,1031*scale]
-        neck=[(30*math.cos(a)-6)*scale,width*math.sin(a)*scale,-5*scale+1036*scale]
-        worst=max(worst,math.dist(body,neck))
-assert worst<1e-8
-print('50 connected edges x 6 profiles, rest-pose max gap (cm)',worst)
-
-# Sweep the exact rim compensation used in AnimateFace, including inverse normals.
+"""首輪郭の位置と回転補償の数値試験。通常ビルドでは実Head.binの検査も必須。"""
+import argparse
+import collections
 import csv
-log=root/'Saved'/'Release'/'Neck.csv'
-log.parent.mkdir(parents=True,exist_ok=True)
-assert 'Undo.RotateVector(F.Neutral[N])' in src
-assert 'Undo.RotateVector(F.Normal[N])' in src
+import json
+import math
+from pathlib import Path
+import re
+from MeshAudit import read_head, audit
+
+ROOT=Path(__file__).resolve().parents[1]
+MOTIONS={'turn':(60,0,0),'lookUp':(0,28,0),'nod':(0,-34,0),'run':(8,6,5),
+         'throw':(42,18,15),'cart':(17,-25,9),'hurt':(10,34,25)}
+
+
+def verify_topology(src):
+    xyz,faces=read_head(ROOT/'Content/WardData/Head.bin')
+    edges=collections.Counter(tuple(sorted((t[k],t[(k+1)%3]))) for t in faces
+                              if t[0]<5999 and min(xyz[i][2] for i in t)>145.5 for k in range(3))
+    border={e for e,c in edges.items() if c==1 and max(xyz[i][2] for i in e)<151}
+    rim=list(map(int,re.findall(r'\d+',src.split('int Rim[] = {')[1].split('}')[0])))
+    report=audit(xyz,faces,rim)
+    if len(rim)!=50 or not report["seamMatches"] or border!={tuple(sorted((rim[k-1],rim[k])))for k in range(len(rim))}:
+        raise RuntimeError("Head.bin neck-ring topology changed")
+    path=ROOT/'Saved/Release/MeshAudit.json'
+    path.parent.mkdir(parents=True,exist_ok=True)
+    path.write_text(json.dumps(report,indent=2),encoding='utf8')
+
+
 def rotate(p,yaw,pitch,roll,inverse=False):
     v=list(p)
     seq=[(1,2,roll),(2,0,pitch),(0,1,yaw)]
@@ -41,19 +35,57 @@ def rotate(p,yaw,pitch,roll,inverse=False):
         c,s=math.cos(r),math.sin(r)
         v[x],v[y]=c*v[x]-s*v[y],s*v[x]+c*v[y]
     return v
-with log.open('w',newline='') as stream:
-    writer=csv.writer(stream)
-    writer.writerow(['Profile','Motion','MaxGapCm','Frame','Yaw','Pitch','Roll','Vertex'])
-    for p,h in enumerate([177,165,181,177*.975,177*1.018,164]):
-        for motion,axes in [('turn',(60,0,0)),('lookUp',(0,28,0)),('nod',(0,-34,0)),('run',(8,6,5)),('throw',(42,18,15)),('cart',(17,-25,9)),('hurt',(10,34,25))]:
-            best=(-1,)
-            for f in range(61):
-                angles=[a*(math.sin(math.pi*f/60) if motion in ('lookUp','nod') else math.cos(math.pi*f/60)) for a in axes]
-                for i in range(50):
-                    a=math.pi*(i/25-.5)
-                    p0=[x*h/1213 for x in [30*math.cos(a)-6,(32 if p==3 else 28)*math.sin(a),-5]]
-                    gap=math.dist(p0,rotate(rotate(p0,*angles,inverse=True),*angles))
-                    best=max(best,(gap,f,*angles,i))
-            assert best[0]<1e-6
-            writer.writerow([p,motion,*best])
-print('Neck compensation simulation:',log)
+
+
+def sweep(path):
+    worst=0.
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with path.open('w',newline='') as stream:
+        writer=csv.writer(stream)
+        writer.writerow(['Profile','Uniform','Motion','MaxGapCm','Frame','Yaw','Pitch','Roll','Vertex'])
+        for profile in range(6):
+            width=32 if profile==3 else 28
+            for job,height in enumerate((177,165,181)):
+                scale=(164 if profile==5 else height*(.975 if profile==3 else 1.018 if profile==4 else 1.))/1213
+                pairs=[]
+                for slot in range(50):
+                    a=math.pi*(slot/25-.5)
+                    b=math.pi*(slot%25/25-.5+slot//25)
+                    head=[v*.145*(scale/.145) for v in (30*math.cos(a)-6,width*math.sin(a),-5)]
+                    body=[(30*math.cos(b)-6)*scale,width*math.sin(b)*scale,1031*scale]
+                    pairs.append((head,body))
+                for motion,axes in MOTIONS.items():
+                    best=(-1,)
+                    for frame in range(61):
+                        phase=math.pi*frame/60
+                        weight=math.sin(phase) if motion in ('lookUp','nod') else math.cos(phase)
+                        angles=[axis*weight for axis in axes]
+                        for slot,(head,body) in enumerate(pairs):
+                            # 頭のローカル位置を逆回転し、親ジョイントの変換後に胴側と比較。
+                            world=rotate(rotate(head,*angles,inverse=True),*angles)
+                            world[2]+=1036*scale
+                            gap=math.dist(body,world)
+                            if not math.isfinite(gap):raise RuntimeError("Invalid neck geometry")
+                            best=max(best,(gap,frame,*angles,slot))
+                    if best[0]>=1e-6:raise RuntimeError(f"Neck compensation failed: {motion} {best}")
+                    writer.writerow([profile,job,motion,*best])
+                    worst=max(worst,best[0])
+    return worst
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--analytic',action='store_true',help='数値試験のみ。実メッシュ検証の代用には使えない')
+    args=parser.parse_args()
+    src=(ROOT/'Source/Ward/WardMode.cpp').read_text(encoding='utf8')
+    for key in ('Undo.RotateVector(F.Neutral[N])','Undo.RotateVector(F.Normal[N])',
+                'WardSeam::Scale(Job,F.Portrait)','WardSeam::Width(Portrait)','WardSeam::Width(ID)'):
+        if key not in src:raise RuntimeError(f"Missing compensation or seam dimensions: {key}")
+    if not args.analytic:
+        verify_topology(src)
+    path=ROOT/('Saved/GraphicsOffline/NeckAnalytic.csv' if args.analytic else 'Saved/Release/Neck.csv')
+    print('Analytic max gap (cm):',sweep(path),'Head.bin checked:',not args.analytic,'CSV:',path)
+
+
+if __name__=='__main__':
+    main()
