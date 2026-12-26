@@ -1,4 +1,5 @@
 #pragma once
+#include <initializer_list>
 
 // 西棟は肩越し視点の背景。対戦フロアには入れず、判定や部屋番号を増やさない。
 // ゲームとテストが同じ配置データを通るよう、UE依存の描画処理はBays.inlに分離。

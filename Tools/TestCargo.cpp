@@ -7,7 +7,7 @@
 int main()
 {
     using namespace WardCargo;
-    constexpr double Bad = std::numeric_limits<double>::quiet_NaN();
+    static constexpr double Bad = std::numeric_limits<double>::quiet_NaN();
     for (int j=0; j<Count; ++j)
     {
         // 荷台の取っ手・仕切り・ボトルに積み荷の外周が入らないこと。

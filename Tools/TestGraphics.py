@@ -82,11 +82,16 @@ class Graphics(unittest.TestCase):
             metrics([dict(r,FrameMs='nan') for r in rows],1280,720)
 
     def test_pose_curve_native(self):
-        compiler=shutil.which("c++")
+        compiler=shutil.which("c++") or shutil.which("g++") or shutil.which("clang++") or shutil.which("cl")
         if not compiler:self.skipTest("C++ compiler unavailable")
         with tempfile.TemporaryDirectory() as temp:
-            executable=Path(temp)/"pose-test"
-            subprocess.run([compiler,"-std=c++17",str(ROOT/"Tools/TestPose.cpp"),"-o",str(executable)],check=True)
+            executable=Path(temp)/"pose-test.exe"
+            source=str(ROOT/"Tools/TestPose.cpp")
+            if Path(compiler).stem.lower()=="cl":
+                args=["/std:c++17","/EHsc","/utf-8",source,f"/Fe:{executable}"]
+            else:
+                args=["-std=c++17",source,"-o",str(executable)]
+            subprocess.run([compiler,*args],cwd=temp,check=True)
             subprocess.run([str(executable)],check=True)
     def test_original_wear_texture(self):
         art=generate(48,9041)

@@ -30,6 +30,7 @@ def head_pivot(portrait):
             return 5.+.2*(y-190)
     raise RuntimeError(f'Missing neck-to-shoulder transition for scan {scan}')
 pivots=tuple(head_pivot(p) for p in range(6))
+collars=((32,35),(28.5,31),(33,36),(34,36),(32,35),(28,31))
 if 'WardBody::FitNeck(' not in src or '-NeckFit.Pivot' not in src:
     raise RuntimeError('Head pivot geometry changed; update the seam simulation')
 worst=0
@@ -40,9 +41,9 @@ for profile,scale in enumerate(heights):
         i=(k+12)%50
         a=math.pi*(i/25-.5)
         b=math.pi*(i%25/25-.5+i//25)
-        width=32 if profile==3 else 28
-        body=[(30*math.cos(b)-6)*scale,width*math.sin(b)*scale,1031*scale]
-        neck=[(30*math.cos(a)-6)*scale,width*math.sin(a)*scale,-pivot*scale+(1031+pivot)*scale]
+        width,depth=collars[profile]
+        body=[(depth*math.cos(b)-6)*scale,width*math.sin(b)*scale,1031*scale]
+        neck=[(depth*math.cos(a)-6)*scale,width*math.sin(a)*scale,-pivot*scale+(1031+pivot)*scale]
         worst=max(worst,math.dist(body,neck))
 if worst>=1e-8: raise RuntimeError(f'Neck rest-pose gap: {worst} cm')
 print('50 connected edges x 6 profiles, rest-pose max gap (cm)',worst)
@@ -71,7 +72,8 @@ with log.open('w',newline='') as stream:
                 angles=[a*(math.sin(math.pi*f/60) if motion in ('lookUp','nod') else math.cos(math.pi*f/60)) for a in axes]
                 for i in range(50):
                     a=math.pi*(i/25-.5)
-                    p0=[x*h/1213 for x in [30*math.cos(a)-6,(32 if p==3 else 28)*math.sin(a),-pivots[p]]]
+                    width,depth=collars[p]
+                    p0=[x*h/1213 for x in [depth*math.cos(a)-6,width*math.sin(a),-pivots[p]]]
                     gap=math.dist(p0,rotate(rotate(p0,*angles,inverse=True),*angles))
                     best=max(best,(gap,f,*angles,i))
             if best[0]>=1e-6: raise RuntimeError(f'Neck compensation gap: {best}')

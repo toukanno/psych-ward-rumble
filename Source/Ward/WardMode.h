@@ -157,6 +157,7 @@ class AWardHUD : public AHUD
     bool RoundSaved = false, PreferencesSaved = true;
     AActor *Lounge = nullptr;
     void FinishRound();
+    bool ShowRespawn() const { return Mode == 1 && People[0].Wait > 0; }
     bool WallHit(FVector P, double Margin) const;
     float WallFraction(FVector A, FVector B, double Width = 14) const;
     bool Sight(FVector A, FVector B, double Width = 14) const;

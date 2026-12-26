@@ -37,8 +37,9 @@ void TestNeck(int portrait)
     {
         const double a=Pi*(i/25.-.5);
         const double b=Pi*((i%25)/25.-.5+i/25);
-        const double width=portrait==3 ? 32. : 28.;
-        Near((30.*std::cos(a)-6.)*scale,(30.*std::cos(b)-6.)*scale);
+        const auto collar=CollarFor(portrait);
+        const double width=collar.Width;
+        Near((collar.Depth*std::cos(a)-6.)*scale,(collar.Depth*std::cos(b)-6.)*scale);
         Near(width*std::sin(a)*scale,width*std::sin(b)*scale);
         Near(n.Height()*scale-n.Pivot*.145*scale/.145,1031.*scale);
     }
@@ -50,7 +51,7 @@ void TestBuild(int portrait, int job)
     const double scale=BodyScale(portrait);
     const double shoulders=std::abs(FitLimb(Anatomy,job,1,portrait).Root-
                                     FitLimb(Anatomy,job,2,portrait).Root)*scale;
-    const double neck=2.*(portrait==3?32.:28.)*scale;
+    const double neck=2.*CollarFor(portrait).Width*scale;
     const double height=(BaseRow-18.)*scale;
     const double shoulderRatio=shoulders/height;
     assert(shoulders>29. && shoulders<43. && neck>7. && neck<10.);

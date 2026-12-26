@@ -52,6 +52,14 @@ class EngineDiscovery(unittest.TestCase):
             self.assertEqual(find_engine(self.project, {**self.env, "WARD_ENGINE": str(value)}), engine)
         self.assertEqual(read_engine_version(engine), (5, 9, 2))
 
+    def test_material_builds_allow_rendering(self):
+        from EnginePath import PROJECT
+        lines = (PROJECT.parent / "Build.cmd").read_text().lower().splitlines()
+        for script in ("surfaces.py", "women.py"):
+            command, = [line for line in lines if script in line and "-run=pythonscript" in line]
+            self.assertIn("-allowcommandletrendering", command.split())
+            self.assertNotIn("-nullrhi", command.split())
+
     def test_wrong_explicit_version_does_not_fall_back(self):
         old = self.fake_engine(self.root / "Old", 8)
         self.fake_engine(Path(self.env["ProgramFiles"]) / "Epic Games/UE_5.9", 9)
@@ -70,6 +78,15 @@ class EngineDiscovery(unittest.TestCase):
         new = self.fake_engine(self.root / "Custom", 9)
         self.launcher([{"AppName": "UE_5.9", "InstallLocation": str(new.parent)}])
         self.assertEqual(find_engine(self.project, self.env), new)
+
+    def test_per_user_install_without_launcher_manifest(self):
+        profile = self.root / "Ward Player"
+        env = {**self.env, "USERPROFILE": str(profile)}
+        engine = self.fake_engine(profile / "Epic Games/UE_5.9", 9, 0)
+        self.assertEqual(find_engine(self.project, env), engine)
+        self.set_project("5.8")
+        with self.assertRaisesRegex(RuntimeError, "UE 5.8"):
+            find_engine(self.project, env)
 
     def test_launcher_wrong_version_falls_back_to_exact_install(self):
         old = self.fake_engine(self.root / "Old", 8)

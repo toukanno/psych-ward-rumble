@@ -3,7 +3,7 @@
 #include <cstddef>
 
 // Restrained silhouette variations around the existing photographed body profiles.
-// The matching 200-row neck ring must be unchanged for every portrait.
+// Head and torso share one rim at scan row 200, independent of the uniform.
 namespace WardBody
 {
 constexpr double Breadths[]={1.00,.975,1.025,1.040,1.015,.965};
@@ -27,6 +27,13 @@ inline double Smooth(double lo,double hi,double x)
 inline double BodyScale(int portrait)
 {
     return Select(Heights,portrait)/(BaseRow-18.);
+}
+// Radii in scan pixels. The throat narrows above the base, with room for the nape behind it.
+struct Collar { double Width, Depth; };
+constexpr Collar CollarFor(int portrait)
+{
+    constexpr Collar base[]={{32.,35.},{28.5,31.},{33.,36.},{34.,36.},{32.,35.},{28.,31.}};
+    return base[portrait>=0 && portrait<6 ? portrait : 0];
 }
 inline double Center(int job)
 {

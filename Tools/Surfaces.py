@@ -49,8 +49,8 @@ for i in [0,1,2,3,4,5,6,8,9]:
     u.EditorAssetLibrary.save_loaded_asset(mat)
 scripts = Path(u.Paths.project_dir()) / 'Tools'
 exec((scripts / 'Head.py').read_text(encoding='utf8'))
-for i in range(3):
-    name='M_Neck'+str(i)
+for i,blend in [(j,b) for j in range(3) for b in (False,True)]:
+    name=('M_WardCollarV2_' if blend else 'M_Neck')+str(i)
     if u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+name):continue
     mat=tools.create_asset(name,'/Game/Real',u.Material,u.MaterialFactoryNew())
     mat.set_editor_property('two_sided',True)
@@ -58,7 +58,19 @@ for i in range(3):
     src.texture=u.load_asset('/Game/Real/Scan'+str(i))
     tint=node(u.MaterialExpressionVertexColor,800,380)
     color=node(u.MaterialExpressionMultiply,520,0)
-    lib.connect_material_expressions(src,'RGB',color,'A')
+    if blend:
+        # UV0/1 are separate islands. Interpolating their coordinates crosses the scan background.
+        rear=node(u.MaterialExpressionTextureSample,1100,-340)
+        rear.texture=src.texture
+        uv=node(u.MaterialExpressionTextureCoordinate,1380,-340)
+        uv.set_editor_property('coordinate_index',1)
+        mix=node(u.MaterialExpressionLinearInterpolate,680,-260)
+        for a,pin,b,slot in [(uv,'',rear,'UVs'),(src,'RGB',mix,'A'),(rear,'RGB',mix,'B'),
+                             (tint,'A',mix,'Alpha'),(mix,'',color,'A')]:
+            if not lib.connect_material_expressions(a,pin,b,slot):
+                raise RuntimeError(f'Cannot connect {slot} on {name}')
+    else:
+        lib.connect_material_expressions(src,'RGB',color,'A')
     lib.connect_material_expressions(tint,'',color,'B')
     lib.connect_material_property(color,'',u.MaterialProperty.MP_BASE_COLOR)
     gain=node(u.MaterialExpressionMultiply,250,150)

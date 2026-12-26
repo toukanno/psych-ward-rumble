@@ -1,5 +1,7 @@
 @echo off
 setlocal
+where.exe py.exe >nul 2>&1
+if errorlevel 1 if exist "%LocalAppData%\Programs\Python\Launcher\py.exe" set "PATH=%LocalAppData%\Programs\Python\Launcher;%PATH%"
 set "UE="
 for /f "delims=" %%i in ('py -3.10 "%~dp0Tools\EnginePath.py"') do set "UE=%%i"
 if not defined UE exit /b 1
