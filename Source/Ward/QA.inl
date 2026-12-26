@@ -96,7 +96,8 @@ void AWardHUD::RecordQA(){
     Check(TEXT("SevenSeconds"),CallState==2&&CallTime==7&&!Curtain->IsHidden());
     Damage(0,A,150,V(0,1,0));
     Check(TEXT("HiddenSafe"),People[A].HP==100&&People[A].Body->IsHidden()&&People[B].Body->IsHidden());
-    Mode=3;Play(.05f);Check(TEXT("Pause"),Left==90&&CallTime==7);
+    const float BeforePause=RoundTime;
+    Mode=3;Play(.05f);Check(TEXT("Pause"),Left==90&&CallTime==7&&RoundTime==BeforePause);
     Mode=1;EndCall(-1);
     Check(TEXT("Restore"),!People[A].Body->IsHidden()&&!People[B].Body->IsHidden()&&Curtain->IsHidden()&&!CallState);
     NextCall=91;People[A].P=People[B].P=V::ZeroVector;
@@ -111,6 +112,35 @@ void AWardHUD::RecordQA(){
     Practice=true;Left=.01f;Points[0]=6;Award(0);Play(.02f);
     Check(TEXT("Practice"),Mode==1&&Left==.01f&&Points[0]==7);
     Practice=false;
+    Play(.02f);
+    Check(TEXT("PracticeToNormal"),Mode==2&&Points[0]==7);
+    const float FinishedTime=RoundTime;
+    Play(.05f);
+    Check(TEXT("FrozenSimulation"),Mode==2&&RoundTime==FinishedTime&&Points[0]==7);
+
+    Fresh(1);
+    CallState=2;CallTime=.01f;CallBay=4;Couple[0]=4;Couple[1]=5;Responder=0;
+    People[0].P=Door(4)-V(0,100,0);
+    NoCall=true;Play(.02f);
+    Check(TEXT("DisableActiveCall"),!CallState&&Points[0]==0&&Points[1]==0&&Curtain->IsHidden());
+    NoCall=false;
+
+    // The same round seed and step schedule must produce the same gameplay
+    // positions even if the title and previous match ran for longer.
+    Fresh(0);
+    int Seed=MatchCode;
+    for(int Step=0;Step<12;Step++)Play(.016f);
+    V Locations[6];for(int i=0;i<6;i++)Locations[i]=People[i].P;
+    const float SimulatedTime=RoundTime, OriginalTime=Time;
+    Time+=39;
+    ReplaySeed=true;
+    Fresh(0);
+    bool Replay=MatchCode==Seed&&RoundTime==0;
+    for(int Step=0;Step<12;Step++)Play(.016f);
+    for(int i=0;i<6;i++)Replay&=Locations[i].Equals(People[i].P,.01);
+    Check(TEXT("ReplayPhase"),Replay&&RoundTime==SimulatedTime);
+    Time=OriginalTime;
+
     Fresh(0);
     bool Bends=true;
     for(auto &Person:People){
