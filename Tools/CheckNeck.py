@@ -1,15 +1,15 @@
-import collections,math,struct,re
+import collections,math,re
+from NeckMeshValidation import read_head
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 data=(root/'Content/WardData/Head.bin').read_bytes()
-n,m=struct.unpack_from('<ii',data)
-xyz=list(struct.iter_unpack('<fff',data[8:8+12*n]))
-faces=list(struct.iter_unpack('<iii',data[8+12*n:]))
+xyz,faces=read_head(data)
 edges=collections.Counter(tuple(sorted((t[k],t[(k+1)%3]))) for t in faces if t[0]<5999 and min(xyz[i][2] for i in t)>145.5 for k in range(3))
 border={e for e,c in edges.items() if c==1 and max(xyz[i][2] for i in e)<151}
 src=(root/'Source/Ward/WardMode.cpp').read_text(encoding='utf8')
 rim=list(map(int,re.findall(r'\d+',src.split('int Rim[] = {')[1].split('}')[0])))
-assert len(rim)==50 and border=={tuple(sorted((rim[k-1],rim[k])))for k in range(len(rim))}
+if len(rim)!=50 or len(set(rim))!=50 or border!={tuple(sorted((rim[k-1],rim[k])))for k in range(len(rim))}:
+    raise RuntimeError('Head.bin: unexpected neck rim topology; regenerate compatible mesh before packaging')
 worst=0
 for profile,scale in enumerate([177,165,181,177*.975,177*1.018,164]):
     scale/=1213
@@ -21,15 +21,15 @@ for profile,scale in enumerate([177,165,181,177*.975,177*1.018,164]):
         body=[(30*math.cos(b)-6)*scale,width*math.sin(b)*scale,1031*scale]
         neck=[(30*math.cos(a)-6)*scale,width*math.sin(a)*scale,-5*scale+1036*scale]
         worst=max(worst,math.dist(body,neck))
-assert worst<1e-8
+if worst>=1e-8: raise RuntimeError(f'Neck rest-pose gap: {worst} cm')
 print('50 connected edges x 6 profiles, rest-pose max gap (cm)',worst)
 
 # Sweep the exact rim compensation used in AnimateFace, including inverse normals.
 import csv
 log=root/'Saved'/'Release'/'Neck.csv'
 log.parent.mkdir(parents=True,exist_ok=True)
-assert 'Undo.RotateVector(F.Neutral[N])' in src
-assert 'Undo.RotateVector(F.Normal[N])' in src
+if not all(token in src for token in ('Undo.RotateVector(F.Neutral[N])','Undo.RotateVector(F.Normal[N])')):
+    raise RuntimeError('Neck compensation source contract changed; update geometry test')
 def rotate(p,yaw,pitch,roll,inverse=False):
     v=list(p)
     seq=[(1,2,roll),(2,0,pitch),(0,1,yaw)]
@@ -51,6 +51,6 @@ with log.open('w',newline='') as stream:
                     p0=[x*h/1213 for x in [30*math.cos(a)-6,(32 if p==3 else 28)*math.sin(a),-5]]
                     gap=math.dist(p0,rotate(rotate(p0,*angles,inverse=True),*angles))
                     best=max(best,(gap,f,*angles,i))
-            assert best[0]<1e-6
+            if best[0]>=1e-6: raise RuntimeError(f'Neck compensation gap: {best}')
             writer.writerow([p,motion,*best])
 print('Neck compensation simulation:',log)
