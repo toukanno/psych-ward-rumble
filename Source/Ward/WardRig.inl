@@ -24,6 +24,10 @@ struct FWardRig
     TArray<TArray<FLink>> Weights;
     TMap<FString, int> Controls;
     FString Input;
+    static bool FreshCapture(const FDateTime& Now,const FDateTime& Stamp){
+        const double Age=(Now-Stamp).GetTotalSeconds();
+        return Age>=0.&&Age<.75;
+    }
     int Mapped = 0;
     int Style = 0;
     // Warp the rest pose and bind points together, then recover parent-local offsets.
@@ -76,7 +80,12 @@ struct FWardRig
     {
         FParse::Value(FCommandLine::Get(), TEXT("WardFace="), Input);
         auto Path = FString::Printf(TEXT("/Game/Real/WardCast%d_Head.WardCast%d_Head"), Portrait, Portrait);
-        auto DNA = LoadObject<UDNA>(nullptr, *Path, nullptr, LOAD_NoWarn);
+        bool SimulateMissing=false;
+#if WITH_EDITOR
+        int Skip=-1;
+        SimulateMissing=FParse::Value(FCommandLine::Get(),TEXT("WardTestMissing="),Skip)&&Skip==Portrait;
+#endif
+        auto DNA = SimulateMissing?nullptr:LoadObject<UDNA>(nullptr, *Path, nullptr, LOAD_NoWarn);
         const bool CustomDNA = DNA != nullptr;
         if (!DNA)
             UE_LOG(LogTemp,Warning,TEXT("Ward missing individual DNA for %s (%s)"),WardNames[Portrait],*Path);
@@ -159,6 +168,25 @@ struct FWardRig
     }
     void PrepareMouth(FContender& Actor)const
     {
+        // Paired seal edge of this LOD2 topology, right to left. Resolve
+        // against the mesh reindexing, not the procedural vertex order.
+        constexpr int Upper[]={146,145,144,165,166,178,183,188,193,202,201,208,213,2904,
+            3284,3279,3272,3273,3264,3259,3254,3249,3237,3236,3215,3216,3217};
+        constexpr int Lower[]={307,308,309,317,318,322,326,330,334,338,342,343,350,2884,
+            3421,3414,3413,3409,3405,3401,3397,3393,3389,3388,3380,3379,3378};
+        Actor.LipContact.Reset();
+        Actor.MouthCorners.Reset();
+        for(int K=0;K<UE_ARRAY_COUNT(Upper);++K){
+            const int Top=Actor.BindIndices.Find(Upper[K]), Bottom=Actor.BindIndices.Find(Lower[K]);
+            if(Top>=0&&Bottom>=0)Actor.LipContact.Emplace(Top,Bottom);
+        }
+        for(int K=0;K<Actor.BindIndices.Num();K++){
+            if(Actor.BindIndices[K]>=5999)continue;
+            const auto& Q=Actor.BindPose[K];
+            const double Mask=FMath::SmoothStep(9.5,11.,Q.Y)*
+                FMath::Exp(-FMath::Square((FMath::Abs(Q.X)-2.36)/.84)-FMath::Square((Q.Z-153.5)/.84));
+            if(Mask>.015)Actor.MouthCorners.Add({K,float(Mask)});
+        }
         for(int n=0;n<Actor.BindIndices.Num();++n){
             const int Id=Actor.BindIndices[n];
             if(Id<5999||Id>=7799||!Weights.IsValidIndex(Id))continue;
@@ -204,7 +232,7 @@ struct FWardRig
         if (Player && !Input.IsEmpty())
         {
             TArray<uint8> Buf;
-            if ((FDateTime::UtcNow()-IFileManager::Get().GetTimeStamp(*Input)).GetTotalSeconds()<.75 && FFileHelper::LoadFileToArray(Buf, *Input) && Buf.Num() == sizeof(Values))
+            if (FreshCapture(FDateTime::UtcNow(),IFileManager::Get().GetTimeStamp(*Input)) && FFileHelper::LoadFileToArray(Buf, *Input) && Buf.Num() == sizeof(Values))
             {
                 Captured = true;
                 for (int i = 0; i < 21; i++)
@@ -235,7 +263,17 @@ struct FWardRig
             TEXT("eyeCheekRaise"),      TEXT("mouthLowerLipDepress")};
         for (int k = 0; k < 2; k++)
             for (int j = 0; j < 10; j++)
-                Set(FString(Keys[j]) + (k ? TEXT("R") : TEXT("L")), Values[1 + k * 10 + j]);
+            {
+                float Value=Values[1+k*10+j];
+                // A wide jaw already pulls the oral commissure. Compress
+                // only the end of each side's pull/depress range.
+                if(j==3||j==4){
+                    const float Tail=FMath::Max(0.f,Value-.5f);
+                    Value=(FMath::Min(.5f,Value)+Tail/(1.f+1.85f*Tail))*
+                          (1.f-.32f*FMath::SmoothStep(.22f,.9f,Values[0]));
+                }
+                Set(FString(Keys[j]) + (k ? TEXT("R") : TEXT("L")),Value);
+            }
         Context->RigLogic->Calculate(Instance.Get());
         auto D = Instance->GetJointOutputs();
         auto Blends=Instance->GetBlendShapeOutputs();
@@ -278,6 +316,27 @@ struct FWardRig
                 continue;
             Peak = FMath::Max(Peak, Delta.Size());
             Pose[n] += FVector(Delta.Y, Delta.X, Delta.Z).GetClampedToMaxSize(4.) * F.FaceScale;
+        }
+        // Preserve left/right movement while limiting sharp lateral spikes.
+        for(const auto& Corner:F.MouthCorners){
+            const int Id=Corner.Vertex;
+            const FVector Delta=Pose[Id]-F.Neutral[Id];
+            const int Side=F.BindPose[Id].X>0?0:10;
+            const double Strength=FMath::Max(Values[4+Side],Values[5+Side]);
+            const double Amount=Corner.Weight*FMath::SmoothStep(.14,.84,Strength);
+            Pose[Id]-=FVector(Delta.X*.10,Delta.Y*.22,Delta.Z*.18)*Amount;
+            Pose[Id].Z+=.21*Corner.Weight*Values[4+Side]*F.FaceScale;
+        }
+        const double Closed=1.-FMath::SmoothStep(.035,.17,double(Values[0]));
+        if(Closed>0)for(const auto& Pair:F.LipContact){
+            auto& Upper=Pose[Pair.X];
+            auto& Lower=Pose[Pair.Y];
+            const double Mid=.5*(Upper.Z+Lower.Z);
+            Upper.Z=FMath::Lerp(Upper.Z,Mid-.003*F.FaceScale,Closed);
+            Lower.Z=FMath::Lerp(Lower.Z,Mid+.003*F.FaceScale,Closed);
+            const double Depth=.5*(Upper.X+Lower.X);
+            Upper.X=FMath::Lerp(Upper.X,Depth+.004*F.FaceScale,Closed);
+            Lower.X=FMath::Lerp(Lower.X,Depth,Closed);
         }
         // Align the visible incisor edges to the slightly longer photo lips.
         // The offsets taper to zero on closure. Preserve the solved jaw drive.

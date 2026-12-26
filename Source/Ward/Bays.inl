@@ -66,10 +66,11 @@ V SpawnLane(int Slot,bool Staff){
     constexpr double Lanes[]={0.,-422.,422.};
     return V(Lanes[Slot%3],Staff?553.:-553.,0);
 }
+constexpr double KnockRadius=166.,KnockHalfWidth=99.;
 bool InReach(V Point,int RoomId){
     auto D=Door(RoomId);
-    return (Bay(Point)<0||Bay(Point)==RoomId)&&FMath::Abs(Point.X-D.X)<102 &&
-        V::Dist2D(Point,D)<=166 && Sight(Point,D,7);
+    return (Bay(Point)<0||Bay(Point)==RoomId)&&FMath::Abs(Point.X-D.X)<=KnockHalfWidth &&
+        V::Dist2D(Point,D)<=KnockRadius && Sight(Point,D,7);
 }
 V Constrain(V Start, V End)
 {
@@ -178,6 +179,9 @@ float TrackFacing(float From,float To,float Speed,float Dt,bool ChargingCart){
 double OverheadHeight(double Shake,double Level,double Clock){
     return FMath::Clamp(725.+Shake*55.*Level*FMath::Sin(Clock*63.),600.,948.);
 }
+V OverheadEye(V P,double Shake,double Level,double Clock){
+    return V(-756 + P.X * .80f, P.Y * .79f, OverheadHeight(Shake,Level,Clock));
+}
 V BehindPlayer(V P,R Direction,double Side,float Dt,float& Length,int ClosedRoom=-1)
 {
     const V Pivot=P+V(0,0,173);
@@ -207,6 +211,7 @@ bool CameraOverlap(V P,V Eye,bool Self,float Length)
 }
 } // namespace
 void AWardHUD::UpdateVisibility(const V& Eye){
+    if(Curtain)Curtain->SetActorScale3D(V(1.,1.,ShoulderView?1.:.30));
     for(int i=0;i<6;i++){
         auto& Actor=People[i];
         const bool Obscures=ShoulderView && CameraOverlap(Actor.P,Eye,i==0,ArmLength);

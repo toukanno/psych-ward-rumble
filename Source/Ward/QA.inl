@@ -237,6 +237,44 @@ void AWardHUD::RecordQA(){
     Check(TEXT("Practice"),Mode==1&&Left==.01f&&Points[0]==7);
     Practice=false;
     Fresh(0);
+    bool Outfit=true,Forearm=true,BackAtSize=true;
+    FString DressChecks=TEXT("Style,Details,Vertices,HandScale,ForearmRotationCm,RestoredHeadScale\n");
+    for(int Slot=0;Slot<6;++Slot){
+        auto& Person=People[Slot];
+        auto* Trim=Person.Trim?Person.Trim->GetProcMeshSection(0):nullptr;
+        Outfit&=Trim&&Person.TrimPieces==(Person.Job==1?4:Person.Job==2?8:7);
+        if(Trim){
+            Outfit&=Trim->ProcVertexBuffer.Num()>350&&Person.Trim->GetMaterial(0)==Person.SkinDetail;
+            for(const auto& Pt:Trim->ProcVertexBuffer)
+                Outfit&=!Pt.Position.ContainsNaN()&&Pt.Normal.X>0&&Pt.UV0.X>.14&&Pt.UV0.X<.35&&Pt.UV0.Y>.16&&Pt.UV0.Y<.49;
+        }
+        Person.WristTwist[0]=18.f;Person.WristTwist[1]=-18.f;
+        Person.SkinArms();
+        double Motion=0.;
+        for(auto& Arm:Person.Sleeves){
+            for(int K=0;K<Arm.Current.Num();++K){
+                const V Q=Arm.Rest[K]-Arm.Pivot;
+                Forearm&=FMath::Abs((Arm.Current[K]-Arm.Pivot).Size()-Q.Size())<.002;
+                if(Q.Z<-170.*Person.AvatarScale)Motion=FMath::Max(Motion,V::Dist(Arm.Rest[K],Arm.Current[K]));
+            }
+        }
+        Forearm&=Motion>.2&&Motion<6;
+        Person.WristTwist[0]=Person.WristTwist[1]=0;
+        Person.SkinArms();
+        const V BaseScale=Person.Head->GetComponentScale();
+        Person.HP=0;Person.Wait=.55f;
+        Play(.016f);
+        Person.Wait=.001f;Play(.016f);
+        const V Recovered=Person.Head->GetComponentScale();
+        BackAtSize&=Person.Wait==0&&Person.HP>0&&BaseScale.Equals(Recovered,.0001)&&Recovered.Equals(V::OneVector,.0001);
+        DressChecks+=FString::Printf(TEXT("%d,%d,%d,%.4f,%.5f,%.6f\n"),Person.Portrait,Person.TrimPieces,
+            Trim?Trim->ProcVertexBuffer.Num():0,Person.PalmFactor,Motion,Recovered.Z);
+        Fresh(0);
+    }
+    FFileHelper::SaveStringToFile(DressChecks,*(FPaths::ProjectSavedDir()/TEXT("Wardrobe.csv")));
+    Check(TEXT("UniformDetails"),Outfit);
+    Check(TEXT("ForearmTwist"),Forearm);
+    Check(TEXT("RespawnHead"),BackAtSize);
     bool Bends=true;
     for(auto &Person:People){
         int Sides=0;
@@ -315,13 +353,13 @@ void AWardHUD::RecordQA(){
         int Sy=Entry.Y<0?-1:1;
         for(int Dir:{-1,1}){
             float Len=1;
-            V Eye=BehindPlayer(Entry-V(0,80*Sy,0),R(0,-90*Sy,0),Dir,.016,Len,RoomId);
+            V Eye=BehindPlayer(Entry-V(0,80*Sy,0),R(0,-90*Sy,0),Dir,.016f,Len,RoomId);
             CurtainSafe &= Bay(Eye)<0 && Len<1;
             Len=1;
-            V High=BehindPlayer(Entry+V(0,244*Sy,0),R(0,-90*Sy,0),Dir,.016,Len);
+            V High=BehindPlayer(Entry+V(0,244*Sy,0),R(0,-90*Sy,0),Dir,.016f,Len);
             AboveBed &= High.Z>160 && Len>.9f;
             Len=1;
-            V Lateral=BehindPlayer(V::ZeroVector,R::ZeroRotator,Dir,.016,Len);
+            V Lateral=BehindPlayer(V::ZeroVector,R::ZeroRotator,Dir,.016f,Len);
             Shoulders &= FMath::Abs(Lateral.Y-Dir*64)<.001;
             ReachOK &= InReach(Entry+V(0,Dir*166,0),RoomId) && !InReach(Entry+V(0,Dir*167,0),RoomId);
         }
@@ -341,6 +379,21 @@ void AWardHUD::RecordQA(){
     Check(TEXT("CameraTurn"),LimitOK);
     Check(TEXT("CameraCeiling"),SafeHeight);
     Check(TEXT("KnockReach"),ReachOK);
+    Fresh(1);
+    bool MarkMatches=true;
+    for(int RoomId=0;RoomId<6;++RoomId){
+        CallState=2; CallBay=RoomId; Responder=0; Couple[0]=3; Couple[1]=4;
+        for(int Dir:{-1,1}){
+            for(double X:{0.,36.,81.,99.}){
+                const double Limit=FMath::Sqrt(KnockRadius*KnockRadius-X*X);
+                People[0].P=Door(RoomId)+V(X,Dir*(Limit-.05),0);
+                MarkMatches&=ReadyToKnock();
+                People[0].P=Door(RoomId)+V(X,Dir*(Limit+.05),0);
+                MarkMatches&=!ReadyToKnock();
+            }
+        }
+    }
+    Check(TEXT("KnockBoundary"),MarkMatches);
     Fresh(0);
     bool ClearBodies=true,Recover=true,Hide=true;
     for(int RoomIndex=0;RoomIndex<6;RoomIndex++){
@@ -442,16 +495,43 @@ void AWardHUD::RecordQA(){
     }
     FFileHelper::SaveStringToFile(SurfaceReport,*(FPaths::ProjectSavedDir()/TEXT("Collar.csv")));
     Check(TEXT("CollarContinuity"),Matching);
+    bool PivotOK=true,SettledOK=true,FootFloor=true,DoubleSupport=true,SoleLevel=true,NoDrift=true,Sealed=true;
+    bool SealOK=true,CornersOK=true,OpenOK=true;
+    FString LipChecks=TEXT("Style,Pairs,Vertices,ClosedGapCm,OpenGapCm,LeftSmileCm,RightSmileCm,PeakStepCm\n");
+    FString FloorChecks=TEXT("Style,Rate,PeakSupportErrorCm,PeakBurialCm,IdleGapCm,PlantedDriftCm,PlantedSamples,MinFootGapCm\n");
     bool Winks=true,TongueFollows=true,Contact=true,NoSlip=true,Reverse=true,SideStep=true,Gradual=true,Lean=true,Breath=true;
     FString MotionReport=TEXT("Style,TongueVertices,AvgMouthTravelCm,IdleShoulderCm,MinLegSeparationCm,MaxRunningBlendStep\n");
     for(int PersonIndex=0;PersonIndex<6;++PersonIndex){
         auto& Subject=People[PersonIndex];
         auto& Solver=Rigs[Subject.Portrait];
-        if(!Solver||!Subject.Skin){Winks=TongueFollows=Contact=false; continue;}
+        if(!Solver||!Subject.Skin){Winks=TongueFollows=Contact=SealOK=CornersOK=OpenOK=false; continue;}
         TArray<V> Relax=Subject.Neutral,Opened=Subject.Neutral;
         TongueFollows&=Solver->Solve(Subject,Relax,0,0,0,0,0,false);
         TongueFollows&=Solver->Solve(Subject,Opened,0,0,0,.74f,0,false);
         double Sum=0;
+        double Gap=0,Aperture=0,Lift[2]={},PeakStep=0;
+        TArray<V> Last=Relax;
+        for(int Stage=-4;Stage<=4;++Stage){
+            TArray<V> Face=Subject.Neutral;
+            CornersOK&=Solver->Solve(Subject,Face,0,0,Stage*.25f,0,0,false);
+            for(const auto& ContactPair:Subject.LipContact){
+                Gap=FMath::Max(Gap,FMath::Abs(Face[ContactPair.X].Z-Face[ContactPair.Y].Z));
+                Aperture=FMath::Max(Aperture,Opened[ContactPair.X].Z-Opened[ContactPair.Y].Z);
+            }
+            for(const auto& Corner:Subject.MouthCorners){
+                int Id=Corner.Vertex;
+                int Side=Subject.BindPose[Id].X>0?0:1;
+                CornersOK&=!Face[Id].ContainsNaN();
+                if(Stage==4)Lift[Side]=FMath::Max(Lift[Side],Face[Id].Z-Relax[Id].Z);
+                if(Stage>-4)PeakStep=FMath::Max(PeakStep,V::Dist(Face[Id],Last[Id]));
+            }
+            Last=MoveTemp(Face);
+        }
+        SealOK&=Subject.LipContact.Num()==27&&Gap<.01;
+        CornersOK&=Lift[0]>.05&&Lift[1]>.05&&PeakStep<1.;
+        OpenOK&=Aperture>.5;
+        LipChecks+=FString::Printf(TEXT("%d,%d,%d,%.5f,%.5f,%.5f,%.5f,%.5f\n"),
+            Subject.Portrait,Subject.LipContact.Num(),Subject.MouthCorners.Num(),Gap,Aperture,Lift[0],Lift[1],PeakStep);
         for(int Vtx:Subject.TongueVertices){
             Sum+=V::Dist(Opened[Vtx],Relax[Vtx]);
             TongueFollows&=Subject.DepthUV[Vtx].Y<0;
@@ -475,6 +555,49 @@ void AWardHUD::RecordQA(){
         const V Facing(1,0,0);
         double High=-1.e6,Low=1.e6,MinGap=1.e6,MaxMix=0;
         Subject.Fire=0;
+        Sealed&=Subject.Trousers.Num()==4;
+        for(auto& Fabric:Subject.Trousers)
+            Sealed&=Fabric.Weights.ContainsByPredicate([](float W){return W>0&&W<1;});
+        for(int Hz:{30,60}){
+            double MaxError=0,Burial=0,IdleGap=0,Drift=0,FootGap=1.e6;
+            int Planted=0;
+            Subject.P=V::ZeroVector;
+            Subject.Grounded=false;
+            Subject.Step=0;
+            for(int Frame=0;Frame<6*Hz;Frame++){
+                V D=Frame<Hz?V::ZeroVector:Frame<2*Hz?V(155,0,0):Frame<3*Hz?V(385,0,0)
+                    :Frame<4*Hz?V(-190,0,0):Frame<5*Hz?V(50,175,0):V::ZeroVector;
+                V Delta=D/Hz;
+                Subject.P+=Delta;
+                bool OldPlant[]={Subject.InContact[0],Subject.InContact[1]};
+                V OldPos[]={Subject.Ankles[0]->GetComponentLocation(),Subject.Ankles[1]->GetComponentLocation()};
+                const bool Same=D.GetSafeNormal().Equals(Subject.LastTravel,.001);
+                ApplyMotion(Subject,PersonIndex,D.Size2D(),1.f/Hz,Facing,Delta);
+                double Z[]={SoleZ(Subject,0),SoleZ(Subject,1)};
+                double Ground=FMath::Min(Z[0],Z[1]);
+                MaxError=FMath::Max(MaxError,FMath::Abs(Ground));
+                Burial=FMath::Max(Burial,-Ground);
+                FootGap=FMath::Min(FootGap,Subject.Ankles[0]->GetComponentLocation().Y-Subject.Ankles[1]->GetComponentLocation().Y);
+                for(int K=0;K<2;K++){
+                    if(Frame==3*Hz&&OldPlant[K]){
+                        PivotOK&=Subject.InContact[K]&&V::Dist2D(OldPos[K],Subject.Ankles[K]->GetComponentLocation())<.05;
+                    }
+                    if(Frame>5.45*Hz)SettledOK&=V::Dist2D(OldPos[K],Subject.Ankles[K]->GetComponentLocation())<.01;
+                    if(D.IsNearlyZero()&&(Frame<Hz||Frame>5.35*Hz))IdleGap=FMath::Max(IdleGap,FMath::Abs(Z[K]));
+                    if(Subject.InContact[K]){
+                        SoleLevel&=Subject.Ankles[K]->GetUpVector().Z>.99999;
+                        if(OldPlant[K]&&Same&&Frame<4*Hz){
+                            Drift=FMath::Max(Drift,V::Dist2D(OldPos[K],Subject.Ankles[K]->GetComponentLocation()));
+                            Planted++;
+                        }
+                    }
+                }
+            }
+            FootFloor&=MaxError<.01&&Burial<.01&&FootGap>8.;
+            DoubleSupport&=IdleGap<.01;
+            NoDrift&=Planted>20&&Drift<.05;
+            FloorChecks+=FString::Printf(TEXT("%d,%d,%.6f,%.6f,%.6f,%.6f,%d,%.4f\n"),Subject.Portrait,Hz,MaxError,Burial,IdleGap,Drift,Planted,FootGap);
+        }
         Subject.Blend=Subject.RunWeight=0;
         for(int Tick=0;Tick<50;Tick++){
             ApplyMotion(Subject,PersonIndex,0,.05f,Facing,V::ZeroVector);
@@ -493,7 +616,7 @@ void AWardHUD::RecordQA(){
             if(Tick>131)NoSlip&=FMath::Abs(Before-Subject.Walk)<1.e-5;
             V Feet[2];
             for(int Foot=0;Foot<2;Foot++){
-                V Floor=Subject.Knees[Foot]->GetComponentTransform().TransformPosition(V(0,0,-46));
+                V Floor=Subject.Ankles[Foot]->GetComponentLocation();
                 Feet[Foot]=Subject.Body->GetActorTransform().InverseTransformPosition(Floor);
             }
             MinGap=FMath::Min(MinGap,Feet[0].Y-Feet[1].Y);
@@ -504,6 +627,18 @@ void AWardHUD::RecordQA(){
             Subject.Portrait,Subject.TongueVertices.Num(),Mean,High-Low,MinGap,MaxMix);
     }
     FFileHelper::SaveStringToFile(MotionReport,*(FPaths::ProjectSavedDir()/TEXT("Motion.csv")));
+    FFileHelper::SaveStringToFile(FloorChecks,*(FPaths::ProjectSavedDir()/TEXT("GroundContact.csv")));
+    FFileHelper::SaveStringToFile(LipChecks,*(FPaths::ProjectSavedDir()/TEXT("LipSeal.csv")));
+    Check(TEXT("LipSeal"),SealOK);
+    Check(TEXT("MouthCorners"),CornersOK);
+    Check(TEXT("JawAperture"),OpenOK);
+    Check(TEXT("GroundContact"),FootFloor);
+    Check(TEXT("DoubleSupport"),DoubleSupport);
+    Check(TEXT("AnkleLevel"),SoleLevel);
+    Check(TEXT("PivotPlant"),PivotOK);
+    Check(TEXT("SettledFeet"),SettledOK);
+    Check(TEXT("FootPlant"),NoDrift);
+    Check(TEXT("KneeFabric"),Sealed);
     Check(TEXT("WinkSides"),Winks);
     Check(TEXT("TongueJaw"),TongueFollows);
     Check(TEXT("IdleBreath"),Breath);
@@ -572,6 +707,49 @@ void AWardHUD::RecordQA(){
     Check(TEXT("SurfaceParams"),Surfaces);
     Check(TEXT("EyeShader"),EyeOK);
     Check(TEXT("OralRegions"),Regions);
+    const auto Stamp=FDateTime::UtcNow();
+    Check(TEXT("CaptureLifetime"),FWardRig::FreshCapture(Stamp,Stamp-FTimespan::FromMilliseconds(749))
+        &&!FWardRig::FreshCapture(Stamp,Stamp-FTimespan::FromMilliseconds(750))
+        &&!FWardRig::FreshCapture(Stamp,Stamp+FTimespan::FromSeconds(1)));
+    // Drive a synthetic smile through the ordinary game input, then change
+    // roles. A previous player's face must return to autonomous animation.
+    const FString TestPath=FPaths::ProjectSavedDir()/TEXT("SyntheticExpression.bin");
+    float Stream[21]{};
+    Stream[4]=Stream[14]=.965f;Stream[1]=.87f;Stream[11]=.03f;
+    TArray<uint8> Bytes;
+    Bytes.Append(reinterpret_cast<const uint8*>(Stream),sizeof(Stream));
+    bool RouteOK=true,DetachOK=true,NoFile=true;
+    FString CaptureReport=TEXT("Player,Slot,Style,Smile,LeftEye,RightEye\n");
+    for(int JobIndex:{0,1,2,0}){
+        Fresh(JobIndex);
+        RouteOK&=FFileHelper::SaveArrayToFile(Bytes,*TestPath);
+        for(int Slot=0;Slot<6;Slot++){
+            auto& Person=People[Slot];
+            auto& TestRig=Rigs[Person.Portrait];
+            if(!TestRig){RouteOK=false;continue;}
+            const FString OldPath=TestRig->Input;
+            TestRig->Input=TestPath;
+            Person.LastFace=-1;AnimateFace(Slot);
+            CaptureReport+=FString::Printf(TEXT("%d,%d,%d,%.4f,%.4f,%.4f\n"),JobIndex,Slot,Person.Portrait,Person.Grin,Person.Lids[0],Person.Lids[1]);
+            if(Slot==0)RouteOK&=FMath::IsNearlyEqual(Person.Grin,.965f,.001f)
+                &&Person.Lids[0]>.86f&&Person.Lids[1]<.04f;
+            else DetachOK&=Person.Grin<.5f;
+            TestRig->Input=OldPath;
+        }
+        auto& Primary=People[0];
+        auto& Rig=Rigs[Primary.Portrait];
+        if(!Rig){NoFile=false;continue;}
+        const FString Prev=Rig->Input;
+        Rig->Input=TestPath;
+        IFileManager::Get().Delete(*TestPath);
+        Primary.LastFace=-1;AnimateFace(0);
+        NoFile&=Primary.Grin<.5f;
+        Rig->Input=Prev;
+    }
+    FFileHelper::SaveStringToFile(CaptureReport,*(FPaths::ProjectSavedDir()/TEXT("CaptureRoute.csv")));
+    Check(TEXT("CaptureRoute"),RouteOK);
+    Check(TEXT("CaptureDetach"),DetachOK);
+    Check(TEXT("CaptureLoss"),NoFile);
     FFileHelper::SaveStringToFile(Inventory,*(FPaths::ProjectSavedDir()/TEXT("RigBindings.csv")));
     FFileHelper::SaveStringToFile(Details,*(FPaths::ProjectSavedDir()/TEXT("Unassigned.csv")));
     FFileHelper::SaveStringToFile(Seam,*(FPaths::ProjectSavedDir()/TEXT("NeckRim.csv")));

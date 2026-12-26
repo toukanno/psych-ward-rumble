@@ -35,10 +35,22 @@ struct FContender
     class UProceduralMeshComponent *Skin = nullptr;
     TArray<FVector> Neutral, Normal, BindPose;
     TArray<int32> BindIndices;
+    TArray<FIntPoint> LipContact;
+    struct FCorner
+    {
+        int Vertex;
+        float Weight;
+    };
+    TArray<FCorner> MouthCorners;
     double FaceScale = 1;
     TArray<FVector2D> FaceUV, CollarUV, Pores, DepthUV;
     class UMaterialInstanceDynamic *SkinDetail=nullptr;
     UProceduralMeshComponent* Torso[2]{};
+    UProceduralMeshComponent* Trim=nullptr;
+    int TrimPieces=0;
+    TArray<FVector> HemBind[2],HemPose[2];
+    double PalmFactor=1.;
+    float WristTwist[2]{};
     float Flush=0, Grin=0, Brow=0, Lid=0;
     TArray<FLinearColor> Complexion;
     TArray<float> NeckWeight;
@@ -60,7 +72,17 @@ struct FContender
         FVector Pivot;
         int Side = 0;
     };
-    TArray<FArmSurface> Sleeves;
+    TArray<FArmSurface> Sleeves,Trousers;
+    USceneComponent* Ankles[2]{};
+    UProceduralMeshComponent* Shoes[2][2]{};
+    TArray<FVector> SoleHull[2];
+    FVector FootLock[2]{},LiftOffset[2]{},LastTravel{};
+    double AvatarScale=.145,Step=0,CycleLength=135;
+    bool InContact[2]{},Grounded=false;
+    int SupportFoot=0,StopSupport=0;
+    double SettleTime=.34;
+    FVector StopOrigin[2]{};
+    void SkinLegs();
     void SkinArms();
     float SpawnAge = 100;
     bool SpecialHit = false;
@@ -114,6 +136,8 @@ class AWardHUD : public AHUD
     bool Private(int I) const;
     void RefreshCast();
     void AnimateFace(int I, const FRotator* Probe = nullptr);
+    bool GuideOpen=false;
+    float GuideTime=0;
     int Choice = 0, Mode = 0, Points[2]{};
     double Left = 90;
     float Time = 0, Shake = 0;

@@ -111,11 +111,14 @@ struct FWardSurface
         return Mesh;
     }
 };
+#include "Wardrobe.inl"
 void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrait, int Section, int Lo, int Hi, V Pivot,
                     double Scale, FContender *Rigged = nullptr, V Elbow = V::ZeroVector)
 {
     const double Center = Job == 2 ? 326 : Job == 1 ? 343 : 340;
     const int Cols = Section == 0 ? 25 : 18;
+    const bool ShoeSection=Section>=3 && Lo>=1130;
+    const double BottomRow=Job?1224.:1225.;
     for (int Back = 0; Back <= 1; Back++)
     {
         FWardSurface Surface;
@@ -124,6 +127,7 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
             if (Row[0] != Job || Row[1] != Section || Row[2] < Lo || Row[2] > Hi)
                 continue;
             double Y = Row[2], L = Row[3 + 2 * Back], H = Row[4 + 2 * Back];
+            if(!Section&&Job==2&&Y>725.)continue;
             double Middle = Center - (Row[3] + Row[4]) * .5;
             double Width = (Row[4] - Row[3]) * .5;
             double Depth = Width, Shift = 0;
@@ -143,21 +147,66 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                         Depth = 44.;
                     }
                 }
-                else
+                else{
+                    // Beyond row 265 the reference stops including the sleeves.
+                    // Blend the shoulder out before the atlas changes panels.
+                    if(Y>=225.&&Y<270.){
+                        const double Amount=FMath::SmoothStep(225.,265.,Y);
+                        const double Chest=Job==2?128.:Job==1?108.:113.;
+                        Width=FMath::Lerp(Width,Chest,Amount);
+                        Middle*=1.-Amount;
+                        const double AtlasCenter=(H+L)*.5;
+                        const double PanelHalf=FMath::Lerp((H-L)*.5,Chest,Amount);
+                        L=AtlasCenter-PanelHalf;
+                        H=AtlasCenter+PanelHalf;
+                    }
                     Depth = FMath::Min(87., Width * .76);
+                    if(Y>=270.){
+                        const double Drape=FMath::SmoothStep(280.,400.,Y)*(1.-FMath::SmoothStep(550.,610.,Y));
+                        Depth+=Drape*(2.3*FMath::Sin(Y*.096)+1.4*FMath::Sin(Y*.174));
+                    }
+                }
             }
             else if (Section >= 3)
             {
                 Depth = Width * 1.12;
-                if (Y > 1150)
-                {
-                    double Shoe = FMath::Clamp((Y - 1150) / 60., 0., 1.);
-                    Depth += Shoe * 56;
-                    Shift = Shoe * 44;
+                if (ShoeSection){
+                    // Build a flat outsole and a round toe; texture rows retain
+                    // the photographs of each pair of shoes and their laces.
+                    double Toe=FMath::SmoothStep(1154.,1213.,Y);
+                    Depth=FMath::Lerp(36.,Job?90.:86.,Toe);
+                    Shift=44.*Toe;
+                    double Rim=FMath::SmoothStep(BottomRow-13.,BottomRow-8.,Y);
+                    Depth+=2.*Rim;
+                    Width=FMath::Lerp(30.,Job?36.:35.,Toe)+1.5*Rim;
+                    Middle=(Section==3?1.:-1.)*87.;
+                }else if(Y>1050){
+                    const double T=FMath::SmoothStep(1050.,1150.,Y);
+                    Middle=FMath::Lerp(Middle,(Section==3?1.:-1.)*87.,T);
                 }
             }
-            else if (Y > 609)
-                Depth = FMath::Min(32., Width * 1.48);
+            else{
+                const double Cuff=Job==1?355.:Job==0?598.:611.;
+                const double Rim=FMath::Exp(-FMath::Square((Y-Cuff)/6.));
+                if(Y<310.){
+                    const double T=FMath::SmoothStep(240.,310.,Y);
+                    Middle*=.935+.065*T;
+                    Depth=FMath::Lerp(33.,Width*1.15,T);
+                    Width=FMath::Lerp(19.,Width,T);
+                }
+                if(Y>609.){
+                    const double Palm=FMath::SmoothStep(609.,649.,Y);
+                    Width*=FMath::Lerp(1.,Rigged?Rigged->PalmFactor:1.,Palm);
+                    Depth=FMath::Min(24.,Width*1.22);
+                }
+                Width+=2.6*Rim;
+                Depth+=2.6*Rim;
+            }
+            if(Portrait==5 && !Job && Section<3){
+                const double Fit=FMath::SmoothStep(219.,260.,Y)*(1.-FMath::SmoothStep(340.,550.,Y));
+                if(!Section){Width*=1.-.075*Fit;Depth*=1.-.042*Fit;}
+                else Middle-=FMath::Sign(Middle)*8.*Fit;
+            }
             if (!Section && Lo > 0 && Y < 217)
             {
                 double T = FMath::SmoothStep(200., 217., Y);
@@ -177,7 +226,8 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                     X += 14 * Nose + 3 * Brow;
                 }
 
-                V Position = V(X, Middle + Width * S, 1231 - Y) * Scale;
+                const double Z=ShoeSection?(BottomRow-Y)*81./(BottomRow-1150.):1231.-Y;
+                V Position = V(X, Middle + Width * S, Z) * Scale;
                 Surface.Vertices.Add(Position - Pivot);
                 if (!Section)
                 {
@@ -223,12 +273,22 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
             }
         }
         auto Mesh = Surface.Finish(Owner,Parent,Job,!Section&&Rigged?Rigged->SkinDetail:nullptr,Scale);
-        if(!Section&&Rigged)Rigged->Torso[Back]=Mesh;
-        if (Rigged && Section)
+        if(!Section&&Rigged){
+            Rigged->Torso[Back]=Mesh;
+            if(Job==2){
+                Rigged->HemBind[Back]=Surface.Vertices;
+                Rigged->HemPose[Back]=Surface.Vertices;
+            }
+            if(!Back)DressFront(Owner,Parent,*Rigged,Surface,Cols+1,Scale);
+        }
+        if(Rigged&&ShoeSection){
+            Rigged->Shoes[Section-3][Back]=Mesh;
+            for(const V& Q:Surface.Vertices)Rigged->SoleHull[Section-3].Add(Q);
+        }else if (Rigged && Section)
         {
-            auto &Arm = Rigged->Sleeves.AddDefaulted_GetRef();
+            auto &Arm = (Section>=3?Rigged->Trousers:Rigged->Sleeves).AddDefaulted_GetRef();
             Arm.Mesh = Mesh;
-            Arm.Side = Section - 1;
+            Arm.Side = Section>=3?Section-3:Section-1;
             Arm.Pivot = Elbow - Pivot;
             Arm.Rest = MoveTemp(Surface.Vertices);
             Arm.Normal = MoveTemp(Surface.Normals);
@@ -521,10 +581,30 @@ void FContender::SkinArms()
             if (W <= 0)
                 continue;
             auto Q = W >= 1 ? Bend : FQuat::Slerp(FQuat::Identity, Bend, W);
+            const double Offset=Arm.Pivot.Z-Arm.Rest[i].Z;
+            const double Twist=FMath::SmoothStep(0.,164.*AvatarScale,Offset)*WristTwist[Arm.Side];
+            if(FMath::Abs(Twist)>.001){
+                const FVector Axis=FVector(0.,Arm.Side?-.25:.25,-1.).GetSafeNormal();
+                Q=Q*FQuat(Axis,FMath::DegreesToRadians(Twist));
+            }
             Arm.Current[i] = Arm.Pivot + Q.RotateVector(Arm.Rest[i] - Arm.Pivot);
             Arm.Directions[i] = Q.RotateVector(Arm.Normal[i]);
         }
         Arm.Mesh->UpdateMeshSection_LinearColor(0, Arm.Current, Arm.Directions, Arm.UV, {}, {}, false);
+    }
+}
+void FContender::SkinLegs()
+{
+    for(auto& Trouser:Trousers){
+        const FQuat Bend=Knees[Trouser.Side]->GetRelativeRotation().Quaternion();
+        for(int i=0;i<Trouser.Rest.Num();i++){
+            const float W=Trouser.Weights[i];
+            if(W<=0)continue;
+            const FQuat Twist=W>=1?Bend:FQuat::Slerp(FQuat::Identity,Bend,W);
+            Trouser.Current[i]=Trouser.Pivot+Twist.RotateVector(Trouser.Rest[i]-Trouser.Pivot);
+            Trouser.Directions[i]=Twist.RotateVector(Trouser.Normal[i]);
+        }
+        Trouser.Mesh->UpdateMeshSection_LinearColor(0,Trouser.Current,Trouser.Directions,Trouser.UV,{}, {},false);
     }
 }
 #include "Locomotion.inl"
@@ -733,6 +813,27 @@ bool FitFace(FContender &F, double Scale)
                 1., FMath::Min(7.7, 8.2 * FMath::Sqrt(FMath::Max(.02, 1 - FMath::Square((Z - 160.) / 11.97)))));
             double Outer = Center + (Back ? 1 : -1) * Side / Span * (Right - Left) * .5;
             U = FMath::Clamp(FMath::Lerp(U, Outer, Blend), Left, Right);
+            // Align the photographed lip seam to the actual neutral contact
+            // curve. Continuous UVs prevent stair steps between 2 mm atlas rows.
+            double PhotoY=Row[0]+.5;
+            if(!Back&&N<5999){
+                const double Mask=FMath::SmoothStep(9.3,11.,Q.Y)*
+                    (1.-FMath::SmoothStep(2.15,4.1,FMath::Abs(Side)))*
+                    (1.-FMath::SmoothStep(.48,1.55,FMath::Abs(Z-153.5)));
+                constexpr double Cx[]={347.5,463.,327.,452.,451.,461.};
+                constexpr double Cy[]={151.,621.,157.8,600.,599.5,639.};
+                constexpr double RiseAtEdge[]={.2,-15.,1.,5.,6.,-19.};
+                constexpr double Half[]={15.,79.,16.5,82.,77.,84.};
+                const double D=FMath::Min(1.1,FMath::Abs(Side)*.5);
+                const double Seam=153.49+.022*D-.13*D*D*D*D;
+                const double RowAtLip=Cy[ID]+RiseAtEdge[ID]*D*D;
+                U=FMath::Lerp(U,Cx[ID]-Side*Half[ID]*.5,Mask);
+                PhotoY=FMath::Lerp(PhotoY,RowAtLip+.5+(Seam-Z)*(ID==0||ID==2?7.6:34.),Mask);
+                if(Z<153.&&Q.Y>0.){
+                    const double Under=FMath::SmoothStep(3.,5.8,FMath::Abs(Side))*(1.-FMath::SmoothStep(151.,153.,Z));
+                    U=FMath::Lerp(U,FMath::Clamp(U,Left+.16*(Right-Left),Right-.16*(Right-Left)),Under);
+                }
+            }
             // Use depth on the sides of the face instead of stretching one column over the ear.
             double Temple = FMath::SmoothStep(5.1, 7.15, FMath::Abs(Side)) * FMath::SmoothStep(148., 154., Z) *
                             (1. - FMath::SmoothStep(161., 165., Z));
@@ -749,7 +850,7 @@ bool FitFace(FContender &F, double Scale)
             F.Normal.Add(
                 FMath::Lerp(Radial, V(C, S * 30 / (ID == 3 ? 32. : 28.), 0).GetSafeNormal(), Mix).GetSafeNormal());
             F.FaceUV.Add(
-                {U / ((ID > 2 || ID == 1) ? 1774. : 1254.), (Row[0] + .5) / ((ID > 2 || ID == 1) ? 887. : 1254.)});
+                {U / ((ID > 2 || ID == 1) ? 1774. : 1254.), PhotoY / ((ID > 2 || ID == 1) ? 887. : 1254.)});
             double Eye = FMath::Exp(-FMath::Square((FMath::Abs(Side) - 3.15) / 1.94)) * Face;
             double Brow = Eye * FMath::Exp(-FMath::Square((Z - 162.6) / 1.16));
             double Lip =
@@ -829,6 +930,7 @@ bool FitFace(FContender &F, double Scale)
         }
     return true;
 }
+#include "Footing.inl"
 void ApplyMotion(FContender &F, int I, double Speed, float Dt, V Aim, V Travel)
 {
     // Use measured travel after collision, expressed in the actor's aim frame.
@@ -842,11 +944,14 @@ void ApplyMotion(FContender &F, int I, double Speed, float Dt, V Aim, V Travel)
     F.ForwardWeight=FMath::FInterpTo(F.ForwardWeight,Forward,Dt,12);
     F.SideWeight=FMath::FInterpTo(F.SideWeight,Lateral,Dt,12);
     F.BreathPhase=FMath::Fmod(F.BreathPhase+Dt*(1.7f+.8f*F.Flush),2.f*float(PI));
-    const float Rate=FMath::Lerp(165.f,455.f,F.RunWeight);
-    const float Frames=FMath::Lerp(float(UE_ARRAY_COUNT(WalkCycle)),float(UE_ARRAY_COUNT(RunCycle)),F.RunWeight);
-    const float SignStep=F.ForwardWeight<-.35f?-1.f:1.f;
-    const float Advance=Speed<12.?0.f:SignStep*Dt*60.f*FMath::Clamp(float(Speed)/Rate,0.f,1.65f)/Frames;
-    F.Walk=FMath::Frac(F.Walk+Advance+1.f);
+    // Advance by real displacement so a blocked capsule takes no step.
+    // Scale the stride by leg length and shorten it while strafing.
+    const double Length=(110.+51.*FMath::SmoothStep(185.,365.,Speed))*
+        (F.AvatarScale/.145)*(1.-.35*FMath::Abs(double(Lateral)));
+    F.CycleLength=Length;
+    const double Advance=Speed<12.?0.:Travel.Size2D()/Length;
+    F.Step=FMath::Frac(F.Step+Advance);
+    F.Walk=FMath::Frac(float(F.Walk+Advance*(F.ForwardWeight<-.35f?-1.:1.)+1.));
     auto Sample=[&](const auto& Cycle,int K){
         const int Count=UE_ARRAY_COUNT(Cycle);
         const float Phase=F.Walk*Count;
@@ -856,25 +961,11 @@ void ApplyMotion(FContender &F, int I, double Speed, float Dt, V Aim, V Travel)
     auto Channel=[&](int K){
         return FMath::Lerp(Sample(WalkCycle,K),Sample(RunCycle,K),F.RunWeight)*F.Blend;
     };
-    double Drop = 0;
-    for (int K = 0; K < 2; K++)
-    {
-        int J = 4 * (1 - K);
-        double Thigh = Channel(J), Shin = Channel(J + 1) * .89;
-        // Shorten the forward stride during lateral movement. Each leg can
-        // open independently without the feet crossing the sagittal plane.
-        const double Support=K?-1.:1.;
-        const double Sweep=F.SideWeight*FMath::Sin(F.Walk*2.*PI);
-        const double Abduction=F.Blend*(2.+13.*FMath::Max(0.,Support*Sweep));
-        Thigh=FMath::Lerp(Thigh,-.54*Shin,FMath::Abs(double(F.SideWeight)));
-        F.Legs[K]->SetRelativeRotation(R(Thigh,0,-Support*Abduction));
+    for(int K=0;K<2;K++){
+        int J=4*(1-K);
         V Shoulder=F.Arms[K]->GetRelativeLocation();
         Shoulder.Z=F.ShoulderRest+.42*(1.-F.Blend)*FMath::Sin(F.BreathPhase+I*.71);
         F.Arms[K]->SetRelativeLocation(Shoulder);
-        F.Knees[K]->SetRelativeRotation(R(Shin, 0, 0));
-        double Length =
-            36 * FMath::Cos(FMath::DegreesToRadians(Thigh)) + 46 * FMath::Cos(FMath::DegreesToRadians(Thigh + Shin));
-        Drop = FMath::Max(Drop, Length);
         FQuat Upper = R(Channel(J + 2), 0, K ? -7 : 7).Quaternion();
         FQuat Lower = R(9 * (1 - F.Blend) + Channel(J + 3), 0, 0).Quaternion();
         if (F.Dash > 0 || F.Windup > 0)
@@ -902,11 +993,30 @@ void ApplyMotion(FContender &F, int I, double Speed, float Dt, V Aim, V Travel)
         F.Arms[K]->SetRelativeRotation(Upper);
         F.Elbows[K]->SetRelativeRotation(Lower);
     }
+    for(int K=0;K<2;++K){
+        const float Sign=K?-1.f:1.f;
+        const float Target=Sign*(9.f*F.Blend+16.f*FMath::Clamp(F.Fire*4.f,0.f,1.f));
+        F.WristTwist[K]=FMath::FInterpTo(F.WristTwist[K],Target,Dt,14.f);
+    }
     F.SkinArms();
-    double Z = FMath::Max(-9., Drop - 82) + Channel(8) * .31;
-    F.Body->SetActorLocationAndRotation(F.P + V(0, 0, Z),
-                                        R(-2.6*F.ForwardWeight*F.Blend,Aim.Rotation().Yaw+Channel(10)*.6,
-                                          Channel(9)*.16-1.6*F.SideWeight*F.Blend));
+    const R Facing(-2.6*F.ForwardWeight*F.Blend,Aim.Rotation().Yaw+Channel(10)*.6,
+                   Channel(9)*.16-1.6*F.SideWeight*F.Blend);
+    PlaceFeet(F,Facing,Travel,Dt,Channel(8)*.31);
+    F.SkinLegs();
+    if(F.Job==2){
+        const double Wave=FMath::Sin(2.*PI*(F.Step-.09))*F.Blend;
+        for(int Back=0;Back<2;++Back){
+            auto& Pose=F.HemPose[Back];
+            if(Pose.IsEmpty())continue;
+            for(int N=0;N<Pose.Num();++N){
+                const V Q=F.HemBind[Back][N];
+                const double Weight=1.-FMath::SmoothStep(506.,625.,Q.Z/F.AvatarScale);
+                const double Flank=FMath::Clamp(Q.Y/(140.*F.AvatarScale),-1.,1.);
+                Pose[N]=Q+V(Weight*(2.7*Wave*Flank-F.Blend),Weight*Wave*.75,Weight*.54*FMath::Abs(Wave));
+            }
+            F.Torso[Back]->UpdateMeshSection_LinearColor(0,Pose,{},{},{},{},false);
+        }
+    }
 }
 } // namespace
 #if WITH_EDITOR
@@ -933,7 +1043,7 @@ void AWardHUD::AnimateFace(int I, const FRotator* Probe)
     double Exhale = .5 + .5 * FMath::Sin(Phase * (Mode ? 4. : 1.86));
     double Exert = FMath::Clamp((F.Fire - (I ? .68 : .44)) * 4., 0., 1.);
     double Squint = FMath::Max(.17, FMath::Max(Blink, Hurt));
-    double Jaw = .08 + Exhale * .14 + Exert * .42 + Hurt * .72;
+    double Jaw = .012 + Exhale * .048 + Exert * .54 + Hurt * .79;
     double Smile = Mode == 2 ? (Points[F.Side] > Points[1 - F.Side] ? 1. : -.6) : .32 * FMath::Sin(Phase * 1.7) - Hurt;
     F.Head->SetRelativeRotation(Probe ? *Probe : R(1.1 * FMath::Sin(Phase * 2) + Hurt * 9, 4 * FMath::Sin(Phase * 1.05),
                                   1.4 * FMath::Cos(Phase * 1.26) + Hurt * 5));
@@ -1067,7 +1177,11 @@ void AWardHUD::Make(int I, int Job)
         Scale *= .975;
     if (F.Portrait == 4)
         Scale *= 1.018;
+    F.AvatarScale=Scale;
+    static constexpr double Palms[]={1.13,1.045,1.17,1.23,1.09,1.02};
+    F.PalmFactor=Palms[F.Portrait];
     F.Walk = I * 7.05f / UE_ARRAY_COUNT(WalkCycle);
+    F.Step=F.Walk;
     F.Head = Joint(A, BodyRoot, V(0, 0, 1036 * Scale));
     bool Ready = FitFace(F, Scale);
     AnatomySection(A, BodyRoot, Job, F.Portrait, 0, Ready ? 200 : 0, 800, V::ZeroVector, Scale, Ready?&F:nullptr);
@@ -1083,9 +1197,11 @@ void AWardHUD::Make(int I, int Job)
         F.Elbows[K] = Joint(A, F.Arms[K], Elbow - Shoulder);
         F.Legs[K] = Joint(A, BodyRoot, Hip);
         F.Knees[K] = Joint(A, F.Legs[K], Knee - Hip);
+        const V Ankle=V(0,SignSide*87.,81.)*Scale;
+        F.Ankles[K]=Joint(A,F.Knees[K],Ankle-Knee);
         AnatomySection(A, F.Arms[K], Job, F.Portrait, 1 + K, 230, 750, Shoulder, Scale, &F, Elbow);
-        AnatomySection(A, F.Legs[K], Job, F.Portrait, 3 + K, 570, 920, Hip, Scale);
-        AnatomySection(A, F.Knees[K], Job, F.Portrait, 3 + K, 890, 1240, Knee, Scale);
+        AnatomySection(A,F.Legs[K],Job,F.Portrait,3+K,570,Job?1160:1165,Hip,Scale,&F,Knee);
+        AnatomySection(A,F.Ankles[K],Job,F.Portrait,3+K,1145,1240,Ankle,Scale,&F);
     }
 }
 
@@ -1119,6 +1235,7 @@ void AWardHUD::BeginRound(int K)
     EndCall(-1);
     NextCall = (Test && !Series) ? 89.f : MatchRandom.FRandRange(83.f, 87.f);
     NoticeTime = 0;
+    GuideTime=5.f;
     Choice = K;
     LookYaw = K ? -90 : 90;
     ArmLength = 1;
@@ -1255,9 +1372,16 @@ void AWardHUD::Play(float Dt)
                 F.Dash = 0;
                 F.Wait = 0;
                 F.SpawnAge = 0;
+                F.Grounded=false;
+                F.InContact[0]=F.InContact[1]=false;
                 F.Blend = 0;
                 F.Impact = 0;
-                F.Body->SetActorLocationAndRotation(F.P, R(0, F.Side ? -90. : 90., 0));
+                const R RespawnRotation(0,F.Side?-90.:90.,0);
+                F.Body->SetActorLocationAndRotation(F.P,RespawnRotation);
+                if(!Series){
+                    PlaceFeet(F,RespawnRotation,V::ZeroVector,Dt,0.);
+                    F.SkinLegs();
+                }
                 if (F.Cart)
                     F.Cart->SetVisibility(false, true);
                 if (!I)
@@ -1578,14 +1702,29 @@ void AWardHUD::Show()
         DrawText(Text, Pig(C), X * W - TW * .5f, Y * H, Font, U * Scale);
     };
     FLinearColor BG(.006f, .013f, .028f, .89f);
+    if(GuideOpen){
+        Bar(.12f,.105f,.76f,.79f,FLinearColor(.008f,.019f,.038f,.98f));
+        Bar(.12f,.105f,.76f,.009f,Pig(Amber));
+        Label(TEXT("遊び方    /    WARD 03"),.5f,.155f,1.45f,Amber);
+        Label(TEXT("3対3で戦い、先に7点取れば勝ち。90秒で得点を比較。"),.5f,.26f,1.04f);
+        Label(TEXT("相手をKOすると1点。復帰後の1.5秒間は無敵。"),.5f,.33f,.98f);
+        Label(TEXT("患者は回転まくら、看護師はカート突進、医師は巨大ハンコ。"),.5f,.415f,.92f,Mint);
+        Label(TEXT("密会が続けば患者に1点。看護師が入口でノックすると医療に1点。"),.5f,.49f,.9f);
+        Label(TEXT("肩越し視点ではカメラの向きが前。矢印キーで視点を回転。"),.5f,.565f,.91f);
+        Label(FString::Printf(TEXT("%s  長押し連射     %s  必殺技     %s  ノック     %s  視点"),
+            *KeyName(4),*KeyName(6),*KeyName(8),*KeyName(9)),.5f,.69f,.98f,Amber);
+        Label(TEXT("F1 または ESC で戻る"),.5f,.795f,.9f);
+        return;
+    }
 #if !UE_BUILD_SHIPPING
     int Missing=0;
     for(int Style=0;Style<6;Style++)if(Rigs[Style]&&!Rigs[Style]->Individual)
-        Label(FString::Printf(TEXT("個別リグ未使用   %s"),WardNames[Style]),.85,.18+.037*Missing++,.82,Amber);
+        Label(FString::Printf(TEXT("個別リグ未使用   %s"),WardNames[Style]),.85f,.18f+.037f*Missing++,.82f,Amber);
 #endif
     if (!Mode)
     {
         Bar(0, 0, 1, .157f, BG);
+        Label(TEXT("F1   遊び方"),.91f,.057f,.9f,Mint);
         Label(TEXT("WARD   /   03     +     NIGHT SHIFT"), .5f, .011f, 1.91f);
         Label(TEXT("精神病棟大乱闘    /    3 対 3    KOで1点    7点先取    90秒"), .5f, .092f, 1.12f, Amber);
         Bar(0, .784f, 1, .216f, BG);
@@ -1642,6 +1781,7 @@ void AWardHUD::Show()
         Bar(P.X / W - .031f, P.Y / H + .002f, .062f * F.HP / 100, .008f, Pig(F.Side ? StaffColor : PatientColor));
         if (P.Y > .15 * H && P.Y < .85 * H)
         {
+            if(!I)Bar(P.X/W-.049f,P.Y/H-.037f,.098f,.041f,Pig(Amber));
             Bar(P.X / W - .046, P.Y / H - .033, .092f, .033f, BG);
             Label(FString::Printf(TEXT("%s%s %d"), !I ? TEXT("自") :
                                   F.Side == People[0].Side ? TEXT("＋") : TEXT("×"),
@@ -1656,9 +1796,30 @@ void AWardHUD::Show()
     Label(Practice ? FString(TEXT("練習")) : FString::FromInt(FMath::CeilToInt(Left)), .5f, .015f,
           Left <= 10 ? 1.8f : 1.52f, Left <= 10 ? Amber : Snow);
     if ((Points[0] == 6 || Points[1] == 6) && Mode == 1 && !Practice)
-        Label(TEXT("あと1点"), .763f, .028f, .94f, Amber);
+        Label(Points[0]==Points[1]?TEXT("両チーム あと1点"):Points[0]==6?
+            TEXT("患者 あと1点"):TEXT("医療 あと1点"), .779f, .028f, .85f, Amber);
     Label(FString::Printf(TEXT("%d   医療"), Points[1]), .62f, .022f, 1.18f, StaffColor);
     auto &User = People[0];
+    if(Mode==1){
+        if(GuideTime>0)
+            Label(ShoulderView?TEXT("カメラ方向が前    F1 遊び方"):TEXT("F1   遊び方"),.136f,.036f,.85f,Amber);
+        int UpperCount=0,LowerCount=0;
+        for(int K=1;K<3;++K){
+            const auto& Ally=People[K];
+            if(Ally.Wait>0||Private(K))continue;
+            auto Point=Project(Ally.P+V(0,0,165));
+            if(Point.Z>0&&Point.X>0&&Point.X<W&&Point.Y>0&&Point.Y<H)continue;
+            const V Direction=R(0,ShoulderView?-LookYaw:0,0).RotateVector(Ally.P-User.P);
+            const bool Right=Direction.Y>=0;
+            const float X=Right?.948f:.052f;
+            const float Y=.37f+.095f*(Right?UpperCount++:LowerCount++);
+            const int Color=Ally.Side?StaffColor:PatientColor;
+            Bar(X-.049f,Y-.005f,.098f,.046f,BG);
+            const TCHAR* Arrow=FMath::Abs(Direction.X)>FMath::Abs(Direction.Y)?
+                (Direction.X>0?TEXT("↑"):TEXT("↓")):(Right?TEXT("→"):TEXT("←"));
+            Label(FString::Printf(TEXT("%s %s"),Arrow,WardNames[Ally.Portrait]),X,Y,.75f,Color);
+        }
+    }
     auto Line3 = [&](V A, V B, int Color, float Size) {
         auto Start = Project(A), End = Project(B);
         if (Start.Z > 0 && End.Z > 0)
@@ -1696,13 +1857,13 @@ void AWardHUD::Show()
         for(auto& Fighter:People)
             if(Fighter.Wait<=0 && Fighter.Safe>0 && Fighter.Safe<=.6f)
                 Circle(Fighter.P,50.+Fighter.Safe*32.,Amber);
-        if(CallState==2 && Responder==0){
+        if(CallState==2 && Responder==0 && User.Wait<=0){
             const V Center=Door(CallBay)+V(0,0,6);
             for(int Sign:{-1,1}){
-                auto Edge=[&](int X){return Center+V(X,Sign*FMath::Sqrt(166.*166-X*X),0);};
-                for(int X=-100;X<100;X+=10)Line3(Edge(X),Edge(X+10),ReadyToKnock()?Mint:Amber,3);
-                Line3(Edge(100*Sign),Center+V(100*Sign,0,0),Amber,2);
-                Line3(Edge(-100*Sign),Center-V(100*Sign,0,0),Amber,2);
+                auto Edge=[&](int X){return Center+V(X,Sign*FMath::Sqrt(KnockRadius*KnockRadius-X*X),0);};
+                for(int X=-int(KnockHalfWidth);X<KnockHalfWidth;X+=9)Line3(Edge(X),Edge(X+9),ReadyToKnock()?Mint:Amber,3);
+                Line3(Edge(int(KnockHalfWidth)*Sign),Center+V(KnockHalfWidth*Sign,0,0),Amber,2);
+                Line3(Edge(-int(KnockHalfWidth)*Sign),Center-V(KnockHalfWidth*Sign,0,0),Amber,2);
             }
         }
         for (auto &Other : People)
@@ -1739,7 +1900,7 @@ void AWardHUD::Show()
                           User.Power > 0 ? *FString::Printf(TEXT("%.1f"), User.Power) : TEXT("READY")),
           .205f, .91f, 1.08f, Amber);
     if (!CaptureOff && FParse::Param(FCommandLine::Get(), TEXT("WardCaptureActive")))
-        Label(TEXT("顔入力   F8 停止"), .88f, .032f, .8f, Amber);
+        Label(TEXT("顔入力   F8 停止"), .93f, .032f, .7f, Amber);
     if (HitClock > 0 && Mode == 1)
     {
         double Angle = FMath::DegreesToRadians(LastAngle - (ShoulderView ? LookYaw : 0));
@@ -1761,12 +1922,21 @@ void AWardHUD::Show()
                      Pig(k < 32 * (1. - User.Power / 6.) ? Amber : Ink), 3 * U);
         }
     }
+    TArray<FVector2D,TInlineAllocator<6>> DoorLabels;
     for (int k = 0; k < 6; k++)
     {
         auto Pin = Project(Door(k) + V(0, 0, ShoulderView ? 250 : 102));
         bool Alert = CallState && k == CallBay;
+        const V BodyPin=Project(User.P+V(0,0,120));
+        if(BodyPin.Z>0&&FMath::Abs(Pin.X-BodyPin.X)<.10*W&&FMath::Abs(Pin.Y-BodyPin.Y)<.17*H){
+            const double X=BodyPin.X+(BodyPin.X<.5*W?.124:-.124)*W;
+            if(Pin.Z>0 && X>.063*W&&X<.937*W && Pin.Y>H*.189 && Pin.Y<H*.83)
+                DrawLine(Pin.X,Pin.Y+.023*H,X,Pin.Y+.023*H,Pig(Alert?Amber:Snow),U);
+            Pin.X=X;
+        }
         if (Pin.Z > 0 && Pin.X > .063 * W && Pin.X < .937 * W && Pin.Y > H * .189 && Pin.Y < H * .83)
         {
+            DoorLabels.Emplace(Pin.X,Pin.Y+H*.023);
             if(Alert) Bar(Pin.X/W-.044f,Pin.Y/H-.006f,.088f,.058f,Pig(Amber));
             Bar(Pin.X / W - .039f, Pin.Y / H, .078f, .046f, BG);
             Label(FString::Printf(TEXT("%d号室"), 301 + k), Pin.X / W, Pin.Y / H + .006f, .79f, Alert ? Coral : Snow);
@@ -1786,6 +1956,12 @@ void AWardHUD::Show()
         V Rel = R(0, ShoulderView ? -LookYaw : 0, 0).RotateVector(Delta);
         FVector2D Tip = FVector2D(Rel.Y, -Rel.X).GetSafeNormal();
         FVector2D BasePt(W * .5, H * .5), Arrow = BasePt + Tip * H * .19;
+        for(double Radius:{.19,.245,.135,.285,.09}){
+            const FVector2D Candidate=BasePt+Tip*H*Radius;
+            if(!DoorLabels.ContainsByPredicate([&](FVector2D Pin){
+                return FMath::Abs(Pin.X-Candidate.X)<W*.045+U*26&&FMath::Abs(Pin.Y-Candidate.Y)<H*.032+U*26;
+            })){Arrow=Candidate;break;}
+        }
         for (int K : {-1, 1})
             DrawLine(Arrow.X, Arrow.Y, Arrow.X - U * (Tip.X * 20 + K * Tip.Y * 10),
                      Arrow.Y - U * (Tip.Y * 20 - K * Tip.X * 10), Pig(Amber), U * 5);
@@ -1915,6 +2091,7 @@ void AWardHUD::DrawHUD()
         return;
     }
 #if WITH_EDITOR
+#include "WardTour.inl"
     if(FParse::Param(FCommandLine::Get(),TEXT("WardGait"))){
         static int Sample=0;
         static FString Record=TEXT("Rate,Frame,Seconds,PositionCm,SpeedCmSec,Phase,WalkWeight,RunWeight,LegGapCm,Foot0Z,Foot1Z\n");
@@ -1935,7 +2112,15 @@ void AWardHUD::DrawHUD()
             PlayerOwner->ConsoleCommand(TEXT("quit"));return;
         }
         auto& F=People[0];
-        double Speed=T<.8?0.:T<2.?155.+(T-.8)*135:T<3.4?-185.:T<4.25?170.:T<5.1?-170.:0.;
+        // Integrate the same path exactly across frame rates, including
+        // fractional frames at velocity changes.
+        auto Location=[](double Seconds){
+            const auto Span=[&](double Start,double End){return FMath::Clamp(Seconds-Start,0.,End-Start);};
+            const double Ramp=Span(.8,2.);
+            return -142.+155.*Ramp+67.5*Ramp*Ramp-185.*Span(2.,3.4)
+                   +170.*Span(3.4,4.25)-170.*Span(4.25,5.1);
+        };
+        const double Speed=(Location(T)-F.P.Y)/Delta;
         V Aim=T<3.4?V::RightVector:-V::ForwardVector;
         V Travel(0,Speed*Delta,0);
         Time+=Delta;
@@ -1943,13 +2128,13 @@ void AWardHUD::DrawHUD()
         ApplyMotion(F,0,FMath::Abs(Speed),Delta,Aim,Travel);
         F.LastFace=-1;AnimateFace(0);
         const auto Foot=[&](int K){
-            return F.Knees[K]->GetComponentTransform().TransformPosition(V(0,0,-46));
+            return F.Ankles[K]->GetComponentLocation();
         };
         V A=Foot(0),B=Foot(1);
         const auto Inverse=F.Body->GetActorTransform().Inverse();
         const double Gap=Inverse.TransformPosition(A).Y-Inverse.TransformPosition(B).Y;
         Record+=FString::Printf(TEXT("%d,%d,%.4f,%.4f,%.2f,%.7f,%.6f,%.6f,%.5f,%.4f,%.4f\n"),Rate,
-            Sample,T,F.P.Y,Speed,F.Walk,F.Blend,F.RunWeight,Gap,A.Z,B.Z);
+            Sample,T,F.P.Y,Speed,F.Walk,F.Blend,F.RunWeight,Gap,SoleZ(F,0),SoleZ(F,1));
         Cam->GetCameraComponent()->SetFieldOfView(55);
         Cam->SetActorLocationAndRotation(V(-465,0,184),R(-12,0,0));
         for(int Y=-200;Y<=200;Y+=25){
@@ -2146,8 +2331,8 @@ void AWardHUD::DrawHUD()
             PlayerOwner->ConsoleCommand(TEXT("quit"));
         }
     }
-    if (Mode != 3 || Test)
-        Time += Dt;
+    if ((Mode != 3 || Test)&&!GuideOpen)Time += Dt;
+    if(Mode==1&&!GuideOpen)GuideTime=FMath::Max(0.f,GuideTime-Dt);
     auto Press = [this](FKey K) { return PlayerOwner->WasInputKeyJustPressed(K); };
     for (FKey Key :
          {EKeys::Gamepad_DPad_Up, EKeys::Gamepad_DPad_Down, EKeys::Gamepad_DPad_Left, EKeys::Gamepad_DPad_Right,
@@ -2184,6 +2369,9 @@ void AWardHUD::DrawHUD()
             return;
         }
     }
+    if(Press(EKeys::F1)&&!Choosing&&(Mode==0||Mode==1||GuideOpen))GuideOpen=!GuideOpen;
+    if(GuideOpen&&Press(EKeys::Escape)){GuideOpen=false;Show();return;}
+    if(GuideOpen){Show();return;}
     bool ExitKey = Press(EKeys::Escape);
     if (ExitKey && Mode != 1)
         PlayerOwner->ConsoleCommand(TEXT("quit"));
@@ -2248,7 +2436,7 @@ void AWardHUD::DrawHUD()
         Shake = FMath::Max(0.f, Shake - Dt);
         auto P = People[0].P;
         if ((Press(Bound[9]) || Press(EKeys::Gamepad_FaceButton_Top)) && Mode == 1)
-            ShoulderView = !ShoulderView;
+            {ShoulderView = !ShoulderView;GuideTime=3.f;}
         if (Test)
             ShoulderView = (Time > 11.2f && Time < 16.9f) || (Time > 20 && Time < 26);
         if (ShoulderView)
@@ -2283,7 +2471,7 @@ void AWardHUD::DrawHUD()
         {
             Cam->GetCameraComponent()->SetFieldOfView(78 * Zoom);
             Cam->SetActorLocationAndRotation(
-                {-756 + P.X * .80f, P.Y * .79f, OverheadHeight(Shake,ShakeLevel,Time)}, R(-39, 0, 0));
+                OverheadEye(P,Shake,ShakeLevel,Time), R(-39, 0, 0));
         }
         if (Mode > 1 && (Press(EKeys::B) || Press(EKeys::Gamepad_FaceButton_Right)))
         {
