@@ -4,8 +4,8 @@ import unreal as u
 lib=u.MaterialEditingLibrary
 assets=u.EditorAssetLibrary
 for i in range(6):
-    src=f"/Game/Real/M_WardFaceSeamV3_{i}"
-    dest=f"/Game/Real/M_WardFaceSSSPreviewV3_{i}"
+    src=f"/Game/Real/M_WardFaceSeamV4_{i}"
+    dest=f"/Game/Real/M_WardFaceSSSPreviewV4_{i}"
     if assets.does_asset_exist(dest):
         continue
     if not assets.does_asset_exist(src):

@@ -63,6 +63,7 @@ Windows、Unreal Engine 5.9、対応する Visual Studio の C++ ゲーム開発
 - MetaHuman Creator と MetaHuman Animator をエディタ向けに有効化しています。Tools/Head.py はローカルの標準顔メッシュ SKM_Face の LOD 2 を読み込みます。初回ビルド後の Content/WardData は配布用パッケージ内に格納し、Git には含めません。再生成する場合は UE の Python 環境で Tools/Surfaces.py を実行します。
 - WardRig.inl は人物ごとに RigLogic のインスタンスを作成し、顔の寸法に合わせてバインドポーズを補正します。/Game/Real/WardCast0_Head から WardCast5_Head に個別 DNA がある場合はそれを優先します。ない場合は標準の WardDNA を使用します。顔のキャプチャーを使わないときはゲーム内の反応が入力になります。
 - Tools/Portrait.py と WardHair.inl は人物の頭部に沿って美咲専用のボブを含む6種類の Groom を生成します。毛髪は頭部に固定します。肌のマイクロノーマル、虹彩と白目のテクスチャを使い、左右の眼球を顔から分けて描画します。写真風の顔色、髪の下地や口の内部には投影テクスチャの制約があります。
+- 顔用のV4マテリアルは6人の正面・側面を `Art/WardWomenV1.png`、`Art/WardMenV1.png`、`Art/WardMenV2.png` から読み込み、後頭部は従来のスキャンを使います。初回の `Build.cmd` で新しいマテリアルを追加します。旧版しかない場合もゲームは旧素材で動作しますが、画面検証にはV4が必要です。
 - 首は標準顔 LOD 2 の断面と胴体の上端を50点で一致させ、頭の回転を首の下端で打ち消します。頭と胴体は別々のメッシュです。素材の違いによる色の境目、肩や足の接地などに改善の余地があります。
 - 現時点では1ステージの試作版です。Steamworks、オンライン対戦は未対応です。コントローラー入力は実装済みですが、物理コントローラーでの検証は未完了です。
 

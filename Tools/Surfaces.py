@@ -1,26 +1,37 @@
 import unreal as u
 import os
+from pathlib import Path
 tools=u.AssetToolsHelpers.get_asset_tools()
 lib=u.MaterialEditingLibrary
 def node(kind,x,y):return lib.create_material_expression(mat,kind,-x,y)
-for i in [0,1,2,3,4,5,6,8,9]:
-    name='Scan'+str(i)
-    if not u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+name):
+def import_texture(name):
+    path = '/Game/Real/' + name
+    if not u.EditorAssetLibrary.does_asset_exist(path):
         task=u.AssetImportTask()
         task.filename=os.path.abspath(os.path.join(u.Paths.project_dir(),'Art',name+'.png'))
         task.destination_path='/Game/Real'
         task.automated=True
         task.replace_existing=True
-        task.save=True
+        task.save=False
         tools.import_asset_tasks([task])
-        tex=u.load_asset('/Game/Real/'+name)
+        tex=u.load_asset(path)
         if not tex:raise RuntimeError('Import failed '+name)
         tex.set_editor_property('never_stream',True)
         tex.set_editor_property('compression_settings',u.TextureCompressionSettings.TC_EDITOR_ICON)
-        u.EditorAssetLibrary.save_loaded_asset(tex)
-    if not u.load_asset('/Game/Real/'+name):raise RuntimeError('Missing scan '+name)
+        if not u.EditorAssetLibrary.save_loaded_asset(tex, False):
+            raise RuntimeError('Cannot save texture ' + name)
+    else:
+        tex = u.load_asset(path)
+        if not tex:raise RuntimeError('Missing texture '+name)
+    return tex
+
+# 横顔用のアトラスは顔のマテリアルから直接参照する。
+for name in ('WardMenV1', 'WardMenV2', 'WardWomenV1'):
+    import_texture(name)
+for i in [0,1,2,3,4,5,6,8,9]:
+    name='Scan'+str(i)
+    tex=import_texture(name)
     if u.EditorAssetLibrary.does_asset_exist('/Game/Real/M_'+name):continue
-    tex=u.load_asset('/Game/Real/'+name)
     mat=tools.create_asset('M_'+name,'/Game/Real',u.Material,u.MaterialFactoryNew())
     mat.set_editor_property('two_sided',True)
 
@@ -36,7 +47,8 @@ for i in [0,1,2,3,4,5,6,8,9]:
     lib.connect_material_property(rough,'',u.MaterialProperty.MP_ROUGHNESS)
     lib.recompile_material(mat)
     u.EditorAssetLibrary.save_loaded_asset(mat)
-exec(open(os.path.join(u.Paths.project_dir(),'Tools','Head.py'),encoding='utf8').read())
+scripts = Path(u.Paths.project_dir()) / 'Tools'
+exec((scripts / 'Head.py').read_text(encoding='utf8'))
 for i in range(3):
     name='M_Neck'+str(i)
     if u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+name):continue
@@ -58,5 +70,5 @@ for i in range(3):
     lib.connect_material_property(rough,'',u.MaterialProperty.MP_ROUGHNESS)
     lib.recompile_material(mat)
     u.EditorAssetLibrary.save_loaded_asset(mat)
-exec(open(os.path.join(u.Paths.project_dir(),'Tools','Portrait.py'),encoding='utf8').read())
-exec(open(os.path.join(u.Paths.project_dir(),'Tools','Atmosphere.py'),encoding='utf8').read())
+exec((scripts / 'Portrait.py').read_text(encoding='utf8'))
+exec((scripts / 'Atmosphere.py').read_text(encoding='utf8'))

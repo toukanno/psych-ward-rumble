@@ -7,11 +7,12 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 DIMENSIONS = {f"Scan{i}": (1254,1254) if i<3 else (2172,724) if i<5 else (1774,887)
               for i in (0,1,2,3,4,5,6,8,9)}
+PROFILE_DIMENSIONS = {name: (1254, 1254) for name in ("WardMenV1", "WardMenV2", "WardWomenV1")}
 
 
-def scans(root):
+def inspect_textures(root, dimensions):
     records=[]
-    for name,size in DIMENSIONS.items():
+    for name,size in dimensions.items():
         path=root/"Art"/(name+".png")
         with Image.open(path) as image:
             if image.format!="PNG" or image.size!=size:
@@ -21,7 +22,15 @@ def scans(root):
             image.load()
         w,h=size
         records.append(dict(asset=name,width=w,height=h,rgba8Bytes=w*h*4,fileBytes=path.stat().st_size))
-    return {"scans":records, "level0RGBA8Bytes":sum(x["rgba8Bytes"] for x in records)}
+    return records
+
+
+def scans(root):
+    # 元のスキャン一覧と横顔用アトラスの区別を保ち、両方の画像をデコードして検査する。
+    records = inspect_textures(root, DIMENSIONS)
+    profiles = inspect_textures(root, PROFILE_DIMENSIONS)
+    return {"scans": records, "profiles": profiles,
+            "level0RGBA8Bytes": sum(x["rgba8Bytes"] for x in records + profiles)}
 
 
 def render_info(path):

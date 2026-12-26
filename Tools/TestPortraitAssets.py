@@ -55,6 +55,29 @@ class PortraitAssets(unittest.TestCase):
         self.generate("BakeFaces.py")
         self.assertEqual(self.created, {REAL + "MisakiBob_V2"})
 
+    def test_profile_material_upgrade_and_rerun(self):
+        # V3 が存在していても6人の新マテリアルを生成し、旧版は保持する。
+        current = {REAL + f"M_WardFaceSeamV4_{i}" for i in range(6)}
+        old = {name.replace("V4_", "V3_") for name in current}
+        self.assets.update(old)
+        self.assets.difference_update(current)
+        self.generate()
+        self.assertEqual(self.created, current | {REAL + name for name in self.updated})
+        self.assertTrue(old.issubset(self.assets))
+        profiles = [call.args[0] for call in self.editor.load_asset.call_args_list
+                    if call.args[0].removeprefix(REAL) in VerifyGraphics59.PROFILES]
+        self.assertEqual(profiles, [REAL + "Ward" + suffix for suffix in
+                         ("MenV1","WomenV1","MenV1","MenV2","MenV2","WomenV1") for _ in range(2)])
+        self.created.clear()
+        self.generate()
+        self.assertFalse(self.created)
+
+    def test_missing_side_photo_blocks_material_creation(self):
+        self.assets.remove(REAL + "WardWomenV1")
+        self.assets.remove(REAL + "M_WardFaceSeamV4_1")
+        with self.assertRaisesRegex(RuntimeError, "WardWomenV1"):
+            self.generate()
+
     def test_failed_groom_stops_build(self):
         self.editor.WardMode.build_ward_groom.side_effect = lambda *_: False
         with self.assertRaisesRegex(RuntimeError, "Hair0_V2"):

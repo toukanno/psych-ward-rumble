@@ -8,7 +8,7 @@ def scalar(v,prop,y):
     lib.connect_material_property(val,'',prop)
 def save():
     lib.recompile_material(mat)
-    u.EditorAssetLibrary.save_loaded_asset(mat)
+    if not u.EditorAssetLibrary.save_loaded_asset(mat,False):raise RuntimeError("Cannot save "+name)
 # 既存の5.8素材はそのまま残し、欠けている新版だけを追加する。
 for i in range(6):
     name=f'M_Fibre{i}_V2'
@@ -60,13 +60,44 @@ def surface(name):
     result=tools.create_asset(name,'/Game/Real',u.Material,u.MaterialFactoryNew())
     result.set_editor_property('two_sided',True)
     return result
+def channel(uv,key,x,y):
+    mask=node(u.MaterialExpressionComponentMask,x,y)
+    for ch in "rgba":
+        mask.set_editor_property(ch,ch==key)
+    connect(uv,'',mask,'')
+    return mask
 def exists(name):return u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+name)
 for i in range(6):
     # Versioned assets force regeneration without deleting older materials.
-    name='M_WardFaceSeamV3_'+str(i)
+    name='M_WardFaceSeamV4_'+str(i)
     if exists(name):continue
     mat=surface(name)
-    face=sample('/Game/Real/Scan'+str({1:8,5:9}.get(i,i if i<3 else i+2)),1050,-250)
+    # WardPortrait.h と同じ並び。前面と側面は同じ原画、後頭部は既存の背面写真。
+    atlas='/Game/Real/'+('WardMenV1','WardWomenV1','WardMenV1','WardMenV2','WardMenV2','WardWomenV1')[i]
+    scan='/Game/Real/Scan'+str((0,8,2,5,6,9)[i])
+    front=sample(atlas,1570,-520)
+    rear=sample(scan,1570,-250)
+    side=sample(atlas,1210,-770)
+    connect(coord(2,1.,1480,-740),'',side,'UVs')
+    # UV0の島は必ず1三角形ごとに分離。正面U<.42、背面U>.52。
+    offset=node(u.MaterialExpressionSubtract,1770,-1020)
+    offset.set_editor_property('const_b',.42)
+    connect(channel(coord(0,1.,2200,-1020),'r',1990,-1020),'',offset,'A')
+    scale=node(u.MaterialExpressionMultiply,1540,-1020)
+    scale.set_editor_property('const_b',10.)
+    connect(offset,'',scale,'A')
+    back=node(u.MaterialExpressionSaturate,1320,-1020)
+    connect(scale,'',back,'')
+    axis=node(u.MaterialExpressionLinearInterpolate,1190,-460)
+    connect(front,'RGB',axis,'A')
+    connect(rear,'RGB',axis,'B')
+    connect(back,'',axis,'Alpha')
+    # UV3のXは歯のマスク、Yは横顔の混合率。襟はこの合成の後で適用する。
+    details=coord(3,1.,1120,-1290)
+    profile=node(u.MaterialExpressionLinearInterpolate,830,-370)
+    connect(axis,'',profile,'A')
+    connect(side,'RGB',profile,'B')
+    connect(channel(details,'g',930,-1050),'',profile,'Alpha')
     base=node(u.MaterialExpressionTextureSampleParameter2D,1050,150)
     base.set_editor_property('parameter_name','WardCollarTexture')
     base.texture=u.load_asset('/Game/Real/Scan'+str(i if i<3 else 0))
@@ -77,27 +108,14 @@ for i in range(6):
     connect(base,'RGB',tint,'A')
     connect(vertex,'',tint,'B')
     mix=node(u.MaterialExpressionLinearInterpolate,435,0)
-    connect(face,'RGB',mix,'A')
+    connect(profile,'',mix,'A')
     connect(tint,'',mix,'B')
     connect(vertex,'A',mix,'Alpha')
-    # UV3のXは歯、Yは頬・耳。襟に白衣や制服が写っていても耳の色に混ざらない。
-    details=coord(3,1.,1070,-580)
-    cheek=node(u.MaterialExpressionComponentMask,830,-390)
-    for channel in "rgba":
-        cheek.set_editor_property(channel,channel=="g")
-    connect(details,'',cheek,'')
-    complexion=node(u.MaterialExpressionLinearInterpolate,400,-120)
-    connect(mix,'',complexion,'A')
-    connect(vertex,'',complexion,'B')
-    connect(cheek,'',complexion,'Alpha')
-    mask=node(u.MaterialExpressionComponentMask,830,-580)
-    for channel in "rgba":
-        mask.set_editor_property(channel,channel=="r")
-    connect(details,'',mask,'')
+    mask=channel(details,'r',680,-1040)
     ivory=node(u.MaterialExpressionConstant3Vector,740,-800)
     ivory.set_editor_property("constant",u.LinearColor(.62,.56,.47,1.))
     enamel=node(u.MaterialExpressionLinearInterpolate,230,-280)
-    connect(complexion,'',enamel,'A')
+    connect(mix,'',enamel,'A')
     connect(ivory,'',enamel,'B')
     connect(mask,'',enamel,'Alpha')
     if not lib.connect_material_property(enamel,'',u.MaterialProperty.MP_BASE_COLOR):
@@ -108,7 +126,7 @@ for i in range(6):
     lib.connect_material_property(emit,'',u.MaterialProperty.MP_EMISSIVE_COLOR)
     n=sample(skin_normal,830,730)
     n.set_editor_property('sampler_type',u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-    connect(coord(2,2.6,1110,720),'',n,'UVs')
+    connect(coord(0,10.,1110,720),'',n,'UVs')
     soft=node(u.MaterialExpressionLinearInterpolate,440,740)
     flat=node(u.MaterialExpressionConstant3Vector,840,1030)
     flat.set_editor_property('constant',u.LinearColor(0,0,1,1))

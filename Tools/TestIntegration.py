@@ -37,9 +37,9 @@ class Integration(unittest.TestCase):
         build=(ROOT/"Build.cmd").read_text(encoding="utf8")
         portrait=(ROOT/"Tools/Portrait.py").read_text(encoding="utf8")
         for text in (game,build,portrait,(ROOT/"Tools/SkinPreview.py").read_text(encoding="utf8")):
-            self.assertIn("M_WardFaceSeamV3_",text)
+            self.assertIn("M_WardFaceSeamV4_",text)
         for i in range(6):
-            self.assertIn("M_WardFaceSeamV3_"+str(i),VerifyGraphics59.REAL)
+            self.assertIn("M_WardFaceSeamV4_"+str(i),VerifyGraphics59.REAL)
         groom=(SOURCE/"WardHair.inl").read_text(encoding="utf8")
         updated={"M_Cornea_V2","MisakiBob_V2","Hair6_V2"}
         updated.update(f"Hair{i}_V2" for i in range(5))
@@ -56,7 +56,7 @@ class Integration(unittest.TestCase):
         self.assertIn("WardGroomName(Style)",groom)
         for name in ("Hair%d_V2","MisakiBob_V2"):
             self.assertIn(name,groom)
-        self.assertEqual(game.count("F.CollarUV, F.Pores, F.FaceMasks,"),2)
+        self.assertEqual(game.count("F.CollarUV, F.DetailUV, F.FaceMasks,"),2)
         self.assertIn("WardSidePart",game)
 
     def test_ledger_and_evidence_rules(self):

@@ -220,8 +220,8 @@ class Graphics(unittest.TestCase):
         build=(ROOT/'Build.cmd').read_text()
         self.assertIn('WardCollarTexture',script)
         self.assertIn('WardCollarTexture',CPP)
-        self.assertIn('M_WardFaceSeamV3_',script)
-        self.assertIn('M_WardFaceSeamV3_',build)
+        self.assertIn('M_WardFaceSeamV4_',script)
+        self.assertIn('M_WardFaceSeamV4_',build)
         self.assertIn('F.NeckAnchor[N]',CPP)
 
 if __name__=='__main__':
