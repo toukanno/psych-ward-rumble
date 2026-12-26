@@ -19,7 +19,7 @@ def launch():
         raise RuntimeError('Port 8000 already belongs to another process. Existing session left intact.')
     root=PROJECT.parent
     subprocess.run(['cmd.exe','/d','/c','Build.cmd'],cwd=root,check=True)
-    editor=subprocess.Popen([ue/'Binaries/Win64/UnrealEditor.exe',PROJECT,'-nosplash','-nop4'],cwd=root)
+    editor=subprocess.Popen([ue/'Binaries/Win64/UnrealEditor.exe',PROJECT,'-nosplash','-nop4','-ModelContextProtocolStartServer','-ModelContextProtocolPort=8000'],cwd=root)
     print('Ward editor PID',editor.pid,flush=True)
     deadline=time.monotonic()+1200
     last='No Unreal MCP listener yet'

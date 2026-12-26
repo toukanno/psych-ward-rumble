@@ -1356,7 +1356,7 @@ void AWardHUD::Show()
         float TW, TH;
         UFont *Font = GEngine->GetLargeFont();
         GetTextSize(Text, TW, TH, Font, U * Scale);
-        DrawText(Text, FLinearColor(0, 0, 0, .82), X * W - TW * .5f + U, Y * H + U, Font, U * Scale);
+        DrawText(Text, FLinearColor(0, 0, 0, .82f), X * W - TW * .5f + U, Y * H + U, Font, U * Scale);
         DrawText(Text, Pig(C), X * W - TW * .5f, Y * H, Font, U * Scale);
     };
     FLinearColor BG(.006f, .013f, .028f, .89f);
@@ -1367,13 +1367,13 @@ void AWardHUD::Show()
         Label(TEXT("精神病棟大乱闘    /    3 対 3     ・     7点先取    90秒"), .5f, .092f, 1.12f, Amber);
         Bar(0, .784f, 1, .216f, BG);
         float CX = Lineup ? .165f + Cursor * .223f : .271f + Cursor * .229f;
-        Bar(CX - .071, .79, .142, .006, Pig(Amber));
+        Bar(CX - .071, .79f, .142f, .006f, Pig(Amber));
         if (Lineup)
         {
             const TCHAR *Names[] = {TEXT("[1] 悠  ゆう"), TEXT("[2] 誠  まこと"), TEXT("[3] 蓮  れん"),
                                     TEXT("[4] 美咲  みさき")};
             for (int n = 0; n < 4; n++)
-                Label(Names[n], .165 + n * .223, .813, 1.32, n == Cursor ? Amber : Snow);
+                Label(Names[n], .165 + n * .223, .813f, 1.32f, n == Cursor ? Amber : Snow);
         }
         else
         {
@@ -1383,15 +1383,15 @@ void AWardHUD::Show()
         }
         if (!Lineup)
         {
-            Label(TEXT("回転まくら"), .271, .873, .83, Amber);
-            Label(TEXT("カート突進"), .5, .873, .83, Amber);
-            Label(TEXT("巨大ハンコ"), .729, .873, .83, Amber);
+            Label(TEXT("回転まくら"), .271f, .873f, .83f, Amber);
+            Label(TEXT("カート突進"), .5, .873f, .83f, Amber);
+            Label(TEXT("巨大ハンコ"), .729f, .873f, .83f, Amber);
         }
         const TCHAR *Partners[] = {TEXT("美咲・誠"), TEXT("美咲・蓮"), TEXT("美咲・悠"), TEXT("悠・蓮")};
-        Label(Lineup ? FString::Printf(TEXT("仲間   %s"), Partners[Cursor]) : FString(TEXT("")), .5, .873, .83, Amber);
+        Label(Lineup ? FString::Printf(TEXT("仲間   %s"), Partners[Cursor]) : FString(TEXT("")), .5, .873f, .83f, Amber);
         Label(Pad ? TEXT("十字キー  選択     A  決定     Y  患者一覧 / 戻る     RT  連射     X  ノック")
                   : TEXT("TAB  患者4人 / 戻る     ← →  選択     ENTER  決定     攻撃キー長押し  連射     P  設定"),
-              .5, .935, .82);
+              .5, .935f, .82f);
         return;
     }
     for (int I = 0; I < 6; I++)
@@ -1418,15 +1418,15 @@ void AWardHUD::Show()
         Bar(P.X / W - .031f, P.Y / H + .002f, .062f * F.HP / 100, .008f, Pig(F.Side ? StaffColor : PatientColor));
         if (P.Y > .15 * H && P.Y < .85 * H)
         {
-            Bar(P.X / W - .036, P.Y / H - .033, .072, .033, BG);
+            Bar(P.X / W - .036, P.Y / H - .033, .072f, .033f, BG);
             Label(FString::Printf(TEXT("%s %d"),
                                   !I                         ? TEXT("自分")
                                   : F.Side == People[0].Side ? TEXT("＋")
                                                              : TEXT("×"),
                                   int(F.HP)),
-                  P.X / W, P.Y / H - .031, .63, !I ? Amber : Snow);
+                  P.X / W, P.Y / H - .031, .63f, !I ? Amber : Snow);
             if (F.Safe > 0)
-                Bar(P.X / W - .032, P.Y / H + .014, .064 * FMath::Min(F.Safe / 1.5f, 1.f), .004, Pig(Amber));
+                Bar(P.X / W - .032, P.Y / H + .014, .064 * FMath::Min(F.Safe / 1.5f, 1.f), .004f, Pig(Amber));
         }
     }
     Bar(.3f, 0, .4f, .097f, BG);
@@ -1434,7 +1434,7 @@ void AWardHUD::Show()
     Label(Practice ? FString(TEXT("練習")) : FString::FromInt(FMath::CeilToInt(Left)), .5f, .015f,
           Left <= 10 ? 1.8f : 1.52f, Left <= 10 ? Amber : Snow);
     if ((Points[0] == 6 || Points[1] == 6) && Mode == 1 && !Practice)
-        Label(TEXT("あと1点"), .763, .028, .94, Amber);
+        Label(TEXT("あと1点"), .763f, .028f, .94f, Amber);
     Label(FString::Printf(TEXT("%d   医療"), Points[1]), .62f, .022f, 1.18f, StaffColor);
     auto &User = People[0];
     auto Line3 = [&](V A, V B, int Color, float Size) {
@@ -1475,7 +1475,7 @@ void AWardHUD::Show()
                 if (P.Z > 0 && P.Y > .16 * H && P.Y < .86 * H)
                 {
                     Circle(Effect.P, 76, 0xc33224);
-                    Label(Effect.Connected ? TEXT("承認済") : TEXT("要再提出"), P.X / W, P.Y / H - .02, 1.03, 0xff6650);
+                    Label(Effect.Connected ? TEXT("承認済") : TEXT("要再提出"), P.X / W, P.Y / H - .02, 1.03f, 0xff6650);
                 }
             }
         }
@@ -1488,7 +1488,7 @@ void AWardHUD::Show()
                           User.Power > 0 ? *FString::Printf(TEXT("%.1f"), User.Power) : TEXT("READY")),
           .205f, .91f, 1.08f, Amber);
     if (!CaptureOff && FParse::Param(FCommandLine::Get(), TEXT("WardCaptureActive")))
-        Label(TEXT("顔入力   F8 停止"), .88, .032, .8, Amber);
+        Label(TEXT("顔入力   F8 停止"), .88f, .032f, .8f, Amber);
     if (HitClock > 0 && Mode == 1)
     {
         double Angle = FMath::DegreesToRadians(LastAngle - (ShoulderView ? LookYaw : 0));
@@ -1522,14 +1522,14 @@ void AWardHUD::Show()
     }
     if (CallState && Mode == 1)
     {
-        Bar(.20, .107, .60, .067, BG);
+        Bar(.20f, .107f, .60f, .067f, BG);
         FString Hint = CallState == 1 ? TEXT("消灯後の密会！？  ２人が病室へ移動中")
                        : Responder == 0
                            ? (ReadyToKnock() ? (Pad ? TEXT("X  ノック！") : KeyName(8) + TEXT("  ノック！"))
                                              : TEXT("入口でノックすると医療 ＋1"))
                            : TEXT("密会中！  看護師が止めに向かう！");
-        Label(FString::Printf(TEXT("%d号室    %s    %d秒"), 301 + CallBay, *Hint, FMath::CeilToInt(CallTime)), .5, .121,
-              .94, Amber);
+        Label(FString::Printf(TEXT("%d号室    %s    %d秒"), 301 + CallBay, *Hint, FMath::CeilToInt(CallTime)), .5, .121f,
+              .94f, Amber);
         V Delta = Door(CallBay) - User.P;
         V Rel = R(0, ShoulderView ? -LookYaw : 0, 0).RotateVector(Delta);
         FVector2D Tip = FVector2D(Rel.Y, -Rel.X).GetSafeNormal();
@@ -1540,47 +1540,47 @@ void AWardHUD::Show()
     }
     else if (NoticeTime > 0 && Mode == 1)
     {
-        Bar(.26, .11, .48, .06, BG);
-        Label(Notice, .5, .12, 1., Amber);
+        Bar(.26f, .11f, .48f, .06f, BG);
+        Label(Notice, .5, .12f, 1., Amber);
     }
     if (Mode == 1 && Flash > 0 && !CallState)
-        Label(Callout, .5, .22, 1.12, Amber);
+        Label(Callout, .5, .22f, 1.12f, Amber);
     if (Mode == 1)
     {
         int Here = Bay(User.P);
-        Label(Here < 0 ? FString(TEXT("中央ホール")) : FString::Printf(TEXT("%d号室"), 301 + Here), .87, .92, .9,
+        Label(Here < 0 ? FString(TEXT("中央ホール")) : FString::Printf(TEXT("%d号室"), 301 + Here), .87f, .92f, .9f,
               Amber);
     }
     if (User.Wait > 0)
         Label(FString::Printf(TEXT("復帰まで %.1f秒"), User.Wait), .5f, .43f, 1.5f);
     else if (User.Safe > 0 && Mode == 1)
-        Label(FString::Printf(TEXT("無敵 %.1f秒"), User.Safe), .5, .82, .96, Amber);
+        Label(FString::Printf(TEXT("無敵 %.1f秒"), User.Safe), .5, .82f, .96f, Amber);
     if (Mode == 3 && EditKeys)
     {
-        Bar(.23, .07, .54, .86, BG);
-        Label(TEXT("操作設定   /   キー割り当て"), .5, .105, 1.2, Amber);
+        Bar(.23f, .07f, .54f, .86f, BG);
+        Label(TEXT("操作設定   /   キー割り当て"), .5, .105f, 1.2f, Amber);
         for (int i = 0; i < 10; i++)
         {
             float Y = .202f + i * .052f;
             if (ActionIndex == i)
-                Bar(.29, Y - .005, .42, .048, Pig(0x215863));
-            Label(Actions[i], .4, Y, .93);
-            Label(KeyName(i), .612, Y, .92, i == ActionIndex ? Amber : Snow);
+                Bar(.29f, Y - .005, .42f, .048f, Pig(0x215863));
+            Label(Actions[i], .4f, Y, .93f);
+            Label(KeyName(i), .612f, Y, .92f, i == ActionIndex ? Amber : Snow);
         }
-        Label(KeyMessage, .5, .744, .85, Amber);
-        Label(TEXT("↑ ↓  選択    ENTER  変更    DELETE  初期化"), .5, .812, .82);
-        Label(TEXT("TAB   設定に戻る"), .5, .864, .79);
+        Label(KeyMessage, .5, .744f, .85f, Amber);
+        Label(TEXT("↑ ↓  選択    ENTER  変更    DELETE  初期化"), .5, .812f, .82f);
+        Label(TEXT("TAB   設定に戻る"), .5, .864f, .79f);
     }
     else if (Mode == 3)
     {
-        Bar(.22, .018, .56, .963, BG);
-        Label(TEXT("一時停止    /    設定"), .5, .045, 1.26, Amber);
+        Bar(.22f, .018f, .56f, .963f, BG);
+        Label(TEXT("一時停止    /    設定"), .5, .045f, 1.26f, Amber);
         for (int i = 0; i < NumOptions; i++)
         {
             float Y = .122f + i * .046f;
             if (MenuIndex == i)
-                Bar(.27, Y - .005, .46, .045, Pig(0x215863));
-            Label(OptionNames[i], .408, Y, .82);
+                Bar(.27f, Y - .005, .46f, .045f, Pig(0x215863));
+            Label(OptionNames[i], .408f, Y, .82f);
             FString Value = Options[i] ? TEXT("ON") : TEXT("OFF");
             switch (i)
             {
@@ -1615,37 +1615,37 @@ void AWardHUD::Show()
                 Value = Pad ? TEXT("A") : TEXT("ENTER");
                 break;
             }
-            Label(Value, .637, Y, .82, MenuIndex == i ? Amber : Snow);
+            Label(Value, .637f, Y, .82f, MenuIndex == i ? Amber : Snow);
         }
         Label(Pad ? TEXT("十字キー  設定    START  再開    B  役変更")
                   : TEXT("↑ ↓  項目     ← →  変更     P  再開     B  役変更     ESC  終了"),
-              .5, .844, .8, Amber);
+              .5, .844f, .8f, Amber);
         Label(Pad ? TEXT("左  移動    RT  攻撃    A  必殺技    X  ノック    Y  視点")
                   : FString::Printf(TEXT("%s  攻撃   %s  必殺技   %s  ノック   %s  視点   TAB  キー変更"), *KeyName(4),
                                     *KeyName(6), *KeyName(8), *KeyName(9)),
-              .5, .909, .76);
+              .5, .909f, .76f);
     }
     else if (Mode == 2)
     {
-        Bar(.22, .213, .56, .563, BG);
+        Bar(.22f, .213f, .56f, .563f, BG);
         Label(FString::Printf(TEXT("対戦コード %04d     最長連続得点   患者 %d   医療 %d"), MatchCode, BestRun[0],
                               BestRun[1]),
-              .5, .233, .73);
+              .5, .233f, .73f);
         Label(Points[User.Side] < Points[1 - User.Side] ? TEXT("ヒント  壁の角を使い、突進を横へ避けよう")
               : User.Knocks                             ? TEXT("今夜の名場面  ノックで一件落着！")
               : User.HP == 100 && !User.Wait            ? TEXT("余裕のフィニッシュ！")
                                                         : TEXT("消灯時間、延長決定！"),
-              .5, .707, .81, Amber);
+              .5, .707f, .81f, Amber);
         Label(Points[0] == Points[1]                      ? TEXT("引き分け")
               : Points[User.Side] > Points[1 - User.Side] ? TEXT("勝利！")
                                                           : TEXT("敗北"),
-              .5, .282, 1.75, Amber);
-        Label(FString::Printf(TEXT("自分の記録     KO  %d     ノック成功  %d"), User.KOs, User.Knocks), .5, .385, 1.01);
+              .5, .282f, 1.75, Amber);
+        Label(FString::Printf(TEXT("自分の記録     KO  %d     ノック成功  %d"), User.KOs, User.Knocks), .5, .385f, 1.01f);
         for (int i = 0; i < 6; i++)
             Label(FString::Printf(TEXT("%s  %d KO"), WardNames[People[i].Portrait], People[i].KOs), i < 3 ? .38 : .62,
-                  .459 + .045 * (i % 3), .8, People[i].Side ? StaffColor : PatientColor);
+                  .459 + .045 * (i % 3), .8f, People[i].Side ? StaffColor : PatientColor);
         Label(Pad ? TEXT("A  再戦      B  役を変更") : TEXT("ENTER 再戦    R 同じ乱数    B 役変更    ESC 終了"), .5,
-              .647, .97, Amber);
+              .647f, .97f, Amber);
     }
 }
 #include "QA.inl"

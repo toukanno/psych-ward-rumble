@@ -137,7 +137,7 @@ void AWardHUD::BuildBays()
         double t = k * 2 * PI / 26.;
         double x = 16 * FMath::Pow(FMath::Sin(t), 3.);
         double z = 13 * FMath::Cos(t) - 5 * FMath::Cos(2 * t) - 2 * FMath::Cos(3 * t) - FMath::Cos(4 * t);
-        Part(Curtain, {x * 2.2, 0, 282 + z * 2.2}, {11, 11, 11}, 0xfa5676, 1, 2.4);
+        Part(Curtain, {x * 2.2, 0, 282 + z * 2.2}, {11, 11, 11}, 0xfa5676, 1, 2.4f);
     }
 }
 bool AWardHUD::Private(int I) const
@@ -197,7 +197,7 @@ void AWardHUD::UpdateCall(float Dt)
                 Responder = i;
                 break;
             }
-        PopSound(this, 580, 980, .2);
+        PopSound(this, 580, 980, .2f);
     }
     if (!CallState)
         return;
@@ -225,7 +225,7 @@ void AWardHUD::UpdateCall(float Dt)
                 People[I].Body->SetActorHiddenInGame(true);
             Curtain->SetActorLocation(D);
             Curtain->SetActorHiddenInGame(false);
-            PopSound(this, 440, 890, .32);
+            PopSound(this, 440, 890, .32f);
         }
         else if (CallTime <= 0)
             EndCall(-1);
