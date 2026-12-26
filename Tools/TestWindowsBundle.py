@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 import zipfile
+from PIL import Image
 
 import WindowsBundle as bundle
 
@@ -19,7 +20,20 @@ class Delivery(unittest.TestCase):
         self.win = self.stage/"Windows"
         self.builds = self.root/"Dist/TestBuilds"
         self.report = dict(run="1234", engine="5.9.0", sourceSHA256="0"*64, screenshots={"Test":20},
-                           seriesMatches=90, matrixMatches=90, benchmark={"runs":12})
+                           generatedSHA256="1"*64, seriesMatches=90, matrixMatches=90, benchmark={"runs":12})
+        audit=bundle.AssetAudit
+        for key,value in (("DIMENSIONS",{}),("PROFILE_DIMENSIONS",{n:(16,16) for n in audit.PROFILE_DIMENSIONS})):
+            override=patch.object(audit,key,value)
+            override.start()
+            self.addCleanup(override.stop)
+        (self.root/"Art").mkdir(parents=True)
+        (self.root/"Content/Real").mkdir(parents=True)
+        for name in audit.PROFILE_DIMENSIONS:
+            Image.new("RGB",(16,16)).save(self.root/f"Art/{name}.png")
+        self.packages=list(audit.PROFILE_DIMENSIONS)+audit.FACE_MATERIALS+audit.FALLBACK_MATERIALS
+        for name in self.packages:
+            (self.root/f"Content/Real/{name}.uasset").write_bytes(b"fixture")
+        self.report["assets"]=audit.scans(self.root)
         for key in ("Ward.exe", "Ward/Binaries/Win64/Ward-Win64-Shipping.exe", "Ward/Content/Paks/main.pak",
                     "Engine/Binaries/Win64/runtime.dll", "FaceCapture.cmd", "FaceTrack.py",
                     "Ward/Saved/Config/settings.ini", "Ward/Binaries/Win64/debug.PDB", "steam_appid.txt"):
@@ -49,6 +63,9 @@ class Delivery(unittest.TestCase):
         data = json.loads((archive.parent/"Build.json").read_text(encoding="utf8"))
         self.assertTrue(data["visualReviewRequired"])
         self.assertEqual(data["sha256"], digest)
+        self.assertEqual(data["assets"],self.report["assets"])
+        self.assertEqual(data["generatedSHA256"],self.report["generatedSHA256"])
+        self.assertEqual(data["profileUassetBytes"],dict.fromkeys(self.packages,7))
         self.assertNotIn(str(self.root), json.dumps(data))
         self.assertTrue((self.win/"FaceTrack.py").exists())
 
@@ -70,6 +87,21 @@ class Delivery(unittest.TestCase):
     def test_missing_payload(self):
         (self.win/"Ward/Content/Paks/main.pak").unlink()
         with self.assertRaisesRegex(RuntimeError, "Missing packaged"):
+            self.publish()
+        self.assertFalse(self.builds.exists())
+
+    def test_missing_profiles_stop_before_zip(self):
+        for name in self.packages:
+            path=self.root/f"Content/Real/{name}.uasset"
+            path.unlink()
+            with self.assertRaisesRegex(RuntimeError,name):
+                self.publish()
+            path.write_bytes(b"fixture")
+        self.report["assets"]["profiles"].pop()
+        with self.assertRaisesRegex(RuntimeError,"artwork changed"):
+            self.publish()
+        (self.root/"Art/WardMenV1.png").unlink()
+        with self.assertRaisesRegex(FileNotFoundError,"WardMenV1.png"):
             self.publish()
         self.assertFalse(self.builds.exists())
 

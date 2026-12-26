@@ -255,11 +255,36 @@ class Gates(unittest.TestCase):
             for name,value in (("find_engine",self.root),("read_engine_version",(5,9,1)),("preflight",None),
                                ("test",[]),("capture_graphics",{}),("verify_and_archive",None)):
                 patches.enter_context(patch.object(Release,name,return_value=value))
+            checks=patches.enter_context(patch.object(Release.AssetAudit,"profile_packages"))
             patches.enter_context(patch.object(Release,"run",side_effect=lambda label,*a,**kw:events.append(label)))
             stage=Release.release(args,on_stage=events.append)
+            checks.assert_called_once_with(Release.ROOT)
         self.assertTrue(stage.is_dir())
         self.assertEqual(events,[ "Build Editor","Prepare expressions","Resample expressions",
                                   "CheckNeck geometry",stage,"Package Shipping"])
+
+    def test_reused_profiles_checked_before_packaging(self):
+        from types import SimpleNamespace
+        from contextlib import ExitStack
+        for cloud in (False,True):
+            args=SimpleNamespace(cloud=False,verify_cloud=cloud,rebuild_cast=False,compare_rhi=False,test_local=not cloud)
+            with ExitStack() as patches:
+                for name,value in (("ROOT",self.root),("UE",None),("LOGS",self.root)):
+                    patches.enter_context(patch.object(Release,name,value))
+                for name,value in (("find_engine",self.root),("read_engine_version",(5,9,1)),
+                                   ("preflight",None),("check_heads",None),("status",None)):
+                    patches.enter_context(patch.object(Release,name,return_value=value))
+                run=patches.enter_context(patch.object(Release,"run"))
+                with self.assertRaisesRegex(RuntimeError,"Generated asset missing"):
+                    Release.release(args)
+                self.assertNotIn("Package Shipping",[call.args[0] for call in run.call_args_list])
+
+    def test_preflight_checks_source_artwork(self):
+        from types import SimpleNamespace
+        with patch.object(Release.shutil,"disk_usage",return_value=SimpleNamespace(free=6*1024**3)), \
+                patch.object(Release,"ROOT",self.root), patch.object(Release.AssetAudit,"DIMENSIONS",{}):
+            with self.assertRaisesRegex(FileNotFoundError,"WardMenV1.png"):
+                Release.preflight(False)
 
     def test_visual_gates_use_shipping_executable(self):
         import VisualQA

@@ -5,6 +5,7 @@ import shutil
 import tempfile
 from zipfile import ZipFile, ZIP_DEFLATED
 
+import AssetAudit
 import Release
 from SteamGate import checked_entries
 
@@ -42,6 +43,10 @@ def publish(root, stage, report, verify_inputs):
     """失敗時に過去の成功版を上書きしない。出力先と同じドライブで一括確定する。"""
     stage = stage.resolve()
     Release.check_windows_payload(stage/"Windows")
+    # ビルド前の原画検査と一致することを確認。ハッシュも確定前に再検証する。
+    if AssetAudit.scans(root) != report.get("assets"):
+        raise RuntimeError("Source artwork changed since verification")
+    packages = AssetAudit.profile_packages(root)
     builds = root/"Dist/TestBuilds"
     builds.mkdir(parents=True, exist_ok=True)
     run = report["run"]
@@ -66,9 +71,9 @@ def publish(root, stage, report, verify_inputs):
                 raise RuntimeError("Windows test archive CRC error")
         digest = Release.hash_file(archive)
         (directory/(name+".sha256")).write_text(f"{digest}  {name}\n", encoding="ascii")
-        metadata = {key: report[key] for key in ("run", "engine", "sourceSHA256", "screenshots",
+        metadata = {key: report[key] for key in ("run", "engine", "sourceSHA256", "generatedSHA256", "assets", "screenshots",
                                                 "seriesMatches", "matrixMatches", "benchmark")}
-        metadata.update(archive=name, sha256=digest, visualReviewRequired=True)
+        metadata.update(archive=name, sha256=digest, visualReviewRequired=True, profileUassetBytes=packages)
         (directory/"Build.json").write_text(json.dumps(metadata, indent=2, allow_nan=False), encoding="utf8")
         # 圧縮中のソース変更も検出し、別バージョンの結果を混在させない。
         verify_inputs()

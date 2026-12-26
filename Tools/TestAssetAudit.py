@@ -36,6 +36,36 @@ class Sources(unittest.TestCase):
             Image.new("RGB", (1254,1253)).save(root / "Art/WardWomenV1.png")
             with self.assertRaisesRegex(ValueError, "WardWomenV1.png"):
                 AssetAudit.scans(root)
+            Image.new("RGBA", (1254,1254)).save(root / "Art/WardWomenV1.png")
+            with self.assertRaisesRegex(ValueError, "RGB portrait"):
+                AssetAudit.scans(root)
+
+    def test_fallback_materials_use_existing_v4_atlases(self):
+        import VerifyGraphics59 as verify
+        build = (AssetAudit.ROOT / "Build.cmd").read_text(encoding="utf8")
+        materials = re.search(r'set "WARD_FALLBACK_MATERIALS=([^"]+)"', build)[1].split()
+        self.assertEqual(materials,[f"M_WardWomenBodyV1_{i}" for i in range(3)])
+        self.assertEqual(materials,AssetAudit.FALLBACK_MATERIALS)
+        self.assertEqual(AssetAudit.FACE_MATERIALS,[f"M_WardFaceSeamV4_{i}" for i in range(6)])
+        self.assertTrue(set(materials+AssetAudit.FACE_MATERIALS).issubset(verify.REAL))
+        self.assertFalse(any(name.startswith("M_WardWomenFace") for name in verify.REAL))
+        self.assertLess(build.index(r"Art\%%i.png"),build.index("Build.bat"))
+        before,after=build.split("if defined WARD_FALLBACK (")
+        self.assertIn("Surfaces.py",before)
+        self.assertIn("%WARD_FALLBACK_MATERIALS%",before)
+        self.assertLess(after.index("Women.py"),after.index("%WARD_FALLBACK_MATERIALS%"))
+        self.assertEqual(build.count("Women.py"),1)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/"Content/Real").mkdir(parents=True)
+            names=verify.PROFILES+AssetAudit.FACE_MATERIALS+materials
+            for name in names:
+                path=root/"Content/Real"/(name+".uasset")
+                path.touch()
+                with self.assertRaisesRegex(RuntimeError,name):
+                    AssetAudit.profile_packages(root)
+                path.write_bytes(b"fixture")
+            self.assertEqual(AssetAudit.profile_packages(root),dict.fromkeys(names,7))
 
     def test_profile_import_and_rebuild(self):
         import VerifyGraphics59 as verify

@@ -21,6 +21,10 @@ import time
 ROOT=Path(__file__).resolve().parents[1]
 LOG=ROOT/"Saved/GraphicsOffline"
 
+STATES=("SOURCE","BASE","WAIT","OPEN","DONE")
+# この2つはゲームのコードを抽出してから対応するPythonテスト内でコンパイルする。
+EXTRACTED={"TestAnatomy.cpp":"TestAnatomy.py","TestFallbackProjection.cpp":"TestFallbackProjection.py"}
+
 def source_paths(root):
     for folder in ("Source","Tools","Config",".github/workflows"):
         for path in sorted((root/folder).rglob("*")):
@@ -31,7 +35,9 @@ def source_paths(root):
 
 def fingerprint(root):
     sha=hashlib.sha256()
-    for path in source_paths(root):
+    # 原画の差し替えも再検査対象。ソース本文を読む各検査にはPNGを渡さない。
+    from itertools import chain
+    for path in chain(source_paths(root), sorted((root/"Art").glob("*.png"))):
         sha.update(str(path.relative_to(root)).encode())
         sha.update(b"\0")
         sha.update(path.read_bytes())
@@ -39,20 +45,36 @@ def fingerprint(root):
     return sha.hexdigest()
 
 def ledger(root):
-    lines=(root/"GRAPHICS_TASKS.md").read_text(encoding="utf8").splitlines()
+    lines=(root/"GRAPHICS_TASKS.md").read_text(encoding="utf-8-sig").splitlines()
     parsed={}
     for line in lines:
-        match=re.match(r"^\|\s*(\d{3})\s*\|[^|]*\|\s*(SOURCE|BASE|WAIT|OPEN|DONE)\s*\|([^|]+)\|",line)
-        if not match:continue
+        if not re.match(r"^\|\s*\d+\s*\|",line):continue
+        match=re.fullmatch(r"\|\s*(\d{3})\s*\|([^|]+)\|\s*(SOURCE|BASE|WAIT|OPEN|DONE)\s*\|([^|]+)\|\s*",line)
+        if not match or not match[2].strip() or not match[4].strip():
+            raise RuntimeError(f"Malformed graphics task row: {line[:100]}")
         n=int(match[1])
         if n in parsed:raise RuntimeError(f"Duplicate graphics task {n:03d}")
-        parsed[n]=(match[2],match[3].strip())
+        parsed[n]=(match[3],match[4].strip())
     if set(parsed)!=set(range(1,201)):raise RuntimeError("Graphics ledger must contain all 200 unique tasks")
-    # A DONE row is only permitted with a concrete evidence path, not a static status alone.
+    known={path.name for path in source_paths(root) if path.is_file()}
     for n,(state,note) in parsed.items():
+        # 台帳で示した変更箇所が改名・削除されたままなら、検証完了と扱わない。
+        if state in ("SOURCE","BASE"):
+            files=re.findall(r"`([\w.-]+\.(?:cpp|inl|h|ini|cs|py|cmd|cjs|uproject))`",note)
+            if not files:raise RuntimeError(f"Task {n:03d} has no source reference")
+            missing=set(files)-known
+            if missing:raise RuntimeError(f"Task {n:03d} refers to missing sources: {sorted(missing)}")
         if state=="DONE" and not re.search(r"(?:Saved/|Dist/|https://).+",note):
             raise RuntimeError(f"Task {n:03d} lacks visual evidence")
-    return {state:sum(row[0]==state for row in parsed.values()) for state in ("SOURCE","BASE","WAIT","OPEN","DONE")}
+    counts={state:sum(row[0]==state for row in parsed.values()) for state in STATES}
+    # 台帳本文から毎回再集計し、見出しの古い件数を通さない。
+    headers=[line for line in lines if re.search(r"集計\s*[:：]",line)]
+    if len(headers)!=1:
+        raise RuntimeError("Expected exactly one graphics summary header")
+    declared=re.findall(r"\b([A-Z]+)\s*=\s*(\d+)\b",headers[0])
+    if len(declared)!=len(STATES) or {key:int(value) for key,value in declared}!=counts:
+        raise RuntimeError(f"Graphics summary disagrees with task rows. Actual counts: {counts}")
+    return counts
 
 def run_once(require_native=False):
     LOG.mkdir(parents=True,exist_ok=True)
@@ -60,6 +82,9 @@ def run_once(require_native=False):
     out=LOG/stamp
     out.mkdir()
     tasks=ledger(ROOT)
+    for source,driver in EXTRACTED.items():
+        if not all((ROOT/"Tools"/name).is_file() for name in (source,driver)):
+            raise RuntimeError(f"Incomplete native test pair: {source}, {driver}")
     for path in (ROOT/"Tools").glob("*.py"):
         ast.parse(path.read_text(encoding="utf8"),filename=str(path))
     before=fingerprint(ROOT)
@@ -79,17 +104,24 @@ def run_once(require_native=False):
                     code=124
                 if code:
                     break
+        if not code and name.endswith(".py"):
+            output=(out/(name+".log")).read_text(encoding="utf8",errors="replace")
+            # テスト収集漏れとスキップを合格扱いしない。
+            if not re.search(r"(?m)^Ran [1-9]\d* tests? in ",output) or not re.search(r"(?m)^OK\s*$",output):
+                code=1
         if code:
             print(name,(out/(name+".log")).read_text(encoding="utf8",errors="replace")[-2400:],flush=True)
         results.append(dict(test=name,returncode=code,seconds=round(time.monotonic()-started,3)))
     # UE に依存しない C++ と Python は、追加したテストも毎回自動で取り込む。
     for test in sorted((ROOT/"Tools").glob("Test*.py")):
-        if test.name in ("TestBays.py","TestGameplay.py") and not compiler:
+        if test.name in ("TestBays.py","TestGameplay.py",*EXTRACTED.values()) and not compiler:
             missing.append(test.name)
             continue
         execute(test.name,[[sys.executable,"-B",str(test)]],ROOT)
     with tempfile.TemporaryDirectory() as td:
         for test in sorted((ROOT/"Tools").glob("Test*.cpp")):
+            if test.name in EXTRACTED:
+                continue
             if not compiler:
                 missing.append(test.name)
                 continue
@@ -119,7 +151,7 @@ def main():
     args=p.parse_args()
     while True:
         report=run_once(args.require_native)
-        if not args.watch or report["tasks"]["DONE"]==200:
+        if not args.watch or (report["passed"] and report["tasks"]["DONE"]==200):
             return 0 if report["passed"] else 1
         previous=report["source_sha256"]
         while fingerprint(ROOT)==previous:

@@ -8,6 +8,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DIMENSIONS = {f"Scan{i}": (1254,1254) if i<3 else (2172,724) if i<5 else (1774,887)
               for i in (0,1,2,3,4,5,6,8,9)}
 PROFILE_DIMENSIONS = {name: (1254, 1254) for name in ("WardMenV1", "WardMenV2", "WardWomenV1")}
+FACE_MATERIALS = [f"M_WardFaceSeamV4_{i}" for i in range(6)]
+FALLBACK_MATERIALS = [f"M_WardWomenBodyV1_{i}" for i in range(3)]
 
 
 def inspect_textures(root, dimensions):
@@ -17,6 +19,8 @@ def inspect_textures(root, dimensions):
         with Image.open(path) as image:
             if image.format!="PNG" or image.size!=size:
                 raise ValueError(f"UV layout mismatch: {path.name} expected {size}, got {image.size}")
+            if name in PROFILE_DIMENSIONS and (image.mode!="RGB" or image.n_frames!=1):
+                raise ValueError(f"Expected a single RGB portrait: {path.name}")
             image.verify()
         with Image.open(path) as image:
             image.load()
@@ -31,6 +35,17 @@ def scans(root):
     profiles = inspect_textures(root, PROFILE_DIMENSIONS)
     return {"scans": records, "profiles": profiles,
             "level0RGBA8Bytes": sum(x["rgba8Bytes"] for x in records + profiles)}
+
+
+def profile_packages(root):
+    # 既存のV4顔と予備モデルの両方を検査し、Cook前の生成物サイズを記録する。
+    packages = {}
+    for name in (*PROFILE_DIMENSIONS, *FACE_MATERIALS, *FALLBACK_MATERIALS):
+        path = root / "Content/Real" / (name + ".uasset")
+        if not path.is_file() or not path.stat().st_size:
+            raise RuntimeError(f"Generated asset missing or empty: {path}")
+        packages[name] = path.stat().st_size
+    return packages
 
 
 def render_info(path):

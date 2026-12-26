@@ -73,6 +73,31 @@ class Integration(unittest.TestCase):
                 p.write_text(bad,encoding="utf8")
                 with self.assertRaises(RuntimeError):OfflineGraphicsLoop.ledger(root)
 
+    def test_detached_evidence_and_stale_counts_fail(self):
+        text=(ROOT/"GRAPHICS_TASKS.md").read_text(encoding="utf8")
+        for bad in (re.sub(r"SOURCE=\d+","SOURCE=999",text,count=1),
+                    text.replace("`WardMode.cpp`","`MissingWardGame.cpp`",1)):
+            self.assertNotEqual(bad,text)
+            with tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp)
+                (root/"GRAPHICS_TASKS.md").write_text(bad,encoding="utf8")
+                from unittest.mock import patch
+                with patch.object(OfflineGraphicsLoop,"source_paths",return_value=OfflineGraphicsLoop.source_paths(ROOT)):
+                    with self.assertRaises(RuntimeError):
+                        OfflineGraphicsLoop.ledger(root)
+
+    def test_projected_portraits_keep_correct_uvs_after_animation(self):
+        game=(SOURCE/"WardMode.cpp").read_text(encoding="utf8")
+        qa=(SOURCE/"VisualQA.inl").read_text(encoding="utf8")
+        self.assertIn("if (!P.ProfileUV)",qa)
+        self.assertIn("F.FaceMasks.Add({0., Photo.Side})",game)
+        for field in ("P.DetailUV[Index]","P.CollarUV[Index]","P.FaceMasks[Index]"):
+            self.assertIn(field,qa)
+        for name in ("WardPortraitAtlas","WardBackTexture"):
+            self.assertIn(name,game)
+            self.assertIn(name,(ROOT/"Tools/Women.py").read_text(encoding="utf8"))
+        self.assertEqual(game.count('#include "PortraitUV.inl"'),1)
+
     def test_wardtest_case_contract(self):
         src=(SOURCE/"QA.inl").read_text(encoding="utf8")
         runtime=set(re.findall(r'Check\(TEXT\("([^"]+)"\)',src))
