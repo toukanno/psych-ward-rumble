@@ -102,7 +102,7 @@ class AWardHUD : public AHUD
     float HitClock = 0, LastAngle = 0;
     int Cursor = 0, Options[18]{};
     int RoundTarget = 7, RoundDuration = 90, RoundArena = 0;
-    bool RoundSaved = false;
+    bool RoundSaved = false, PreferencesSaved = true;
     AActor *Lounge = nullptr;
     void FinishRound();
     bool WallHit(FVector P, double Margin) const;
@@ -116,7 +116,7 @@ class AWardHUD : public AHUD
     FKey Bound[10];
     int ActionIndex = 0;
     FString KeyMessage;
-    void KeyMap(bool Load);
+    bool KeyMap(bool Load);
     void ChangeKeys();
     FString KeyName(int i) const;
     bool CaptureOff = false;
@@ -129,7 +129,9 @@ class AWardHUD : public AHUD
     void Preferences(bool Write);
     void RecordQA();
     void SeriesStep();
-    bool Series = false, IdleTrial = false;
+    void MatrixStep();
+    int ProjectileContact(int Owner, FVector Old, FVector Next, bool FirstStep, double &Fraction) const;
+    bool Series = false, Matrix = false, IdleTrial = false;
     int Deal[2]{}, Casts[3]{}, Hits[3]{}, RepeatKO = 0, ShotCount = 0, FirstSide = -1, Streak[2]{}, BestRun[2]{};
     FRandomStream MatchRandom;
     void Award(int Side);

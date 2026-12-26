@@ -34,3 +34,5 @@ jobs:
           c++ -std=c++17 -Wall -Wextra -Werror -pedantic Tools/TestCombatRules.cpp -o /tmp/ward-combat-test
           /tmp/ward-combat-test
       - run: python -B Tools/TestCompareBench.py
+      - run: python -B Tools/TestReleaseEvidence.py
+      - run: python -B Tools/TestSteamGate.py

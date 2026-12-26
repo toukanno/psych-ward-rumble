@@ -19,7 +19,7 @@ void AWardHUD::Preferences(bool Write){
     } else if(!Test){
         FString Data;
         for(int j=0;j<NumOptions;j++)Data+=FString::FromInt(Options[j])+TEXT(",");
-        FFileHelper::SaveStringToFile(Data,*Path);
+        PreferencesSaved=WardStoreText(Data,Path);
     }
     ShakeLevel=Options[0]*.25f;ViewFov=62+Options[1]*4;Zoom=.9f+Options[2]*.05f;
     ShoulderSide=Options[3]?1.f:-1.f;

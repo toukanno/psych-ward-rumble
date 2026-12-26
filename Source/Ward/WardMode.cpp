@@ -10,6 +10,9 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "HAL/PlatformMisc.h"
+#include "HAL/FileManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UnrealClient.h"
 
@@ -475,7 +478,8 @@ void AWardHUD::Build()
     Light({191, 22, 252}, 0xffead3, 3800, 575, false);
     Test =
         FParse::Param(FCommandLine::Get(), TEXT("WardTest")) || FParse::Param(FCommandLine::Get(), TEXT("WardBench")) ||
-        FParse::Param(FCommandLine::Get(), TEXT("WardSeries"));
+        FParse::Param(FCommandLine::Get(), TEXT("WardSeries")) ||
+        FParse::Param(FCommandLine::Get(), TEXT("WardMatrix"));
     Preferences(false);
     KeyMap(true);
 }
@@ -956,7 +960,9 @@ void AWardHUD::FinishRound()
     // Latest local match only; no camera, player identifiers or raw input are persisted.
     FString Result = FString::Printf(TEXT("{\"schema\":1,\"seed\":%d,\"role\":%d,\"cast\":%d,\"arena\":%d,\"target\":%d,\"duration\":%d,\"seconds\":%.2f,\"patient\":%d,\"staff\":%d,\"cpu\":%d,\"practice\":%s}"),
         MatchCode,Choice,Lead,RoundArena,RoundTarget,RoundDuration,RoundTime,Points[0],Points[1],Options[15],Practice?TEXT("true"):TEXT("false"));
-    FFileHelper::SaveStringToFile(Result, *(FPaths::ProjectSavedDir()/TEXT("LastMatch.json")));
+    const FString Path=FPaths::ProjectSavedDir()/TEXT("LastMatch.json");
+    if(!WardStoreText(Result,Path))UE_LOG(LogTemp,Warning,TEXT("Last match summary could not be written"));
+
 }
 V AWardHUD::SafeSpawn(int I) const
 {
@@ -983,10 +989,10 @@ void AWardHUD::BeginRound(int K)
 {
     if (!ReplaySeed)
     {
-        auto Preset = WardRules::PresetFor(Test ? 0 : Options[16]);
+        auto Preset = WardRules::PresetFor(Test && !Matrix ? 0 : Options[16]);
         RoundTarget=Preset.Score;
         RoundDuration=Preset.Seconds;
-        RoundArena=Test ? 0 : Options[17];
+        RoundArena=Test && !Matrix ? 0 : Options[17];
     }
     Lounge->SetActorHiddenInGame(RoundArena != 1);
     RoundSaved=false;
@@ -1069,6 +1075,24 @@ void AWardHUD::Damage(int I, int J, float D, V Dir)
             RepeatKO++;
         Award(People[I].Side);
     }
+}
+int AWardHUD::ProjectileContact(int Owner, V Old, V Next, bool FirstStep, double &Fraction) const
+{
+    const V Delta=Next-Old;
+    Fraction=WallFraction(Old,Next);
+    if(FirstStep && !Sight(People[Owner].P,Old))Fraction=0;
+    int Hit=-1;
+    for(int K=0;K<6;++K)
+    {
+        const auto &Target=People[K];
+        if(Target.Side==People[Owner].Side ||
+            !WardCombat::Vulnerable(Private(K),Target.Wait,Target.Safe,Target.Dash))continue;
+        const V Relative=Old-(Target.P+V(0,0,114));
+        const double T=WardCombat::FirstContact(Relative.X,Relative.Y,Relative.Z,Delta.X,Delta.Y,Delta.Z,
+            People[Owner].Job?51.:68.);
+        if(T<Fraction && T<=1 && Sight(Old+Delta*T,Target.P)){Fraction=T;Hit=K;}
+    }
+    return Hit;
 }
 void AWardHUD::Play(float Dt)
 {
@@ -1417,22 +1441,8 @@ void AWardHUD::Play(float Dt)
         {
             const V Old=S.P-S.V*Dt;
             const V Delta=S.P-Old;
-            const float Wall=WallFraction(Old,S.P);
-            double First=Wall;
-            int Hit=-1;
-            // Do not allow a projectile spawned through a partition.
-            if(S.Age<=Dt && !Sight(People[S.Owner].P,Old))First=0;
-            for (int K=0;K<6;++K)
-            {
-                auto &Target=People[K];
-                if (Target.Side==People[S.Owner].Side ||
-                    !WardCombat::Vulnerable(Private(K),Target.Wait,Target.Safe,Target.Dash))continue;
-                V Relative=Old-(Target.P+V(0,0,114));
-                const double T=WardCombat::FirstContact(Relative.X,Relative.Y,Relative.Z,Delta.X,Delta.Y,Delta.Z,
-                    People[S.Owner].Job?51.:68.);
-                if(T<First && T<=1 && Sight(Old+Delta*T,Target.P))
-                { First=T; Hit=K; }
-            }
+            double First=2;
+            const int Hit=ProjectileContact(S.Owner,Old,S.P,S.Age<=Dt,First);
             if(Hit>=0)
             {
                 Damage(S.Owner,Hit,People[S.Owner].Job?11:14,S.V.GetSafeNormal());
@@ -1541,9 +1551,10 @@ void AWardHUD::Show()
                 }
                 Label(Value, .637, Y, .82, MenuIndex == i ? Amber : Snow, .18);
             }
+            if(!PreferencesSaved)Label(TEXT("設定を保存できません（今回のみ適用）"),.5,.825,.68,Amber);
             Label(TitleSettings
                       ? (Pad ? TEXT("十字キー  設定    START / B  戻る") : TEXT("↑ ↓  項目     ← →  変更     P / ESC  戻る"))
-                      : (Pad ? TEXT("十字キー  設定    START  再開    B  役変更")
+                      : (Pad ? TEXT("十字キー  設定    START  再開    B  役変更    BACK  終了")
                              : TEXT("↑ ↓  項目     ← →  変更     P  再開     B  役変更     ESC  終了")),
                   .5, .844, .8, Amber);
             Label(Pad ? TEXT("左  移動    RT  攻撃    A  必殺技    X  ノック    Y  視点")
@@ -1583,8 +1594,8 @@ void AWardHUD::Show()
         }
         const TCHAR *Partners[] = {TEXT("美咲・誠"), TEXT("美咲・蓮"), TEXT("美咲・悠"), TEXT("悠・蓮")};
         Label(Lineup ? FString::Printf(TEXT("仲間   %s"), Partners[Cursor]) : FString(TEXT("")), .5, .873, .83, Amber);
-        Label(Pad ? TEXT("十字キー  選択     A  決定     Y  患者一覧 / 戻る     START  設定")
-                  : TEXT("TAB  患者4人 / 戻る     ← →  選択     ENTER  決定     攻撃キー長押し  連射     P  設定"),
+        Label(Pad ? TEXT("十字キー 選択    A 決定    Y 患者一覧    START 設定    BACK 終了")
+                  : TEXT("TAB 患者一覧    ← → 選択    ENTER 決定    P 設定    ESC 終了"),
               .5, .935, .82);
         if (TitleSettings)
             DrawSettings();
@@ -1772,18 +1783,25 @@ void AWardHUD::Show()
         for (int i = 0; i < 6; i++)
             Label(FString::Printf(TEXT("%s  %d KO"), WardNames[People[i].Portrait], People[i].KOs), i < 3 ? .38 : .62,
                   .459 + .045 * (i % 3), .8, People[i].Side ? StaffColor : PatientColor);
-        Label(Pad ? TEXT("A  再戦      B  役を変更") : TEXT("ENTER 再戦    R 同じ乱数    B 役変更    ESC 終了"), .5,
+        Label(Pad ? TEXT("A 再戦    LB 同じ乱数    B 役変更    BACK 終了") : TEXT("ENTER 再戦    R 同じ乱数    B 役変更    ESC 終了"), .5,
               .647, .97, Amber);
     }
 }
 #include "QA.inl"
 #include "Series.inl"
+#include "Matrix.inl"
 void AWardHUD::DrawHUD()
 {
     Super::DrawHUD();
+    if (!Canvas || !PlayerOwner) return;
     if (!Room)
         Build();
     float Dt = FMath::Min(.05f, GetWorld()->GetDeltaSeconds()), Old = Time;
+    if (FParse::Param(FCommandLine::Get(), TEXT("WardMatrix")))
+    {
+        MatrixStep();
+        return;
+    }
     if (FParse::Param(FCommandLine::Get(), TEXT("WardSeries")))
     {
         SeriesStep();
@@ -1812,7 +1830,7 @@ void AWardHUD::DrawHUD()
         if (++Step == 285)
         {
             FFileHelper::SaveStringToFile(Metrics, *(FPaths::ProjectSavedDir() / TEXT("Bench.csv")));
-            PlayerOwner->ConsoleCommand(TEXT("quit"));
+            FPlatformMisc::RequestExit(false);
         }
     }
     if (Mode != 3 || Test)
@@ -1821,7 +1839,8 @@ void AWardHUD::DrawHUD()
     for (FKey Key :
          {EKeys::Gamepad_DPad_Up, EKeys::Gamepad_DPad_Down, EKeys::Gamepad_DPad_Left, EKeys::Gamepad_DPad_Right,
           EKeys::Gamepad_FaceButton_Bottom, EKeys::Gamepad_FaceButton_Right, EKeys::Gamepad_FaceButton_Left,
-          EKeys::Gamepad_FaceButton_Top, EKeys::Gamepad_Special_Right, EKeys::Gamepad_RightTrigger})
+          EKeys::Gamepad_FaceButton_Top, EKeys::Gamepad_Special_Right, EKeys::Gamepad_RightTrigger,
+          EKeys::Gamepad_LeftShoulder, EKeys::Gamepad_Special_Left})
         if (Press(Key))
             Pad = true;
     for (FKey Key : {EKeys::Tab, EKeys::SpaceBar, EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::P,
@@ -1879,9 +1898,9 @@ void AWardHUD::DrawHUD()
         }
     }
     bool ExitKey = Press(EKeys::Escape);
-    if (ExitKey && Mode != 1)
+    if (!Test && Mode != 1 && (ExitKey || Press(EKeys::Gamepad_Special_Left)))
     {
-        PlayerOwner->ConsoleCommand(TEXT("quit"));
+        UKismetSystemLibrary::QuitGame(this,PlayerOwner,EQuitPreference::Quit,false);
         return;
     }
     if (!Mode)
@@ -1931,7 +1950,7 @@ void AWardHUD::DrawHUD()
             Mode = Mode == 3 ? 1 : 3;
         if (Mode == 3)
             Settings();
-        if (Mode == 2 && Press(EKeys::R))
+        if (Mode == 2 && (Press(EKeys::R) || Press(EKeys::Gamepad_LeftShoulder)))
         {
             ReplaySeed = true;
             BeginRound(Choice);
@@ -2063,6 +2082,6 @@ void AWardHUD::DrawHUD()
             FScreenshotRequest::RequestScreenshot(TEXT("Curtain.png"), true, false);
         }
         if (Time > 44)
-            PlayerOwner->ConsoleCommand(TEXT("quit"));
+            FPlatformMisc::RequestExit(false);
     }
 }
