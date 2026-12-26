@@ -1,6 +1,6 @@
 # WARD 03 / 精神病棟大乱闘
 
-> **UE 5.9 移行候補ブランチ**：既存の UE 5.8 版と分けて検証します。5.9 での Windows コンパイル・描画・実機操作は未確認です。手順と合格条件は [Upgrade59.md](Upgrade59.md) に記載します。
+> **UE 5.9 統合版**　Windows でのコンパイルと実画面の確認は未実施です。掲載画像は統合前の参考画像です。[移行手順](Upgrade59.md) ／ [実画面の検証](GRAPHICS_RESUME.md) ／ [グラフィック200項目](GRAPHICS_TASKS.md)
 
 架空の精神科病棟で、消灯後の枕投げが3対3の大乱闘に。患者チームと看護師・医師チームに分かれる、Windows向けの一人用アクションです。プレイヤー以外の5人はCPUが操作します。
 
@@ -49,7 +49,7 @@
 
 ## 開発用の起動方法
 
-Windows、Unreal Engine 5.9、対応する Visual Studio の C++ ゲーム開発ツールと Windows SDK が必要です（移行候補）。UE の場所が異なる場合は環境変数 WARD_ENGINE にインストール先または Engine フォルダーを指定します。各 cmd は Ward.uproject に指定されたバージョンとの一致を検証します。
+Windows、Unreal Engine 5.9、対応する Visual Studio の C++ ゲーム開発ツールと Windows SDK が必要です。UE の場所が異なる場合は環境変数 WARD_ENGINE にインストール先または Engine フォルダーを指定します。各 cmd は Ward.uproject に指定されたバージョンとの一致を検証します。
 
 1. Build.cmd で WardEditor をビルドします。初回は同じスクリプトが Art フォルダーの PNG を取り込み、Content/Real にテクスチャとマテリアルを作成します。
 2. Play.cmd でゲームを起動します。エディタから開く場合は Ward.uproject を開いて Play を押します。マップやキャラクターはプレイ開始時に C++ で生成されます。
@@ -74,7 +74,7 @@ Python 3.10 の環境に `py -3.10 -m pip install Pillow` で画像検査の依�
 2. 6人分の顔 DNA が揃い、全ファイルの内容が異なることを確認します。保存済みのキャラクターを再読み込みし、ブレンドシェイプの有無と対応する DNA を Dist/Ward03-Rigs.json に記録します。
 3. 首の接合部を検査し、新しい作業ディレクトリに Windows 版を作ります。
 4. ゲームを画面外で起動し、各人物のリグと顔の変位、試合開始から42秒までの指定フレームの出力を検査します。個別リグ版は標準リグが1人でも使われたら停止します。
-5. ZIP の CRC 検査後に Dist/Ward03-UE5.9-MetaHuman.zip と SHA-256 を含む同名の JSON レポートを更新します。処理中は Dist/ReleaseStatus.txt、詳細なログとテスト画面は Saved/Release 内に保存します。外部への公開処理は行いません。
+5. ZIP の CRC 検査後に Dist/Ward03-UE5.9-MetaHuman.zip と SHA-256 を含む同名の JSON レポートを更新します。処理中は Dist/ReleaseStatus59.txt、詳細なログとテスト画面は Saved/Release 内に保存します。外部への公開処理は行いません。
 
 Epic への自動リグ要求を行わずに検証するには、プロジェクト直下で `py -3.10 Tools/Release.py --local` を実行します。標準リグでの動作も許容し、出力名は Ward03-UE5.9-Local.zip になります。検査処理単体のテストは `py -3.10 -B Tools/TestRelease.py` で実行できます。
 
@@ -102,22 +102,16 @@ The data used in this project was obtained from mocap.cs.cmu.edu. The database w
 
 ### エンジン不要の回帰テスト
 
-GitHub Actions の Ward offline checks では Python 3.10 のエンジン検出・配布判定・顔入力テストと、ゲーム本体と共用する C++ の難易度・決着・設定復元ルールを検証します。Windows/UE は不要です。
+GitHub Actions の Ward offline checks は Python 3.10 と C++17 を使います。対戦・移動のテストではUE固有の部品をテスト用の軽量実装で置き換えます。
 
 ```sh
 python -m pip install 'Pillow>=10,<12'
-python -B Tools/TestEnginePath.py
-python -B Tools/TestRelease.py
-python -B Tools/TestFaceTrack.py
-c++ -std=c++17 -Wall -Wextra -Werror -pedantic Tools/TestMatchRules.cpp -o ward-rules-test
-./ward-rules-test
-c++ -std=c++17 -Wall -Wextra -Werror -pedantic Tools/TestSettingsRules.cpp -o ward-settings-test
-./ward-settings-test
+python -B Tools/OfflineGraphicsLoop.py --require-native
 ```
 
 実際の画面、メニュー操作、試合の回帰検証は Windows の UE 5.9 Shipping 版で `-WardTest` を使う配布検査と、物理コントローラーでの確認が別途必要です。
 
-### UE 5.9 Gameplay candidate
+### UE 5.9 の対戦設定
 
 - 次戦のルール：標準 7点/90秒、短期戦 3点/45秒、長期戦 10点/120秒。従来設定の読み込みに対応。
 - 次戦のステージ：病棟 / 談話室（中央広場に左右対称の障害物を配置したプロトタイプ）。
@@ -131,3 +125,11 @@ c++ -std=c++17 -Wall -Wextra -Werror -pedantic Tools/TestSettingsRules.cpp -o wa
 ### Steam出荷候補（UE 5.9 / Windows限定）
 
 `SteamRelease59.cmd` が既存の個別リグを使ってエディター、Shipping、WardTest、合計180試合、1080pの6回測定を実行する。すべて成功した場合のみ、固有フォルダーに候補ZIPと証拠を生成する。実機操作、素材権利、Steam非公開インストールのチェックは別途記録する。Steam向けステージングは `Tools/SteamGate.py` で手動実行し、Steamへの接続・アップロード・公開を行わない。詳細は SteamRelease59.md。
+
+## グラフィックと実機確認
+
+首元は頭と胴体で50点の輪郭を共有し、首を回すときも境界を固定します。遠くの相手は首と肩を残して胴体の三角形を減らします。西棟は背景で、病棟と談話室で対戦できます。
+
+設定は24項目。画質、演出軽減、照明、懐中電灯、映画風、雨を対戦設定と分けて保存します。初回は旧版の NightShift-v1.ini を読み、新しい設定を NightShift-v2.ini に保存します。18項目で旧版を自動判別できない場合は対戦設定を優先します。旧グラフィック版からの初回起動では `-WardLegacyGraphics` で明示できます。
+
+Windowsで `VerifyGraphics59.cmd --watch` を使うと、UE 5.9のビルド、専用350枚と通常プレイ20枚の撮影検査、180試合、性能測定を変更のたびに実行します。途中経過は `Saved/Graphics59/last.json`、成功後の画面一覧は実行先の `GraphicsReview.html` に保存します。設定方法、比較モード、合格条件は [実機確認手順](GRAPHICS_RESUME.md) を参照してください。

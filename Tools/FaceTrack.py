@@ -56,6 +56,7 @@ def track(args, dst):
             fps = min(120, max(1, fps)) if math.isfinite(fps) else 30
             start = time.monotonic()
             old, count, found, previous = -1, 0, 0, None
+            last_sample, repeats = None, 0
             while game is None or game.poll() is None:
                 if stop.exists():break
                 ok, frame = cap.read()
@@ -63,6 +64,7 @@ def track(args, dst):
                     if args.camera or args.once or not found:
                         break
                     previous = None
+                    last_sample, repeats = None, 0
                     cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
                     ok, frame = cap.read()
                     if not ok:
@@ -77,6 +79,15 @@ def track(args, dst):
                     break
                 values = blend_values(result)
                 if values is not None:
+                    # カメラのフリーズ中に同じ表情を保持し続けない。
+                    repeats = repeats + 1 if last_sample == values else 1
+                    last_sample = values
+                    if args.camera and repeats >= 60:
+                        if repeats == 60:
+                            print("顔の入力が60フレーム変化していません。",flush=True)
+                        previous = None
+                        remove_capture_file(dst)
+                        continue
                     if previous:
                         values = [a*.75+b*.25 for a,b in zip(values, previous)]
                     previous = values
@@ -95,6 +106,7 @@ def track(args, dst):
                             game = subprocess.Popen([str(args.game.resolve()), "-WardFace="+str(dst.resolve()),"-WardCaptureActive"])
                 else:
                     previous = None
+                    last_sample, repeats = None, 0
                     remove_capture_file(dst)
                     if not found and time.monotonic()-start > 20:
                         break

@@ -34,6 +34,17 @@ class EngineDiscovery(unittest.TestCase):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps({"InstallationList": entries}), encoding="utf8")
 
+    def test_project_entry_points(self):
+        from EnginePath import PROJECT
+        self.assertEqual(project_version(), '5.9')
+        for script in ('Build', 'Package', 'MakeCast', 'Play'):
+            text = (PROJECT.parent / (script + '.cmd')).read_text()
+            self.assertIn('EnginePath.py', text)
+            self.assertNotIn('UE_5.8', text)
+        text = (PROJECT.parent / 'Migrate59.cmd').read_text()
+        self.assertIn('--rebuild-cast --compare-rhi', text)
+        self.assertNotIn('--cloud', text)
+
     def test_exact_explicit_and_engine_directory(self):
         root = self.root / "Other Disk" / "UE_5.9"
         engine = self.fake_engine(root, 9, 2)

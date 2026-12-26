@@ -28,6 +28,9 @@ MANUAL={
     "steam_install":"Configure Win64 depot, launch Ward.exe, package, redistributables; privately upload and test install/update",
 }
 BASE_EVIDENCE={"Cases.txt","ReplayTrace.txt","Series.csv","Matrix.csv","Groom1080.csv","AssetInventory.csv"}|{f"RigTest{i}.txt" for i in range(6)}|{f"Screenshots/{name}.png" for name in ("Ward1","Ward3","Ward6","Ward15","Ward19","Ward42","Curtain")}|{f"Logs/{name}.log" for name in ("Build","Package","Test","Series","Matrix","Benchmark")}
+BASE_EVIDENCE.update({"Runtime.txt","NeckRim.csv","ExpressionDelta.csv","VisualQA/Saved/VisualSeam.csv"})
+for suite in ("VisualQA","EnvironmentQA","PoseQA","FacilityQA","HandQA"):
+    BASE_EVIDENCE.update({f"{suite}/manifest.json",f"{suite}/Saved/{suite}Complete.txt"})
 OMIT_FILES={"FaceTrack.py","FaceCapture.cmd","steam_appid.txt"}
 SHA=re.compile(r"[0-9a-f]{64}\Z")
 REV=re.compile(r"[0-9a-f]{40}\Z")
@@ -64,7 +67,8 @@ def validate_inventory(path):
         if f"content/real/wardcast{i}_head.uasset" not in known:raise ValueError("Missing individual DNA in inventory")
 
 def validate_candidate(report):
-    from Release import REQUIRED,check_view
+    from Release import REQUIRED,check_view,check_neck_motion
+    from VisualQA import validate,validate_environment,validate_pose,validate_facility,validate_hand
     report=Path(report).resolve()
     data=read_json(report)
     if (data.get("schema")!=2 or data.get("candidateType")!="steam-automated" or
@@ -85,6 +89,23 @@ def validate_candidate(report):
         f=root/safe_relative(name)
         if not SHA.fullmatch(str(value)) or digest(f)!=value:raise ValueError(f"Evidence hash mismatch: {name}")
         if name in ("Logs/Build.log","Logs/Package.log","Logs/Benchmark.log") and f.stat().st_size==0:raise ValueError(f"Empty build or test log: {name}")
+    runtime=(root/"Runtime.txt").read_text(encoding="utf-8-sig").strip()
+    if runtime.lower()!=data["engineVersion"]+" d3d11" or data.get("visualReviewRequired") is not True:
+        raise ValueError("Runtime mismatch or missing visual review flag")
+    check_neck_motion(root,True)
+    # 再検証時も全画面と、ビルドが生成したマニフェストの一致を要求する。
+    for suite,validator in (("VisualQA",validate),("EnvironmentQA",validate_environment),("PoseQA",validate_pose),
+                            ("FacilityQA",validate_facility),("HandQA",validate_hand)):
+        manifest=read_json(root/suite/"manifest.json")
+        actual=validator(root/suite/"Saved")
+        for report in (manifest,actual):
+            for entry in report["screenshots"]:
+                entry["file"]=entry["file"].replace(chr(92),"/")
+        if manifest!=actual:
+            raise ValueError(f"{suite} manifest mismatch")
+        for entry in actual["screenshots"]:
+            if files.get(suite+"/Saved/"+entry["file"])!=entry["sha256"]:
+                raise ValueError(f"Missing screenshot evidence for {suite}")
     cases={}
     for line in (root/"Cases.txt").read_text(encoding="utf-8-sig").splitlines():
         key,value=line.split("=",1)

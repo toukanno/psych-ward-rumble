@@ -1,0 +1,69 @@
+"""Verify the source, QA contracts and task ledger used in the unified 5.9 branch."""
+import json
+from pathlib import Path
+import re
+import tempfile
+import unittest
+
+import OfflineGraphicsLoop
+import Release
+import VisualQA
+import GraphicsReview
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "Source/Ward"
+
+
+class Integration(unittest.TestCase):
+    def test_project_version_and_sources(self):
+        project = json.loads((ROOT/"Ward.uproject").read_text(encoding="utf8"))
+        self.assertEqual(project["EngineAssociation"], "5.9")
+        self.assertTrue({"HairStrands","RigLogic","ProceduralMeshComponent"} <=
+                        {p["Name"] for p in project["Plugins"] if p["Enabled"]})
+        for path in OfflineGraphicsLoop.source_paths(ROOT):
+            source = path.read_text(encoding="utf-8-sig")
+            self.assertNotRegex(source, r'(?m)^(?:<{7} |>{7} |={7}$)', str(path))
+            if path.suffix in {".cpp",".h",".inl"} and SOURCE in path.parents:
+                for header in re.findall(r'^#include "([^"]+\.inl)"',source,re.M):
+                    self.assertTrue((SOURCE/header).is_file(),header)
+
+    def test_ledger_and_evidence_rules(self):
+        states=OfflineGraphicsLoop.ledger(ROOT)
+        self.assertEqual(sum(states.values()),200)
+        text=(ROOT/"GRAPHICS_TASKS.md").read_text(encoding="utf8")
+        for state,count in states.items():
+            self.assertIn(f"{state}={count}",text)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            p=root/"GRAPHICS_TASKS.md"
+            for bad in (text+"\n| 001 | 重複 | BASE | 再掲 |",text.replace("| 001 |","| XXX |",1),
+                        re.sub(r'(?m)^\| 001 .*$',"| 001 | 証拠なし | DONE | 仮 |",text)):
+                p.write_text(bad,encoding="utf8")
+                with self.assertRaises(RuntimeError):OfflineGraphicsLoop.ledger(root)
+
+    def test_wardtest_case_contract(self):
+        src=(SOURCE/"QA.inl").read_text(encoding="utf8")
+        runtime=set(re.findall(r'Check\(TEXT\("([^"]+)"\)',src))
+        runtime.update("UniqueSlotRole"+str(i) for i in range(3))
+        self.assertEqual(runtime,Release.REQUIRED)
+
+    def test_five_render_suites(self):
+        self.assertEqual(len(VisualQA.expected()),180)
+        expected=dict(VisualQA=180,EnvironmentQA=28,PoseQA=90,FacilityQA=16,HandQA=36)
+        self.assertEqual(set(expected),set(GraphicsReview.SUITES))
+        cpp=(SOURCE/"WardMode.cpp").read_text(encoding="utf8")
+        for suite,n in expected.items():
+            self.assertIn(f'TEXT("Ward{suite}")',cpp)
+            file=suite if suite in ("FacilityQA","HandQA") else "VisualQA"
+            source=(SOURCE/f"{file}.inl").read_text(encoding="utf8")
+            self.assertIn(f'TEXT("{suite}Complete.txt")',source)
+            self.assertIn(f'TEXT("{n}\\n")',source)
+
+    def test_review_pair_ignores_exposure_but_keeps_camera(self):
+        row=dict(file="neck.png",view="front",exposure={"mean":90})
+        self.assertTrue(GraphicsReview.same_view(row,dict(row,exposure={"mean":103})))
+        self.assertFalse(GraphicsReview.same_view(row,dict(row,view="rear")))
+
+
+if __name__=="__main__":
+    unittest.main()

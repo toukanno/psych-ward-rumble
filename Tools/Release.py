@@ -10,7 +10,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
+import re
+from contextlib import contextmanager
 import zipfile
 from PIL import Image,ImageStat
 
@@ -22,8 +23,8 @@ import shutil
 from ReleaseEvidence import validate_matrix, validate_series
 from CompareBench import load as load_benchmark
 UE = None
-REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice PracticeToNormal FrozenSimulation DisableActiveCall ReplayPhase KeySettingsRestore Elbows ReplayTrace SweptContact SweptWall LoungeCollision RoundPresets'.split())
-STATUS = DIST / 'ReleaseStatus.txt'
+REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice PracticeToNormal FrozenSimulation DisableActiveCall ReplayPhase KeySettingsRestore Elbows Knees ReplayTrace SweptContact SweptWall LoungeCollision RoundPresets KOBodyWall CameraHide CameraRecover CorrectiveDelta MatchLabel FinalRespawn SafeLane AimStable AimReplace AimShield ExcludePrivate AllyShot ShotDistance SlowClock BedCorners LockerCorners DoorGap WallSlide WindowLimit SeatLimit NeckRim FriendlyPush AimFade PillowRadius ThinWall WallImpact ImpactReset RoundTrips RoomTransfer BehindBed RetargetRoom'.split())
+STATUS = DIST / 'ReleaseStatus59.txt'
 LOGS = ROOT / 'Saved' / 'Release'
 LOGS.mkdir(parents=True, exist_ok=True)
 HEADS = [ROOT / 'Content' / 'Real' / f'WardCast{i}_Head.uasset' for i in range(6)]
@@ -36,14 +37,32 @@ def status(msg):
     temp.replace(STATUS)
 
 
+def phase(label):
+    key=label.split()[0]
+    return {'Build':'エディタのビルド','AutoRig':'Epicの個別リグ作成','CheckCast':'6人の顔と補正形状の確認',
+            'CheckNeck':'首の形状検査','Prepare':'表情の準備','Resample':'表情の再サンプリング',
+            'Package':'Windows配布版のビルド','Test-default':'標準の起動テスト',
+            'Test-d3d11':'DirectX 11の起動テスト','Test-d3d12':'DirectX 12の起動テスト'}.get(key,label)
+
+
+def failure_reason(label, log):
+    if label.startswith('AutoRig'):
+        message=log.read_text(encoding='utf8',errors='replace').lower()
+        if any(code in message for code in ('invalid_grant','token expired','expired token','invalid_token',
+                                            'http 401','status code: 401','errors.com.epicgames.account.invalid_token')):
+            return 'Epicの認証が無効です。再ログイン後に再開してください。'
+        return '個別リグの生成または保存に失敗しました。'
+    return phase(label)+'に失敗しました。'
+
+
 def run(label, cmd, env=None, timeout=3600):
-    status(label)
+    status(phase(label))
     log = LOGS / (label.split()[0] + '.log')
     with log.open('wb') as output:
         result = subprocess.run(cmd, cwd=ROOT, env={**os.environ, **(env or {})},
                                 stdout=output, stderr=subprocess.STDOUT, timeout=timeout)
     if result.returncode:
-        raise RuntimeError(f'{label} failed ({result.returncode}). See {log}')
+        raise RuntimeError(f'{failure_reason(label,log)} 終了コード {result.returncode}。記録先 {log}')
 
 
 def check_heads():
@@ -52,6 +71,12 @@ def check_heads():
         raise RuntimeError('Missing character DNA: ' + ', '.join(missing))
     if len({hashlib.sha256(h.read_bytes()).digest() for h in HEADS}) != 6:
         raise RuntimeError('Duplicate character DNA files')
+    for index,asset in enumerate(HEADS):
+        with asset.open('rb') as f:
+            header=f.read(65536)
+        ids=set(re.findall(rb'WardCast([0-9]+)_Head', header))
+        if ids!={str(index).encode('ascii')}:
+            raise RuntimeError(f'個別DNAの人物番号が不一致です。対象 {asset.name}、期待値 {index}')
 
 
 def check_view(shot):
@@ -71,16 +96,28 @@ def require_fresh(user):
     if (user/'Saved').exists():
         raise RuntimeError('以前の検証データが残っています。新しい出力先が必要です')
 
-def test(build, require_cloud):
+def test(build, require_cloud, rhi=None):
     exe = build / 'Windows' / 'Ward.exe'
     for f in (exe, exe.parent / 'FaceTrack.py', exe.parent / 'FaceCapture.cmd'):
         if not f.is_file():
             raise RuntimeError(f'Missing {f.name}')
-    user = build / 'Test'
+    user = build / ('Test' if not rhi else 'Test-'+rhi)
     require_fresh(user)
-    run('Test Windows build', [exe, '-unattended', '-RenderOffscreen', '-ResX=1280',
-        '-ResY=720', '-windowed', '-WardTest', '-NoSound', f'-UserDir={user}'], timeout=300)
+    run('Test-'+(rhi or 'default')+' Windows build', [exe, '-unattended', '-RenderOffscreen', '-ResX=1280',
+        '-ResY=720', '-windowed', '-WardTest', '-NoSound', f'-UserDir={user}']+(['-'+rhi] if rhi else []), timeout=300)
     saved = user / 'Saved'
+    runtime=(saved/'Runtime.txt').read_text(encoding='utf-8-sig').strip()
+    engine, _, backend = runtime.partition(' ')
+    if not re.fullmatch(r'5\.9\.\d+', engine) or backend.lower()!=(rhi or 'd3d11'):
+        raise RuntimeError(f'Unexpected runtime {runtime}, requested {rhi or "d3d11"}')
+    cases = {}
+    for line in (saved/'Cases.txt').read_text(encoding='utf-8-sig').splitlines():
+        key, _, value = line.partition('=')
+        if not key or key in cases:
+            raise RuntimeError(f'Invalid or duplicate in-game assertions: {key}')
+        cases[key]=value
+    if not REQUIRED.issubset(cases) or any(v!='1' for v in cases.values()):
+        raise RuntimeError(f'In-game assertions failed {cases}')
     reports = []
     for i in range(6):
         data = (saved / f'RigTest{i}.txt').read_text(encoding='utf-8-sig')
@@ -92,22 +129,52 @@ def test(build, require_cloud):
                                     not 0 < float(stats['MorphCm']) < 10))):
             raise RuntimeError(f'Invalid rig {i}: {data}')
         reports.append(stats)
-    for t in ('Ward1', 'Ward3', 'Ward6', 'Ward15', 'Ward19', 'Ward42', 'Curtain'):
+    for t in (*[f'Ward{n}' for n in (1,3,4,6,7,8,9,12,13,14,15,16,19,22,24,25,42)], 'Curtain','Settings','Keys'):
         shot = saved / 'Screenshots' / 'Windows' / f'{t}.png'
         if not shot.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
             raise RuntimeError(f'Bad screenshot {t}')
+        with Image.open(shot) as decoded:
+            decoded.verify()
         if t in ('Ward1','Ward3','Ward6','Ward19','Ward42'):
             check_view(shot)
-    cases=dict(pair.split('=') for pair in (saved/'Cases.txt').read_text(encoding='utf-8-sig').splitlines())
-    if not REQUIRED.issubset(cases) or any(v!='1' for v in cases.values()):
-        raise RuntimeError(f'In-game assertions failed {cases}')
+    check_neck_motion(saved,require_cloud)
     return reports
+
+
+def check_neck_motion(saved,require_cloud):
+    motions=('turn','lookUp','nod','run','throw','cart','hurt')
+    missing={(str(i),m) for i in range(6) for m in motions}
+    with (saved/'NeckRim.csv').open(encoding='utf-8-sig',newline='') as f:
+        for row in csv.DictReader(f):
+            key=(row['Style'],row['Motion'])
+            if (key not in missing or int(row['UniqueRim'])!=50 or not 0<=int(row['Frame'])<=10 or
+                    not 0<=float(row['PeakGapCm'])<.001 or not 0<=float(row['NormalError'])<.001):
+                raise RuntimeError(f'Invalid neck sample {row}')
+            missing.remove(key)
+    if missing:
+        raise RuntimeError(f'Missing neck motions {missing}')
+    if require_cloud:
+        expected={(str(i), name) for i in range(6) for name in ('Smile','Jaw')}
+        with (saved/'ExpressionDelta.csv').open(encoding='utf-8-sig',newline='') as f:
+            for row in csv.DictReader(f):
+                key=(row['Style'],row['Expression'])
+                delta=float(row['PeakDeltaCm'])
+                if key not in expected or int(row['ChangedVertices'])<=0 or not math.isfinite(delta) or delta<=0:
+                    raise RuntimeError(f'Invalid expression delta {row}')
+                expected.remove(key)
+        if expected:
+            raise RuntimeError(f'Missing expression deltas {expected}')
+
 
 def preflight(cloud):
     if shutil.disk_usage(ROOT).free<5*1024**3:
         raise RuntimeError('作業用の空き容量が5 GiB未満です')
-    if cloud and not (UE/'Plugins/MetaHuman/MetaHumanCharacter/Content/Optional').is_dir():
-        raise RuntimeError('Epic Launcherで MetaHuman Creator Core Data を追加してください')
+    if cloud:
+        data=UE/'Plugins/MetaHuman/MetaHumanCharacter/Content/Optional'
+        incomplete=[name for name in ('Body','Grooms','Presets','BodyTextures','TextureSynthesis')
+                    if not any(x.is_file() and x.stat().st_size for x in (data/name).rglob({'Body':'*.dna','TextureSynthesis':'*.ar'}.get(name,'*.uasset')))]
+        if incomplete:
+            raise RuntimeError('Epic Launcherで MetaHuman Creator Core Data を確認してください。不足分 '+', '.join(incomplete))
 
 def hash_file(path):
     digest=hashlib.sha256()
@@ -165,17 +232,39 @@ def asset_inventory(path):
         for item in sorted(candidates):
             writer.writerow([item.relative_to(ROOT).as_posix(),item.stat().st_size,hash_file(item)])
 
-def release(args):
+def capture_graphics(stage):
+    """Run all graphics gates against this package, with a fresh directory per suite."""
+    from VisualQA import capture, capture_environment, capture_pose, capture_facility, capture_hand
+    evidence = {}
+    for suite, capture_fn in (("VisualQA",capture),("EnvironmentQA",capture_environment),("PoseQA",capture_pose),
+                              ("FacilityQA",capture_facility),("HandQA",capture_hand)):
+        status(f"Rendering {suite}")
+        folder = stage / suite
+        manifest = capture_fn(stage / "Windows/Ward.exe", folder)
+        evidence[f"{suite}/manifest.json"] = folder / "manifest.json"
+        evidence[f"{suite}/Saved/{suite}Complete.txt"] = folder / "Saved" / (suite + "Complete.txt")
+        for entry in manifest["screenshots"]:
+            # 画面ファイルとマニフェストを同じ階層のまま検証用に保管する。
+            shot = folder / "Saved" / entry["file"]
+            evidence[shot.relative_to(stage).as_posix()] = shot
+    evidence["VisualQA/Saved/VisualSeam.csv"] = stage / "VisualQA/Saved/VisualSeam.csv"
+    return evidence
+
+
+def release(args, *, on_stage=None):
     global UE
-    status('事前確認')
+    status('UE 5.9 の事前確認')
     steam=getattr(args,"steam",False)
     if steam and sys.platform!="win32":
         raise RuntimeError("Steam候補は実際の Windows + UE 5.9 環境でのみ生成できます")
     revision=source_revision() if steam else None
     UE = find_engine()
     engine_version = read_engine_version(UE)
+    status("UE " + ".".join(map(str, engine_version)))
     preflight(args.cloud and not all(h.is_file() for h in HEADS))
-    strict = args.cloud or args.verify_cloud or steam
+    strict = args.cloud or args.verify_cloud or args.rebuild_cast or steam
+    if args.rebuild_cast:
+        check_heads()
     if steam:
         if engine_version[:2]!=(5,9):raise RuntimeError("Steam候補には UE 5.9 が必要です")
         check_heads()
@@ -201,22 +290,37 @@ def release(args):
     run('CheckNeck geometry', [sys.executable, ROOT / 'Tools/CheckNeck.py'])
     name = archive_name(engine_version, strict)
     stage = Path(tempfile.mkdtemp(prefix=name+'-', dir=LOGS))
+    if on_stage is not None:
+        on_stage(stage)
     run('Package Shipping', ['cmd.exe','/d','/c','Package.cmd'], {'WARD_ARCHIVE': str(stage), 'WARD_ENGINE': str(UE)})
     if steam:
         check_windows_payload(stage/"Windows")
-        reports=test(stage,strict)
+    reports = test(stage,strict)
+    graphics = capture_graphics(stage)
+    if args.compare_rhi:
+        for api in ('d3d11','d3d12'):
+            test(stage,strict,api)
+            target=stage/('Test-'+api)/'Saved'
+            for key in ('Ward1','Ward3','Ward6','Ward14','Ward42','Curtain'):
+                screenshot=target/'Screenshots/Windows'/(key+'.png')
+                shutil.copyfile(screenshot, DIST/f'UE59-{api}-{key}.png')
+                graphics[f'RHI/{api}/{key}.png']=screenshot
+            graphics[f'RHI/{api}/Runtime.txt']=target/'Runtime.txt'
+    if steam:
         evidence,summary=release_suite(stage)
+        evidence.update(graphics)
         if source_revision()!=revision:raise RuntimeError("ビルド中にソースのコミットが変更されました")
         inventory=stage/"AssetInventory.csv"
         asset_inventory(inventory);evidence[inventory.name]=inventory
         for item in sorted((stage/"Test/Saved").glob("RigTest*.txt")):
             evidence[item.name]=item
-        evidence["Cases.txt"]=stage/"Test/Saved/Cases.txt"
+        for name_of_check in ("Runtime.txt","NeckRim.csv","ExpressionDelta.csv","Cases.txt"):
+            evidence[name_of_check]=stage/"Test/Saved"/name_of_check
         evidence["ReplayTrace.txt"]=stage/"Test/Saved/ReplayTrace.txt"
         for item in sorted((stage/"Test/Saved/Screenshots/Windows").glob("*.png")):
             evidence["Screenshots/"+item.name]=item
         for log in ("Build","CheckCast","Prepare","Resample","CheckNeck","Package","Test","Series","Matrix","Benchmark"):
-            evidence["Logs/"+log+".log"]=LOGS/(log+".log")
+            evidence["Logs/"+log+".log"]=LOGS/(("Test-default" if log=="Test" else log)+".log")
         destination=DIST/"SteamCandidates"/stage.name
         partial=destination.with_name(destination.name+".partial")
         partial.mkdir(parents=True,exist_ok=False)
@@ -228,7 +332,8 @@ def release(args):
         partial.rename(destination)
         status(f"Automated Steam candidate: {destination.name}; manual/rights/Steam review pending")
     else:
-        verify_and_archive(stage, name, strict, engine_version)
+        verify_and_archive(stage, name, strict, engine_version, reports=reports)
+    return stage
 
 
 def archive_name(version, strict):
@@ -256,6 +361,21 @@ def verify_and_archive(stage, name, strict, engine_version, *, destination=None,
         "cases":(stage/"Test/Saved/Cases.txt").read_text(encoding="utf-8-sig").splitlines(),
         "cloudRequired":strict,"engineVersion":".".join(map(str,engine_version)),
         "finished":datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    metadata["visualReviewRequired"]=True
+    metadata["renderTests"]={
+        folder.name:(folder/"Saved/Runtime.txt").read_text(encoding="utf-8-sig").strip()
+        for folder in stage.glob("Test*") if (folder/"Saved/Runtime.txt").is_file()}
+    try:
+        def git(*args):
+            return subprocess.check_output(["git",*args], cwd=ROOT, stderr=subprocess.DEVNULL, text=True).strip()
+        metadata["source"]={"commit":git("rev-parse","HEAD"),
+                            "modified":bool(git("status","--porcelain","--untracked-files=no"))}
+    except (OSError,subprocess.CalledProcessError):
+        metadata["source"]={}
+    for suite,key in (("VisualQA","visualQA"),("EnvironmentQA","environmentQA"),("PoseQA","poseQA"),("FacilityQA","facilityQA"),
+                      ("HandQA","handQA")):
+        metadata[key] = ("Evidence/"+suite+"/manifest.json" if evidence is not None
+                         else str(stage/suite/"manifest.json"))
     if evidence is not None:
         hashes={}
         for relative,source in evidence.items():
@@ -270,6 +390,29 @@ def verify_and_archive(stage, name, strict, engine_version, *, destination=None,
     status(f'{"Archive built; final evidence check pending" if evidence is not None else "Passed"}: {name}.zip (6 rigs, game test, ZIP CRC). Build: {stage.name}')
 
 
+@contextmanager
+def build_lock(path):
+    # 例外で中断した場合も同じバイト範囲を必ず解放する。
+    with path.open('a+b') as lock:
+        if sys.platform == 'win32':
+            import msvcrt
+            def change_lock(acquire):
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK if acquire else msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            def change_lock(acquire):
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB if acquire else fcntl.LOCK_UN)
+        try:
+            change_lock(True)
+        except OSError as error:
+            raise RuntimeError('すでにビルドが実行中です。二重起動を中止しました。') from error
+        try:
+            yield
+        finally:
+            change_lock(False)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -278,20 +421,12 @@ if __name__ == '__main__':
     mode.add_argument('--local', action='store_true')
     mode.add_argument('--test-local', action='store_true')
     mode.add_argument('--steam', action='store_true', help='local strict UE 5.9 candidate with full automated suite; never uploads')
+    mode.add_argument('--rebuild-cast', action='store_true', help='rebuild using the six existing local DNA profiles')
+    parser.add_argument('--compare-rhi',action='store_true',help='add D3D11 and D3D12 runtime checks')
     args = parser.parse_args()
     if sys.platform!="win32":
         parser.exit(1,"Windows + matching Unreal Engine is required for an actual build.\n")
-    import msvcrt
-    with (LOGS / 'build.lock').open('a+b') as lock:
-        limit = time.monotonic() + 1800
-        while True:
-            try:
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                break
-            except OSError:
-                if time.monotonic() > limit:
-                    raise RuntimeError('Release already running')
-                time.sleep(5)
+    with build_lock(LOGS / 'build.lock'):
         try:
             release(args)
         except Exception as error:

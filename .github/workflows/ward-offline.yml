@@ -18,21 +18,5 @@ jobs:
         with:
           python-version: '3.10'
       - run: python -m pip install 'Pillow>=10,<12'
-      - run: python -B Tools/TestEnginePath.py
-      - run: python -B Tools/TestRelease.py
-      - run: python -B Tools/TestFaceTrack.py
-      - name: Test shared match rules
-        run: |
-          c++ -std=c++17 -Wall -Wextra -Werror -pedantic Tools/TestMatchRules.cpp -o /tmp/ward-rules-test
-          /tmp/ward-rules-test
-      - name: Test settings migration
-        run: |
-          c++ -std=c++17 -Wall -Wextra -Werror -pedantic Tools/TestSettingsRules.cpp -o /tmp/ward-settings-test
-          /tmp/ward-settings-test
-      - name: Test swept combat and arena rules
-        run: |
-          c++ -std=c++17 -Wall -Wextra -Werror -pedantic Tools/TestCombatRules.cpp -o /tmp/ward-combat-test
-          /tmp/ward-combat-test
-      - run: python -B Tools/TestCompareBench.py
-      - run: python -B Tools/TestReleaseEvidence.py
-      - run: python -B Tools/TestSteamGate.py
+      - name: Run offline graphics, release and C++17 checks
+        run: python -B Tools/OfflineGraphicsLoop.py --require-native

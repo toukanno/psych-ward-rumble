@@ -2,7 +2,9 @@
 import csv,json,tempfile,unittest
 from pathlib import Path
 from zipfile import ZipFile
-from PIL import Image
+from PIL import Image,ImageDraw
+from unittest.mock import patch
+import VisualQA
 from Release import REQUIRED
 from ReleaseEvidence import validate_matrix
 from TestReleaseEvidence import matrix,series
@@ -15,6 +17,15 @@ class Gate(unittest.TestCase):
         self.root=Path(temp.name);self.report=self.root/"report.json";self.archive=self.root/"game.zip"
         evidence=self.root/"Evidence";evidence.mkdir()
         (evidence/"Cases.txt").write_text("".join(f"{key}=1\n" for key in sorted(REQUIRED)))
+        (evidence/"Runtime.txt").write_text("5.9.1 D3D11")
+        (evidence/"NeckRim.csv").write_text("Style,Motion,UniqueRim,PeakGapCm,Frame,NormalError\n"+
+            "".join(f"{i},{m},50,0,3,0\n" for i in range(6) for m in ("turn","lookUp","nod","run","throw","cart","hurt")))
+        (evidence/"ExpressionDelta.csv").write_text("Style,Expression,ChangedVertices,PeakDeltaCm\n"+
+            "".join(f"{i},{m},123,.1\n" for i in range(6) for m in ("Smile","Jaw")))
+        size=patch.object(VisualQA,"SIZE",(24,16))
+        size.start()
+        self.addCleanup(size.stop)
+        self.visual_fixture(evidence)
         self.rigs=[]
         for i in range(6):
             text=f"Style={i} Individual=1 Mapped=100 Controls=21 Shapes=15 MorphCm=.1 PeakCm=.4"
@@ -32,7 +43,9 @@ class Gate(unittest.TestCase):
         for name in BASE_EVIDENCE:
             if name.endswith(".png"):
                 file=evidence/name;file.parent.mkdir(exist_ok=True)
-                Image.effect_noise((400,240),40).convert("RGB").save(file)
+                if not (evidence/"fixture.png").exists():
+                    Image.effect_noise((400,240),40).convert("RGB").save(evidence/"fixture.png")
+                file.write_bytes((evidence/"fixture.png").read_bytes())
             if name.startswith("Logs/"):
                 file=evidence/name;file.parent.mkdir(exist_ok=True);file.write_text("synthetic fixture only")
         self.payload={"Windows/Ward.exe":b"MZ fixture","Windows/Ward/Binaries/Win64/Ward-Win64-Shipping.exe":b"MZ fixture",
@@ -43,8 +56,32 @@ class Gate(unittest.TestCase):
         self.data={"schema":2,"candidateType":"steam-automated","cloudRequired":True,"engineVersion":"5.9.1",
             "sourceCommit":"a"*40,"archive":"game.zip","sha256":digest(self.archive),"rigs":self.rigs,
             "seriesRuns":90,"matrixRuns":90,"matrixSummary":validate_matrix(evidence/"Matrix.csv"),
-            "evidence":{name:digest(evidence/name) for name in BASE_EVIDENCE}}
+            "visualReviewRequired":True,
+            "evidence":{f.relative_to(evidence).as_posix():digest(f) for f in evidence.rglob("*")
+                        if f.is_file() and f.name!="fixture.png"}}
         self.save()
+    def visual_fixture(self,evidence):
+        from VisualQA import ENV_VARIANTS,ENV_VIEWS,POSE_ACTIONS,FACILITY_SCENES,HAND_POSES
+        names=[n for p,j,v,n in VisualQA.expected()]
+        environments=[f"Env_M{i}_V{j}.png" for i in range(len(ENV_VARIANTS)) for j in range(len(ENV_VIEWS))]
+        poses=[f"Pose_P{p}_A{a}_T{t}.png" for p in range(6) for a in range(len(POSE_ACTIONS)) for t in range(3)]
+        facilities=[f"Facility_M{i}_V{j}.png" for i in range(len(FACILITY_SCENES)) for j in range(2)]
+        hands=[f"Hand_P{p}_M{m}_V{v}.png" for p in range(6) for m in range(len(HAND_POSES)) for v in range(2)]
+        for suite,checks,validator in (("VisualQA",names,VisualQA.validate),
+                ("EnvironmentQA",environments,VisualQA.validate_environment),("PoseQA",poses,VisualQA.validate_pose),
+                ("FacilityQA",facilities,VisualQA.validate_facility),("HandQA",hands,VisualQA.validate_hand)):
+            saved=evidence/suite/"Saved"
+            shots=saved/"Screenshots/Windows"
+            shots.mkdir(parents=True)
+            (saved/f"{suite}Complete.txt").write_text(str(len(checks)))
+            if suite=="VisualQA":
+                (saved/"VisualSeam.csv").write_text("Portrait,Uniform,View,MaxGapCm,MinNormalDot,Samples,Valid\n"+
+                    "".join(f"{p},{j},{v},0,1,50,1\n" for p,j,v,n in VisualQA.expected()))
+            for i,name in enumerate(checks):
+                img=Image.new("RGB",VisualQA.SIZE,"black")
+                ImageDraw.Draw(img).rectangle((3,3,20,12),fill=(255,i,80))
+                img.save(shots/name)
+            (saved.parent/"manifest.json").write_text(json.dumps(validator(saved)))
     def writezip(self):
         with ZipFile(self.archive,"w") as z:
             for name,contents in self.payload.items():z.writestr(name,contents)
@@ -89,6 +126,27 @@ class Gate(unittest.TestCase):
         path.write_text(json.dumps(form));validate_manual(self.data,path)
         form["archiveSHA256"]="0"*64;path.write_text(json.dumps(form))
         with self.assertRaises(ValueError):validate_manual(self.data,path)
+    def test_unlisted_visual_evidence(self):
+        del self.data["evidence"]["PoseQA/Saved/Screenshots/Windows/Pose_P0_A0_T0.png"]
+        self.save()
+        with self.assertRaisesRegex(ValueError,"Missing screenshot evidence"):validate_candidate(self.report)
+    def test_missing_facility_evidence(self):
+        del self.data["evidence"]["FacilityQA/manifest.json"]
+        self.save()
+        with self.assertRaisesRegex(ValueError,"Required evidence missing"):validate_candidate(self.report)
+    def test_missing_hand_evidence(self):
+        del self.data["evidence"]["HandQA/manifest.json"]
+        self.save()
+        with self.assertRaisesRegex(ValueError,"Required evidence missing"):validate_candidate(self.report)
+    def test_forged_visual_manifest(self):
+        key="EnvironmentQA/manifest.json"
+        file=self.root/"Evidence"/key
+        manifest=read_json(file)
+        manifest["count"]=0
+        file.write_text(json.dumps(manifest))
+        self.data["evidence"][key]=digest(file)
+        self.save()
+        with self.assertRaisesRegex(ValueError,"manifest mismatch"):validate_candidate(self.report)
     def test_missing_rig(self):
         del self.data["evidence"]["RigTest5.txt"];self.save()
         with self.assertRaises(ValueError):validate_candidate(self.report)

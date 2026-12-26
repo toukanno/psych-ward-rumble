@@ -2,7 +2,14 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/HUD.h"
+#include "WardSecondary.h"
+#include "WardExpression.h"
 #include "WardMode.generated.h"
+
+class UPointLightComponent;
+class USpotLightComponent;
+class AExponentialHeightFog;
+class UInstancedStaticMeshComponent;
 
 UCLASS()
 class AWardMode : public AGameModeBase
@@ -28,7 +35,13 @@ struct FContender
     class UProceduralMeshComponent *Skin = nullptr;
     TArray<FVector> Neutral, Normal, BindPose;
     TArray<int32> BindIndices;
-    double FaceScale = 1;
+    TArray<float> NeckAnchor;
+    TArray<int> FaceRimSlots;
+    TArray<int32> RimVertices;
+    TArray<UProceduralMeshComponent*> TorsoRimMeshes;
+    TArray<uint32> TorsoNearIndices, TorsoFarIndices;
+    bool ReducedTorso = false;
+    double FaceScale = 1, BodyScale = .145;
     TArray<FVector2D> FaceUV, CollarUV, Pores;
     TArray<FLinearColor> Complexion;
     TArray<int> EyeIndices;
@@ -41,12 +54,20 @@ struct FContender
         class UProceduralMeshComponent *Mesh = nullptr;
         TArray<FVector> Rest, Normal, Current, Directions;
         TArray<FVector2D> UV;
+        TArray<FLinearColor> Tint;
         TArray<float> Weights;
         FVector Pivot;
         int Side = 0;
+        FQuat LastBend = FQuat::Identity;
+        bool HasBend = false;
+        double LastCloth = 0.;
     };
-    TArray<FArmSurface> Sleeves;
-    void SkinArms();
+    TArray<FArmSurface> Sleeves, TrouserLegs;
+    void SkinArms(double Cloth = 0.);
+    USceneComponent *GroomRoot = nullptr;
+    WardSecondary::Spring Secondary;
+    WardExpression::Breathing Breath;
+    WardExpression::Focus Attention;
     float SpawnAge = 100;
     bool SpecialHit = false;
     float Windup = 0;
@@ -54,6 +75,9 @@ struct FContender
     int Target = -1, KOs = 0, Knocks = 0;
     bool Fitted = false, Charging = false;
     float LastFace = -1, Blend = 0;
+    int FaceDetailBand = 0;
+    bool SkinPreviewReady = false, StudyReady = false;
+    int StudyMouth = 0, StudyBrow = 0;
     int Portrait = 0;
     float Impact = 0;
     float HP = 100, Wait = 0, Fire = 0, Power = 0, Safe = 0, Dash = 0, Walk = 0;
@@ -68,6 +92,7 @@ struct FPropShot
     float Age;
     int Caster = -1;
     bool Landed = false, Connected = false;
+    double Distance = 0;
 };
 
 UCLASS()
@@ -92,15 +117,18 @@ class AWardHUD : public AHUD
     void EndCall(int Side);
     bool Private(int I) const;
     void RefreshCast();
-    void AnimateFace(int I);
+    void AnimateFace(int I, const FRotator* Probe = nullptr);
     int Choice = 0, Mode = 0, Points[2]{};
-    float Time = 0, RoundTime = 0, Left = 90, Shake = 0;
+    double Left = 90;
+    float Time = 0, RoundTime = 0, Shake = 0;
+    FVector LastWallImpact=FVector::ZeroVector;
+    float WallFlash=0;
     bool HasCallShot = false, Test = false, ShoulderView = false;
     float LookYaw = 0, ArmLength = 1.f;
     float Flash = 0;
     FString Callout;
     float HitClock = 0, LastAngle = 0;
-    int Cursor = 0, Options[18]{};
+    int Cursor = 0, Options[24]{};
     int RoundTarget = 7, RoundDuration = 90, RoundArena = 0;
     bool RoundSaved = false, PreferencesSaved = true;
     AActor *Lounge = nullptr;
@@ -110,6 +138,9 @@ class AWardHUD : public AHUD
     bool Sight(FVector A, FVector B, double Width = 14) const;
     bool InReach(FVector P, int RoomId) const;
     FVector Constrain(FVector Start, FVector End) const;
+    FVector SeparateFighter(FVector Start, FVector Push, bool Ally) const;
+    double KnockScale(FVector P, float Wait, const FQuat& Attitude) const;
+    FVector BehindPlayer(FVector P, FRotator Direction, double Side, float Dt, float& Length) const;
     FVector SafeSpawn(int I) const;
     float CamPitch = 0, ManualHold = 0;
     bool Choosing = false, EditKeys = false, TitleSettings = false;
@@ -142,8 +173,32 @@ class AWardHUD : public AHUD
     UStaticMeshComponent *Part(AActor *A, FVector P, FVector Size, int Color, int Shape = 0, float Glow = 0,
                                USceneComponent *Parent = nullptr, FRotator Rot = FRotator::ZeroRotator);
     void Build();
-    void Make(int I, int Job);
+    void Make(int I, int Job, int PortraitOverride = -1);
+    void DrawVisualQA();
+    void DrawEnvironmentQA();
+    void DrawPoseQA();
+    void DrawFacilityQA();
+    void DrawHandQA();
+    void ApplyDetailQuality();
+    TArray<TWeakObjectPtr<UStaticMeshComponent>> DistantDecor;
+    void ApplyLighting();
+    void UpdateAtmosphere();
+    USpotLightComponent *Torch = nullptr;
+    AExponentialHeightFog *AtmosphericFog = nullptr;
+    UInstancedStaticMeshComponent *RainMesh = nullptr, *DustMesh = nullptr;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> WindowSheen;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> WestSky;
+    struct FWardDrop { FVector Base; FRotator Rotation; float Phase, Speed; };
+    TArray<FWardDrop> RainDrops;
+    TArray<FVector> DustOrigins;
+    float LastAtmosphereUpdate = -1.f;
+    struct FWardLight { UPointLightComponent *Component; FLinearColor Color; float Intensity; };
+    TArray<FWardLight> WardLights;
+    TArray<USpotLightComponent*> DayRays;
+    int LastDrawnMode = -1;
+    float TransitionFade = 0.f;
     void BeginRound(int K);
+    void AdvanceMatch(float Elapsed);
     void Play(float Dt);
     void Damage(int I, int J, float D, FVector Dir);
     void Show();
