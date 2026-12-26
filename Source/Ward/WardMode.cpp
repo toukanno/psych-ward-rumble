@@ -135,22 +135,13 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
             double Depth = Width, Shift = 0, ModelRow = Y;
             if (!Section)
             {
-                if (Y < 197)
+                Depth = FMath::Min(87., Width * .76);
+                if (!Lo && Y < 225.)
                 {
-                    Depth = FMath::Min(88., Width * 1.36);
-                    double Jaw = FMath::Clamp((Y - 105.) / 53., 0., 1.);
-                    double Chin = FMath::Clamp((183. - Y) / 13., 0., 1.);
-                    Shift = 6 + Jaw * 17;
-                    if (Y > 100)
-                        Depth = FMath::Lerp(44., 86. - Jaw * 19., Chin);
-                    if (Y > 183)
-                    {
-                        Shift = FMath::Lerp(23., 0., (Y - 183.) / 14.);
-                        Depth = 44.;
-                    }
+                    const auto Profile = WardBody::FallbackHead(Y, Width, Job);
+                    Depth = Profile.HalfDepth;
+                    Shift = Profile.Offset;
                 }
-                else
-                    Depth = FMath::Min(87., Width * .76);
             }
             else if (Section >= 3)
             {
@@ -163,9 +154,10 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
             }
             else
                 Depth = WardBody::WristDepth(Y, Width);
-            if (!Section && Lo > 0 && Y < 217)
+            if (!Section && Lo > 0 && Y < 236)
             {
-                double T = FMath::SmoothStep(200., 217., Y);
+                // 接合部50点から鎖骨の高さまで徐々に原画の肩幅・奥行きに戻す。
+                double T = FMath::SmoothStep(200., 236., Y);
                 Middle *= T;
                 Width = FMath::Lerp(Portrait == 3 ? 32. : 28., Width, T);
                 Depth = FMath::Lerp(30., Depth, T);
@@ -185,21 +177,29 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                 if (!Section && Lo > 0) X += WardBody::CollarRelief(Y,C,S);
                 if (!Section && Y < 187 && Lo == 0 && C > 0)
                 {
-                    double Nose = FMath::Exp(-FMath::Square((Y - 125) / 19.) - FMath::Square(S / .145));
+                    double Nose = FMath::Exp(-FMath::Square((Y - 125) / 17.) - FMath::Square(S / .16));
                     double Brow = FMath::Exp(-FMath::Square((Y - 87) / 13.));
-                    X += 14 * Nose + 3 * Brow;
+                    const double Lip = FMath::Exp(-FMath::Square(S / .26)) *
+                        (FMath::Exp(-FMath::Square((Y - 145.) / 3.5)) + FMath::Exp(-FMath::Square((Y - 152.) / 4.)));
+                    // 両端で前後の半面が一致するよう、眉の起伏は正面に限定。
+                    X += 14 * Nose + 3 * Brow * C * C + 2.4 * Lip;
                 }
 
                 V Position = V(X, Middle + Width * S, WardBody::BaseRow - ModelRow) * Scale;
                 Surface.Vertices.Add(Position - Pivot);
                 if (!Section)
                 {
-                    Surface.Tint.Add(WardCollarTint(Portrait, Y, S));
+                    auto Tint = WardCollarTint(Portrait, Y, S);
+                    if (!Lo && Y < 200.)
+                        Tint = FMath::Lerp(FLinearColor::White, Tint, float(FMath::SmoothStep(170., 200., Y)));
+                    Surface.Tint.Add(Tint);
                 }
                 double Up = !Section && Y < 78 ? (78 - Y) / 47. : 0.;
                 Surface.Normals.Add(V(C, S * Depth / FMath::Max(1., Width), Up).GetSafeNormal());
                 double Edge = FMath::Min(6., (H - L) * .32);
-                Surface.UV.Add({((H + L) * .5 + (Back ? S : -S) * ((H - L) * .5 - Edge)) / 1254., (Y + .5) / 1254.});
+                const double Sample = !Section && !Lo ? WardBody::HeadSample(Y, S, C) : S;
+                Surface.UV.Add({((H + L) * .5 + (Back ? Sample : -Sample) * ((H - L) * .5 - Edge)) / 1254.,
+                                (Y + .5) / 1254.});
             }
             Surface.Row(Cols + 1);
         }
@@ -426,7 +426,9 @@ void AWardHUD::UpdateAtmosphere()
 }
 void AWardHUD::Build()
 {
-    Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/M_Ward.M_Ward"));
+    Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Real/M_WardInstancedV1.M_WardInstancedV1"), nullptr, LOAD_NoWarn);
+    if (!Base)
+        Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/M_Ward.M_Ward"));
     Room = Root();
     Cam = GetWorld()->SpawnActor<ACameraActor>();
     PlayerOwner->bAutoManageActiveCameraTarget = false;
@@ -454,7 +456,9 @@ void AWardHUD::Build()
     auto GlassMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Real/M_WardGlassV1.M_WardGlassV1"));
     if (GlassMaterial)
         WindowSheen = UMaterialInstanceDynamic::Create(GlassMaterial, this);
-    auto DropMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Real/M_WardDropletV1.M_WardDropletV1"));
+    auto DropMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Real/M_WardDropletV2.M_WardDropletV2"), nullptr, LOAD_NoWarn);
+    if (!DropMaterial)
+        DropMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Real/M_WardDropletV1.M_WardDropletV1"));
     if (DropMaterial)
     {
         RainMesh = NewObject<UInstancedStaticMeshComponent>(Room);
@@ -875,6 +879,11 @@ bool FitFace(FContender &F, double Scale)
     double Width = ID == 3 ? 1.11 : ID == 4 ? 1.02 : (ID == 1 || ID == 5) ? .96 : 1.02;
     double Height = ID == 3 ? .98 : ID == 4 ? 1.065 : 1.;
     TArray<int32> Indices;
+    // 各顔写真の頬の左右から採った中間色。頂点色として照明と肌の法線を適用する。
+    static const FColor Cheeks[] = {
+        FColor(211, 163, 135), FColor(220, 172, 156), FColor(196, 147, 118),
+        FColor(185, 125, 94), FColor(188, 147, 130), FColor(229, 180, 165)};
+    const FLinearColor Cheek = FLinearColor::FromSRGBColor(Cheeks[ID]);
     F.EyeAxes = V(1., Width*.97, Height)*(Scale/.145);
     for (int EyeSide : {0,1})
         F.EyeCenters[EyeSide]=WardOrbits::Position(WardOrbits::Origin<V>(EyeSide ? 1. : -1.),F.EyeAxes);
@@ -928,6 +937,7 @@ bool FitFace(FContender &F, double Scale)
                 F.CollarUV.Add({0, 0});
                 F.Pores.Add({0, 0});
                 F.Complexion.Add(FLinearColor::White);
+                F.FaceMasks.Add(FVector2D(0., 0.));
                 F.NeckAnchor.Add(0.f);
                 F.FaceRimSlots.Add(-1);
                 int J = F.EyeIndices.Add(Index);
@@ -997,10 +1007,15 @@ bool FitFace(FContender &F, double Scale)
             const double Ear=Locked ? 0. : FMath::SmoothStep(6.35,7.35,FMath::Abs(Side))*
                 FMath::SmoothStep(153.,155.3,Z)*(1.-FMath::SmoothStep(160.5,162.4,Z))*
                 (1.-FMath::SmoothStep(3.7,5.6,Q.Y))*FMath::SmoothStep(-2.,-.2,Q.Y);
-            const float Gain=ID==2 ? .83f : .66f;
-            CollarTint=FMath::Lerp(CollarTint,FLinearColor(Gain,Gain*.95f,Gain*.96f),float(Patch));
-            CollarTint=FMath::Lerp(CollarTint,FLinearColor(.78f,.61f,.59f),float(Ear));
-            CollarTint.A = FMath::Max3(Mix,Patch,Ear);
+            // 襟のUVは頭と胴の接合だけに使う。耳は頬よりわずかに赤くする。
+            const double SkinWeight = FMath::Max(Patch, Ear) * (1. - Mix);
+            if (SkinWeight > 0.)
+            {
+                const auto SideColor = Cheek * FLinearColor(1.f, 1.f - .14f * float(Ear), 1.f - .10f * float(Ear));
+                CollarTint = FMath::Lerp(CollarTint, SideColor, float(1. - Mix));
+            }
+            CollarTint.A = float(Mix);
+            F.FaceMasks.Add(FVector2D(0., SkinWeight));
             if (Study && !Locked && !Back && Mix == 0.)
             {
                 const double BrowMask = WardFaceStudy::Brow(ID,Side,Q.Y,Z);
@@ -1091,19 +1106,22 @@ bool FitFace(FContender &F, double Scale)
             F.Normal[K] = FMath::Lerp(F.Normal[K], N, Weight * (1. - F.NeckAnchor[K])).GetSafeNormal();
         }
     }
-    F.ToothMask.Init(FVector2D(0.,0.),F.Neutral.Num());
-    F.Skin->CreateMeshSection_LinearColor(0, F.Neutral, Indices, F.Normal, F.FaceUV, F.CollarUV, F.Pores, F.ToothMask,
+    F.Skin->CreateMeshSection_LinearColor(0, F.Neutral, Indices, F.Normal, F.FaceUV, F.CollarUV, F.Pores, F.FaceMasks,
                                           F.Complexion, TArray<FProcMeshTangent>(), false);
     // The portrait defines the face; the actual job defines the torso scan.
     auto SeamMaterial = LoadObject<UMaterialInterface>(
-        nullptr, *FString::Printf(TEXT("/Game/Real/M_WardFaceSeamV2_%d.M_WardFaceSeamV2_%d"), ID, ID));
+        nullptr, *FString::Printf(TEXT("/Game/Real/M_WardFaceSeamV3_%d.M_WardFaceSeamV3_%d"), ID, ID));
     const bool SkinPreview=FParse::Param(FCommandLine::Get(),TEXT("WardVisualQA")) &&
                            FParse::Param(FCommandLine::Get(),TEXT("WardSkinSSSPreview"));
     if(SkinPreview)
         SeamMaterial=LoadObject<UMaterialInterface>(nullptr,*FString::Printf(
-            TEXT("/Game/Real/M_WardFaceSSSPreviewV2_%d.M_WardFaceSSSPreviewV2_%d"),ID,ID));
+            TEXT("/Game/Real/M_WardFaceSSSPreviewV3_%d.M_WardFaceSSSPreviewV3_%d"),ID,ID));
     auto CollarScan = LoadObject<UTexture2D>(
         nullptr, *FString::Printf(TEXT("/Game/Real/Scan%d.Scan%d"), F.Job, F.Job));
+    const bool CurrentFace = SeamMaterial != nullptr;
+    if (!CurrentFace && !SkinPreview)
+        SeamMaterial = LoadObject<UMaterialInterface>(
+            nullptr, *FString::Printf(TEXT("/Game/Real/M_WardFaceSeamV2_%d.M_WardFaceSeamV2_%d"), ID, ID));
     if (SeamMaterial && CollarScan)
     {
         auto FaceMaterial = UMaterialInstanceDynamic::Create(SeamMaterial, F.Skin);
@@ -1128,10 +1146,12 @@ bool FitFace(FContender &F, double Scale)
     }
     F.Skin->CreateMeshSection_LinearColor(1, Globes, EyeTris, InitialNormals, F.IrisUV, F.WhiteUV, {}, {}, F.EyeTint, {},
                                           false);
-    F.Skin->SetMaterial(1, LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Real/M_Cornea_V2.M_Cornea_V2")));
+    auto Cornea = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Real/M_Cornea_V2.M_Cornea_V2"));
+    F.Skin->SetMaterial(1, Cornea);
     F.Skin->RegisterComponent();
     const int HairStyle = ID==0 && FParse::Param(FCommandLine::Get(),TEXT("WardSidePart")) ? 6 : ID;
-    if (!FParse::Param(FCommandLine::Get(), TEXT("WardNoHair")))
+    const bool ShowHair = !FParse::Param(FCommandLine::Get(), TEXT("WardNoHair"));
+    if (ShowHair)
     {
         const FString GroomName = WardGroomName(HairStyle);
         if (auto Asset = LoadObject<UGroomAsset>(
@@ -1145,6 +1165,9 @@ bool FitFace(FContender &F, double Scale)
             F.GroomRoot = Hair;
         }
     }
+    // 撮影時は代替素材や目・髪の欠落を明示して、正常な撮影と区別する。
+    F.PortraitReady = CurrentFace && CollarScan && Cornea && EyeTris.Num() > 0 &&
+                      (!ShowHair || (F.GroomRoot && F.GroomRoot->IsRegistered()));
     return true;
 }
 void ApplyMotion(FContender &F, int I, double Speed, float Dt, V Aim, bool Reduced = false)
@@ -1304,8 +1327,8 @@ void AWardHUD::AnimateFace(int I, const FRotator* Probe)
     {
         for (auto &Ref : F.BindPose)
             Ref = Rig->FitRest(Ref);
-        for (int K=0; K<F.ToothMask.Num(); ++K)
-            F.ToothMask[K].X = Rig->EnamelWeight(F.BindIndices[K]);
+        for (int K=0; K<F.FaceMasks.Num(); ++K)
+            F.FaceMasks[K].X = Rig->EnamelWeight(F.BindIndices[K]);
         F.Fitted = true;
     }
     bool Solved =
@@ -1338,7 +1361,7 @@ void AWardHUD::AnimateFace(int I, const FRotator* Probe)
         Pose[N] = FMath::Lerp(Pose[N], Undo.RotateVector(F.Neutral[N]), Mix);
         Normals[N] = FMath::Lerp(Normals[N], Undo.RotateVector(F.Normal[N]), Mix).GetSafeNormal();
     }
-    F.Skin->UpdateMeshSection_LinearColor(0, Pose, Normals, UV, F.CollarUV, F.Pores, F.ToothMask, F.Complexion, {}, false);
+    F.Skin->UpdateMeshSection_LinearColor(0, Pose, Normals, UV, F.CollarUV, F.Pores, F.FaceMasks, F.Complexion, {}, false);
     TArray<V> Globes, Glints;
     const auto Look = R(FacePose.EyePitch, FacePose.EyeYaw, 0).Quaternion();
     for (int K = 0; K < F.EyeIndices.Num(); K++)
@@ -1585,20 +1608,20 @@ void AWardHUD::AdvanceMatch(float Elapsed)
         Remaining-=Slice;
     }
 }
-int AWardHUD::ProjectileContact(int Owner, V Old, V Next, bool FirstStep, double &Fraction) const
+int AWardHUD::ProjectileContact(int ShooterIndex, V Old, V Next, bool FirstStep, double &Fraction) const
 {
     const V Delta=Next-Old;
     Fraction=WallFraction(Old,Next);
-    if(FirstStep && !Sight(People[Owner].P,Old))Fraction=0;
+    if(FirstStep && !Sight(People[ShooterIndex].P,Old))Fraction=0;
     int Hit=-1;
     for(int K=0;K<6;++K)
     {
         const auto &Target=People[K];
-        if(Target.Side==People[Owner].Side ||
+        if(Target.Side==People[ShooterIndex].Side ||
             !WardCombat::Vulnerable(Private(K),Target.Wait,Target.Safe,Target.Dash))continue;
         const V Relative=Old-(Target.P+V(0,0,114));
         const double T=WardCombat::FirstContact(Relative.X,Relative.Y,Relative.Z,Delta.X,Delta.Y,Delta.Z,
-            People[Owner].Job?51.:PillowHit);
+            People[ShooterIndex].Job?51.:PillowHit);
         if(T<Fraction && T<=1 && Sight(Old+Delta*T,Target.P)){Fraction=T;Hit=K;}
     }
     return Hit;

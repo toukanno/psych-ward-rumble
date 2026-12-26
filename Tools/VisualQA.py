@@ -9,17 +9,18 @@ import subprocess
 from PIL import Image, ImageStat, ImageChops
 
 VIEWS = ("front", "left", "rear", "right", "high", "low",
-         "full-idle", "full-walk", "full-run", "impact")
+         "full-idle", "full-walk", "full-run", "impact", "left-45", "right-45")
+LEGACY_VIEWS = VIEWS[:10]
 SIZE = (1280, 720)
 
-def expected():
+def expected(views=VIEWS):
     return [(p,j,v,f"Neck_P{p:02d}_J{j}_V{v:02d}.png")
-            for p in range(6) for j in range(3) for v in range(len(VIEWS))]
+            for p in range(6) for j in range(3) for v in range(len(views))]
 
-def seam_metrics(saved):
+def seam_metrics(saved, views=VIEWS):
     with (Path(saved)/"VisualSeam.csv").open(encoding="utf-8-sig",newline="") as f:
         rows=list(csv.DictReader(f))
-    required={(p,j,v) for p,j,v,_ in expected()}
+    required={(p,j,v) for p,j,v,_ in expected(views)}
     observed=set()
     for row in rows:
         key=tuple(int(row[x]) for x in ("Portrait","Uniform","View"))
@@ -41,16 +42,20 @@ def exposure(image):
                 nearBlack=round(sum(hist[:5])/pixels,6),
                 nearWhite=round(sum(hist[251:])/pixels,6))
 
-def validate(saved):
+def validate(saved, *, baseline=False):
     saved=Path(saved)
     marker=saved/"VisualQAComplete.txt"
     if (saved/"VisualQAError.txt").exists():
         raise RuntimeError((saved/"VisualQAError.txt").read_text())
-    if not marker.is_file() or marker.read_text(encoding="utf-8-sig").strip()!=str(len(expected())):
-        raise RuntimeError("Visual QA did not complete all 180 captures")
+    # 以前の180枚は比較元に限って読み込む。新規撮影では左右の斜めも必須。
+    count = marker.read_text(encoding="utf-8-sig").strip() if marker.is_file() else ""
+    views = LEGACY_VIEWS if baseline and count == str(len(expected(LEGACY_VIEWS))) else VIEWS
+    cases = expected(views)
+    if count != str(len(cases)):
+        raise RuntimeError(f"Visual QA did not complete all {len(cases)} captures")
     shots=saved/"Screenshots/Windows"
     entries=[]
-    for p,j,v,name in expected():
+    for p,j,v,name in cases:
         shot=shots/name
         with Image.open(shot) as im:
             im.load()
@@ -65,19 +70,23 @@ def validate(saved):
     if len({entry["sha256"] for entry in entries})!=len(entries):
         raise RuntimeError("Duplicate frames in visual QA")
     # File integrity, not evidence of correct anatomy or visual quality.
-    return {"count":len(entries),"captureValidated":True,"seam":seam_metrics(saved),"visualReviewRequired":True,"screenshots":entries}
+    return {"count":len(entries),"captureValidated":True,"seam":seam_metrics(saved, views),"visualReviewRequired":True,"screenshots":entries}
 
 def compare(before_saved, after_saved):
     """Pixel differences for matched rendered views; never a subjective pass/fail."""
-    before,after=validate(before_saved),validate(after_saved)
+    before,after=validate(before_saved, baseline=True),validate(after_saved)
     results=[]
-    for a,b in zip(before["screenshots"],after["screenshots"]):
+    # 旧版には斜めの2枚がないので、列挙順ではなく同じ人物・制服・視点で照合する。
+    current = {row["file"]: row for row in after["screenshots"]}
+    for a in before["screenshots"]:
+        b = current[a["file"]]
         with Image.open(Path(before_saved)/a["file"]) as left, Image.open(Path(after_saved)/b["file"]) as right:
             diff=ImageChops.difference(left.convert("RGB"),right.convert("RGB"))
             stats=ImageStat.Stat(diff)
             results.append(dict(file=b["file"],meanAbsoluteError=round(sum(stats.mean)/3,4),
                                 identical=a["sha256"]==b["sha256"],review="PENDING"))
-    return {"visualReviewRequired":True,"count":len(results),"comparison":results}
+    return {"visualReviewRequired":True,"count":len(results),"comparison":results,
+            "legacyFraming":before["count"] != after["count"]}
 
 ENV_VARIANTS=("night","brighter","emergency","dim","cinematic-rain","flashlight","reduced-effects")
 ENV_VIEWS=("face","window","station","west-wing")

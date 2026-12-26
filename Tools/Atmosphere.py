@@ -38,6 +38,24 @@ def save(mat):
     lib.recompile_material(mat)
     if not u.EditorAssetLibrary.save_loaded_asset(mat):raise RuntimeError(str(mat))
 
+def save_instanced(mat):
+    # 床や雨は起動後に一括生成するので、Cook 前に描画用シェーダーの用途を指定する。
+    usage = u.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES
+    lib.set_base_material_usage(mat, usage)
+    if not lib.has_material_usage(mat, usage):
+        raise RuntimeError(f'Instanced static mesh usage unavailable: {mat}')
+    save(mat)
+
+# 元の M_Ward は入力素材。複製にだけ用途を追加して、既存の色・質感の設定を使う。
+if not u.EditorAssetLibrary.does_asset_exist('/Game/Real/M_WardInstancedV1'):
+    source_material = u.load_asset('/Game/M_Ward')
+    if not source_material:
+        raise RuntimeError('Missing /Game/M_Ward')
+    mat = tools.duplicate_asset('M_WardInstancedV1', '/Game/Real', source_material)
+    if not mat:
+        raise RuntimeError('Cannot duplicate /Game/M_Ward')
+    save_instanced(mat)
+
 # A thin Fresnel sheen over existing photographic window art, not a replacement exterior.
 mat=material('M_WardGlassV1',True)
 if mat:
@@ -55,11 +73,11 @@ if mat:
     prop(color(mat,(.16,.24,.29),-280,-80),u.MaterialProperty.MP_EMISSIVE_COLOR)
     save(mat)
 
-mat=material('M_WardDropletV1',True)
+mat=material('M_WardDropletV2',True)
 if mat:
     prop(color(mat,(.22,.31,.38),-320,-100),u.MaterialProperty.MP_EMISSIVE_COLOR)
     prop(scalar(mat,.38,-320,100),u.MaterialProperty.MP_OPACITY)
-    save(mat)
+    save_instanced(mat)
 
 # Curtains remain opaque for the existing private-room event.
 mat=material('M_WardCurtainV1')

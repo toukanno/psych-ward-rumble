@@ -18,6 +18,10 @@ class Integration(unittest.TestCase):
     def test_project_version_and_sources(self):
         project = json.loads((ROOT/"Ward.uproject").read_text(encoding="utf8"))
         self.assertEqual(project["EngineAssociation"], "5.9")
+        for plugin in ("GeometryScripting", "EditorScriptingUtilities"):
+            entry = next(p for p in project["Plugins"] if p["Name"] == plugin)
+            self.assertTrue(entry["Enabled"])
+            self.assertEqual(entry["TargetAllowList"], ["Editor"])
         self.assertTrue({"HairStrands","RigLogic","ProceduralMeshComponent"} <=
                         {p["Name"] for p in project["Plugins"] if p["Enabled"]})
         for path in OfflineGraphicsLoop.source_paths(ROOT):
@@ -33,9 +37,9 @@ class Integration(unittest.TestCase):
         build=(ROOT/"Build.cmd").read_text(encoding="utf8")
         portrait=(ROOT/"Tools/Portrait.py").read_text(encoding="utf8")
         for text in (game,build,portrait,(ROOT/"Tools/SkinPreview.py").read_text(encoding="utf8")):
-            self.assertIn("M_WardFaceSeamV2_",text)
+            self.assertIn("M_WardFaceSeamV3_",text)
         for i in range(6):
-            self.assertIn("M_WardFaceSeamV2_"+str(i),VerifyGraphics59.REAL)
+            self.assertIn("M_WardFaceSeamV3_"+str(i),VerifyGraphics59.REAL)
         groom=(SOURCE/"WardHair.inl").read_text(encoding="utf8")
         updated={"M_Cornea_V2","MisakiBob_V2","Hair6_V2"}
         updated.update(f"Hair{i}_V2" for i in range(5))
@@ -52,7 +56,7 @@ class Integration(unittest.TestCase):
         self.assertIn("WardGroomName(Style)",groom)
         for name in ("Hair%d_V2","MisakiBob_V2"):
             self.assertIn(name,groom)
-        self.assertEqual(game.count("F.CollarUV, F.Pores, F.ToothMask,"),2)
+        self.assertEqual(game.count("F.CollarUV, F.Pores, F.FaceMasks,"),2)
         self.assertIn("WardSidePart",game)
 
     def test_ledger_and_evidence_rules(self):
@@ -76,8 +80,8 @@ class Integration(unittest.TestCase):
         self.assertEqual(runtime,Release.REQUIRED)
 
     def test_five_render_suites(self):
-        self.assertEqual(len(VisualQA.expected()),180)
-        expected=dict(VisualQA=180,EnvironmentQA=28,PoseQA=90,FacilityQA=16,HandQA=36)
+        self.assertEqual(len(VisualQA.expected()),216)
+        expected=dict(VisualQA=216,EnvironmentQA=28,PoseQA=90,FacilityQA=16,HandQA=36)
         self.assertEqual(set(expected),set(GraphicsReview.SUITES))
         cpp=(SOURCE/"WardMode.cpp").read_text(encoding="utf8")
         for suite,n in expected.items():

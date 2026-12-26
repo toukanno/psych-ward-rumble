@@ -1,6 +1,8 @@
 """Math/data and source-contract checks that run without Unreal or generated MetaHuman assets."""
 from pathlib import Path
 import re, math, unittest, collections, shutil, subprocess, tempfile
+import runpy
+from unittest.mock import MagicMock, patch
 from Benchmark import metrics, resolution
 from MeasureResources import summarize
 from WearTexture import generate
@@ -97,14 +99,60 @@ class Graphics(unittest.TestCase):
             self.assertLess(lo,hi)
             self.assertLessEqual(hi,43)
     def test_atmospheric_material_contract(self):
-        generator=(ROOT/'Tools/Atmosphere.py').read_text()
+        from VerifyGraphics59 import REAL
+        generator=(ROOT/'Tools/Atmosphere.py').read_text(encoding='utf8')
         build=(ROOT/'Build.cmd').read_text()
-        for key in ('Glass','Droplet','Curtain','Wear'):
-            self.assertIn('M_Ward'+key+'V1',generator)
-            self.assertIn(key,build)
+        scene = re.search(r'set "WARD_SCENE_MATERIALS=([^"]+)"',build).group(1).split()
+        self.assertEqual(set(scene), {'M_WardInstancedV1','M_WardGlassV1','M_WardDropletV2',
+                                      'M_WardCurtainV1','M_WardWearV1'})
+        for phase in build.split("if defined WARD_REFRESH ("):
+            self.assertIn("%WARD_SCENE_MATERIALS%", phase)
+        for name in scene:
+            self.assertIn(name, generator)
+            self.assertIn(name, REAL)
+        self.assertNotIn("M_WardDropletV1", REAL)
+        for name in ('M_WardInstancedV1', 'M_WardDropletV2'):
+            self.assertIn(f'/Game/Real/{name}.{name}', CPP)
         self.assertIn('Options[21] && ShoulderView && Mode == 1',CPP)
         self.assertIn('Options[22] && !Options[19]',CPP)
         self.assertIn('Options[23] && !Options[19]',CPP)
+
+    def test_instanced_material_generation(self):
+        # 旧版の有無にかかわらず同じシェーダーを用意し、再実行では作り直さない。
+        for upgrade in (False, True):
+            with self.subTest(upgrade=upgrade):
+                editor = MagicMock()
+                tools = editor.AssetToolsHelpers.get_asset_tools.return_value
+                lib = editor.MaterialEditingLibrary
+                usage = editor.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES
+                assets = {'/Game/M_Ward': object(), '/Game/Real/WardWear': object()}
+                if upgrade:
+                    assets['/Game/Real/M_WardDropletV1'] = object()
+                previous = dict(assets)
+                editor.load_asset.side_effect = assets.get
+                editor.EditorAssetLibrary.does_asset_exist.side_effect = assets.__contains__
+
+                def create(name, folder, *_):
+                    path = folder + '/' + name
+                    self.assertNotIn(path, assets)
+                    assets[path] = MagicMock(name=name)
+                    return assets[path]
+
+                tools.duplicate_asset.side_effect = create
+                tools.create_asset.side_effect = create
+                with patch.dict("sys.modules", unreal=editor):
+                    runpy.run_path(str(ROOT/'Tools/Atmosphere.py'))
+                    runpy.run_path(str(ROOT/'Tools/Atmosphere.py'))
+                tools.duplicate_asset.assert_called_once_with('M_WardInstancedV1', '/Game/Real',
+                                                             previous['/Game/M_Ward'])
+                self.assertEqual(lib.set_base_material_usage.call_count, 2)
+                for name in ('M_WardInstancedV1', 'M_WardDropletV2'):
+                    mat = assets['/Game/Real/' + name]
+                    lib.set_base_material_usage.assert_any_call(mat, usage)
+                    lib.recompile_material.assert_any_call(mat)
+                    editor.EditorAssetLibrary.save_loaded_asset.assert_any_call(mat)
+                for path, original in previous.items():
+                    self.assertIs(assets[path], original)
     def test_resource_summary_missing_gpu_is_not_zero(self):
         row=dict(pids=[100,101],residentBytes=1000,privateBytes=2000,cpuSeconds=1.5,
                  gpuStatus="unsupported-or-inaccessible",gpuDedicatedBytes=None,gpuSharedBytes=None)
@@ -172,8 +220,8 @@ class Graphics(unittest.TestCase):
         build=(ROOT/'Build.cmd').read_text()
         self.assertIn('WardCollarTexture',script)
         self.assertIn('WardCollarTexture',CPP)
-        self.assertIn('M_WardFaceSeamV2_',script)
-        self.assertIn('M_WardFaceSeamV2_',build)
+        self.assertIn('M_WardFaceSeamV3_',script)
+        self.assertIn('M_WardFaceSeamV3_',build)
         self.assertIn('F.NeckAnchor[N]',CPP)
 
 if __name__=='__main__':

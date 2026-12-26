@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import tempfile
 from urllib.parse import quote
+from zipfile import ZipFile
 
 import VisualQA
 
@@ -21,6 +22,7 @@ SUITES = {
 LABELS = {
     "Curtain": "カーテン", "Settings": "設定", "Keys": "操作キー",
     **{f"Ward{n}": f"開始から {n} 秒" for n in range(1, 43)},
+    "left-45": "左向き 45°", "right-45": "右向き 45°",
     "front": "正面", "left": "左", "right": "右", "rear": "背面", "high": "上から", "low": "下から",
     "full-idle": "全身・静止", "full-walk": "全身・歩行", "full-run": "全身・走行", "impact": "衝突",
     "night": "夜間", "brighter": "明るめ", "emergency": "非常灯", "dim": "薄暗い室内",
@@ -85,7 +87,7 @@ def files(saved, suite):
 def read_shots(saved, suite, previous=False):
     manifest = files(saved, suite)[0]
     if previous and suite == "VisualQA" and not manifest.exists():
-        data = VisualQA.validate(saved)
+        data = VisualQA.validate(saved, baseline=True)
     else:
         data = json.loads(manifest.read_text(encoding="utf-8-sig"))
     shots = data["screenshots"]
@@ -172,11 +174,49 @@ color:white;border-radius:.2rem;font-size:.8rem}.views a:hover{outline:2px solid
 <h1>病棟の画面一覧</h1>"""
 
 
+def export_frames(stage, destination, report):
+    """通常の制服で各人物5方向とプレイ画面を原寸のまま取り出す。"""
+    portraits = read_shots(stage / "VisualQA/Saved", "VisualQA")
+    gameplay = read_shots(stage / "Test/Saved", "Test")
+    views = ("right", "right-45", "front", "left-45", "left")
+    frames = []
+    for row in portraits.values():
+        portrait = row["portrait"]
+        uniform = portrait if portrait in (1, 2) else 0
+        if row["uniform"] == uniform and row["view"] in views:
+            frames.append(("VisualQA", row))
+    frames.sort(key=lambda item: (item[1]["portrait"], views.index(item[1]["view"])))
+    if len(frames) != 6 * len(views) or len(gameplay) != 20:
+        raise ValueError("Incomplete portrait or gameplay review")
+    frames.extend(("Test", row) for row in gameplay.values())
+    review = {key: report[key] for key in ("run", "engine", "sourceSHA256")}
+    review.update(visualReviewRequired=True, screenshots=[])
+    archive = destination / "Ward03-Review.zip"
+    partial = archive.with_suffix(".tmp")
+    try:
+        with ZipFile(partial, "x") as bundle:
+            for suite, row in frames:
+                data = (stage / suite / "Saved" / row["file"]).read_bytes()
+                if hashlib.sha256(data).hexdigest() != row["sha256"]:
+                    raise ValueError("Changed screenshot: " + row["file"])
+                name = suite + "/" + Path(row["file"]).name
+                bundle.writestr(name, data)
+                review["screenshots"].append(dict(row, file=name))
+            bundle.writestr("Review.json", json.dumps(review, indent=2))
+            for path in ("Test/Saved/Runtime.txt", "VisualQA/Saved/VisualSeam.csv"):
+                bundle.write(stage / path, Path(path).name)
+        partial.replace(archive)
+    finally:
+        partial.unlink(missing_ok=True)
+    return archive
+
+
 def generate(stage, baseline=None):
     stage = Path(stage).resolve(strict=True)
     previous_dirs = baseline_dirs(baseline)
     nav, sections = [], []
     total = paired = 0
+    legacy_framing = False
     # 旧形式の専用撮影だけの実行先にも対応する。
     groups = {key: value[0] for key, value in SUITES.items()}
     if (stage / "Test/manifest.json").is_file():
@@ -186,6 +226,8 @@ def generate(stage, baseline=None):
         rows = read_shots(saved, suite)
         older = previous_dirs.get(suite)
         prior = read_shots(older, suite, True) if older else {}
+        if suite == "VisualQA":
+            legacy_framing = bool(prior) and len(prior) != len(rows)
         cards = []
         matches = 0
         for key, row in rows.items():
@@ -207,6 +249,8 @@ def generate(stage, baseline=None):
                         f'<small>{len(cards)} 枚</small></h2><a href="#top">先頭に戻る</a></div>'
                         f'<ul{layout}>{"".join(cards)}</ul></section>')
     compare = f"　前回との比較 {paired} 組" if baseline else ""
+    if legacy_framing:
+        compare += "　旧版は人物の画角と姿勢が異なり、左右45°は今回のみです。"
     html = (HEAD + f'<p>今回 {total} 枚{compare}　画像を選ぶと原寸で開きます。</p>'
             f'<p>ビルド　{escape(stage.name)}</p><nav aria-label="撮影項目">{"".join(nav)}</nav>'
             f'</header><main>{"".join(sections)}</main></body></html>')

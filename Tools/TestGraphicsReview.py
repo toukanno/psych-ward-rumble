@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from urllib.parse import unquote
+from zipfile import ZipFile
 
 import GraphicsReview as review
 import TestSteamGate
@@ -53,14 +54,14 @@ class Review(unittest.TestCase):
         self.assertNotIn("https:", html)
         index = Index(page)
         self.assertEqual(index.headings, list(review.SUITES))
-        self.assertEqual(len(index.images), 350)
+        self.assertEqual(len(index.images), 386)
         for item in index.images:
             self.assertTrue(item["alt"])
             self.assertEqual(item["loading"], "lazy")
             self.assertIn(item["src"], index.links)
             self.assertTrue((self.stage / unquote(item["src"])).is_file())
 
-    def test_gameplay_review_and_matching_conditions(self):
+    def add_gameplay(self):
         from Release import gameplay_manifest
         from TestRelease import Gates
         case = Gates()
@@ -69,22 +70,45 @@ class Review(unittest.TestCase):
         saved = self.stage / "Test/Saved"
         shutil.copytree(case.saved, saved)
         (saved.parent / "manifest.json").write_text(json.dumps(gameplay_manifest(saved)))
+        return saved
+
+    def test_export_original_frames(self):
+        self.add_gameplay()
+        report = dict(run="abc", engine="5.9.0", sourceSHA256="0" * 64)
+        archive = review.export_frames(self.stage, self.root, report)
+        with ZipFile(archive) as bundle:
+            self.assertIsNone(bundle.testzip())
+            metadata = json.loads(bundle.read("Review.json"))
+            self.assertTrue(metadata["visualReviewRequired"])
+            self.assertEqual(len(metadata["screenshots"]), 50)
+            self.assertEqual(len(bundle.namelist()), 53)
+            for row in metadata["screenshots"]:
+                name = Path(row["file"])
+                path = self.stage / name.parent / "Saved/Screenshots/Windows" / name.name
+                self.assertEqual(bundle.read(row["file"]), path.read_bytes())
+                if "portrait" in row:
+                    self.assertEqual(row["uniform"], (0,1,2,0,0,0)[row["portrait"]])
+                    self.assertIn(row["view"], ("right", "right-45", "front", "left-45", "left"))
+
+    def test_gameplay_review_and_matching_conditions(self):
+        from Release import gameplay_manifest
+        saved = self.add_gameplay()
         page = review.generate(self.stage)
-        self.assertEqual(len(Index(page).images), 370)
+        self.assertEqual(len(Index(page).images), 406)
         self.assertIn("カーテン", page.read_text(encoding="utf8"))
         shutil.copytree(self.stage, self.previous)
-        self.assertEqual(len(Index(review.generate(self.stage, self.previous)).images), 740)
+        self.assertEqual(len(Index(review.generate(self.stage, self.previous)).images), 812)
         (saved / "Runtime.txt").write_text("5.9.0 D3D12")
         with self.assertRaisesRegex(ValueError, "Capture manifest mismatch: Test"):
             review.generate(self.stage)
         (saved.parent / "manifest.json").write_text(json.dumps(gameplay_manifest(saved)))
-        self.assertEqual(len(Index(review.generate(self.stage, self.previous)).images), 720)
+        self.assertEqual(len(Index(review.generate(self.stage, self.previous)).images), 792)
 
     def test_matching_previous_views(self):
         shutil.copytree(self.stage, self.previous)
         page = review.generate(self.stage, self.previous)
         index = Index(page)
-        self.assertEqual(len(index.images), 700)
+        self.assertEqual(len(index.images), 772)
         self.assertIn("%20%231/", index.images[0]["src"])
         self.assertIn("前回", index.images[0]["alt"])
         self.assertIn("今回", index.images[1]["alt"])
@@ -95,7 +119,7 @@ class Review(unittest.TestCase):
         saved = self.previous / "VisualQA/Saved"
         shutil.copytree(self.stage / "VisualQA/Saved", saved)
         page = review.generate(self.stage, saved)
-        self.assertEqual(len(Index(page).images), 530)
+        self.assertEqual(len(Index(page).images), 602)
 
     def test_previous_pose_metadata_must_match(self):
         shutil.copytree(self.stage, self.previous)
@@ -103,7 +127,7 @@ class Review(unittest.TestCase):
         data = json.loads(manifest.read_text())
         data["screenshots"][0]["pose"] = "other"
         manifest.write_text(json.dumps(data))
-        self.assertEqual(len(Index(review.generate(self.stage, self.previous)).images), 699)
+        self.assertEqual(len(Index(review.generate(self.stage, self.previous)).images), 771)
 
     def test_untrusted_paths_rejected(self):
         manifest = self.stage / "VisualQA/manifest.json"

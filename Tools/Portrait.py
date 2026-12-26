@@ -15,7 +15,7 @@ for i in range(6):
     if not u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+name):
         mat=tools.create_asset(name,'/Game/Real',u.Material,u.MaterialFactoryNew())
         mat.set_editor_property('shading_model',u.MaterialShadingModel.MSM_HAIR)
-        lib.set_material_usage(mat,u.MaterialUsage.MATUSAGE_HAIR_STRANDS)
+        lib.set_base_material_usage(mat,u.MaterialUsage.MATUSAGE_HAIR_STRANDS)
         c=node(u.MaterialExpressionConstant3Vector,350,0)
         v=[.022,.012,.083,.135,.017,.058][i]
         c.set_editor_property('constant',u.LinearColor(v,v*.81,v*.72,1))
@@ -63,7 +63,7 @@ def surface(name):
 def exists(name):return u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+name)
 for i in range(6):
     # Versioned assets force regeneration without deleting older materials.
-    name='M_WardFaceSeamV2_'+str(i)
+    name='M_WardFaceSeamV3_'+str(i)
     if exists(name):continue
     mat=surface(name)
     face=sample('/Game/Real/Scan'+str({1:8,5:9}.get(i,i if i<3 else i+2)),1050,-250)
@@ -80,15 +80,24 @@ for i in range(6):
     connect(face,'RGB',mix,'A')
     connect(tint,'',mix,'B')
     connect(vertex,'A',mix,'Alpha')
-    # UV3 は歯のボーンに強く結び付いた頂点だけ1。肌と襟は常に0。
+    # UV3のXは歯、Yは頬・耳。襟に白衣や制服が写っていても耳の色に混ざらない。
+    details=coord(3,1.,1070,-580)
+    cheek=node(u.MaterialExpressionComponentMask,830,-390)
+    for channel in "rgba":
+        cheek.set_editor_property(channel,channel=="g")
+    connect(details,'',cheek,'')
+    complexion=node(u.MaterialExpressionLinearInterpolate,400,-120)
+    connect(mix,'',complexion,'A')
+    connect(vertex,'',complexion,'B')
+    connect(cheek,'',complexion,'Alpha')
     mask=node(u.MaterialExpressionComponentMask,830,-580)
     for channel in "rgba":
         mask.set_editor_property(channel,channel=="r")
-    connect(coord(3,1.,1070,-580),'',mask,'')
+    connect(details,'',mask,'')
     ivory=node(u.MaterialExpressionConstant3Vector,740,-800)
     ivory.set_editor_property("constant",u.LinearColor(.62,.56,.47,1.))
     enamel=node(u.MaterialExpressionLinearInterpolate,230,-280)
-    connect(mix,'',enamel,'A')
+    connect(complexion,'',enamel,'A')
     connect(ivory,'',enamel,'B')
     connect(mask,'',enamel,'Alpha')
     if not lib.connect_material_property(enamel,'',u.MaterialProperty.MP_BASE_COLOR):

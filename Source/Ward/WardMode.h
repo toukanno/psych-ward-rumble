@@ -43,7 +43,7 @@ struct FContender
     TArray<uint32> TorsoNearIndices, TorsoFarIndices;
     bool ReducedTorso = false;
     double FaceScale = 1, BodyScale = .145;
-    TArray<FVector2D> FaceUV, CollarUV, Pores, ToothMask;
+    TArray<FVector2D> FaceUV, CollarUV, Pores, FaceMasks; // UV3のXは歯、Yは頬と耳
     TArray<FLinearColor> Complexion;
     TArray<int> EyeIndices;
     TArray<FVector> EyeNormals;
@@ -79,7 +79,7 @@ struct FContender
     bool Fitted = false, Charging = false;
     float LastFace = -1, Blend = 0;
     int FaceDetailBand = 0;
-    bool SkinPreviewReady = false, StudyReady = false;
+    bool PortraitReady = false, SkinPreviewReady = false, StudyReady = false;
     int StudyMouth = 0, StudyBrow = 0;
     int Portrait = 0;
     float Impact = 0;
@@ -164,7 +164,7 @@ class AWardHUD : public AHUD
     void RecordQA();
     void SeriesStep();
     void MatrixStep();
-    int ProjectileContact(int Owner, FVector Old, FVector Next, bool FirstStep, double &Fraction) const;
+    int ProjectileContact(int ShooterIndex, FVector Old, FVector Next, bool FirstStep, double &Fraction) const;
     bool Series = false, Matrix = false, IdleTrial = false;
     int Deal[2]{}, Casts[3]{}, Hits[3]{}, RepeatKO = 0, ShotCount = 0, FirstSide = -1, Streak[2]{}, BestRun[2]{};
     FRandomStream MatchRandom;

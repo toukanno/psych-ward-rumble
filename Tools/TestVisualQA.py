@@ -17,7 +17,7 @@ class Captures(unittest.TestCase):
         self.shots.mkdir(parents=True)
         self.addCleanup(patch.stopall)
         patch.object(VisualQA,'SIZE',(48,32)).start()
-        (self.saved/'VisualQAComplete.txt').write_text('180\n')
+        (self.saved/'VisualQAComplete.txt').write_text('216\n')
         rows=['Portrait,Uniform,View,MaxGapCm,MinNormalDot,Samples,Valid']
         rows += [f'{p},{j},{v},0.0001,0.9999,50,1' for p,j,v,_ in VisualQA.expected()]
         (self.saved/'VisualSeam.csv').write_text('\n'.join(rows)+'\n')
@@ -27,7 +27,7 @@ class Captures(unittest.TestCase):
             image.save(self.shots/name)
     def test_complete_is_not_visual_approval(self):
         report=VisualQA.validate(self.saved)
-        self.assertEqual(report['count'],180)
+        self.assertEqual(report['count'],216)
         self.assertTrue(report['visualReviewRequired'])
         self.assertTrue(all(x['review']=='PENDING' for x in report['screenshots']))
     def test_levels_report_clipping_for_review(self):
@@ -51,8 +51,27 @@ class Captures(unittest.TestCase):
 
     def test_comparison_not_approval(self):
         report=VisualQA.compare(self.saved,self.saved)
-        self.assertEqual(report['count'],180)
+        self.assertEqual(report['count'],216)
         self.assertTrue(all(x['identical'] and x['meanAbsoluteError']==0 and x['review']=='PENDING' for x in report['comparison']))
+    def test_legacy_baseline_matches_each_costume_by_view(self):
+        import shutil
+        earlier = self.saved / "previous"
+        earlier.mkdir()
+        shutil.copytree(self.shots, earlier / "Screenshots/Windows")
+        (earlier / "VisualQAComplete.txt").write_text("180")
+        rows = (self.saved / "VisualSeam.csv").read_text().splitlines()
+        old = [line for line in rows[1:] if int(line.split(",")[2]) < 10]
+        (earlier / "VisualSeam.csv").write_text("\n".join([rows[0], *old]))
+        for _, _, view, name in VisualQA.expected():
+            if view >= 10:
+                (earlier / "Screenshots/Windows" / name).unlink()
+        with self.assertRaises(RuntimeError):
+            VisualQA.validate(earlier)
+        report = VisualQA.compare(earlier, self.saved)
+        self.assertTrue(report["legacyFraming"])
+        self.assertEqual(report["count"], 180)
+        self.assertTrue(all(row["identical"] for row in report["comparison"]))
+
     def test_geometry_gap_fails_despite_valid_screenshots(self):
         path=self.saved/'VisualSeam.csv'
         path.write_text(path.read_text().replace('0.0001,0.9999','0.29,0.9999',1))
