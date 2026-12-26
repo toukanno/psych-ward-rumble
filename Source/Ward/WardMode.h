@@ -100,7 +100,17 @@ class AWardHUD : public AHUD
     float Flash = 0;
     FString Callout;
     float HitClock = 0, LastAngle = 0;
-    int Cursor = 0, Options[16]{};
+    int Cursor = 0, Options[18]{};
+    int RoundTarget = 7, RoundDuration = 90, RoundArena = 0;
+    bool RoundSaved = false;
+    AActor *Lounge = nullptr;
+    void FinishRound();
+    bool WallHit(FVector P, double Margin) const;
+    float WallFraction(FVector A, FVector B, double Width = 14) const;
+    bool Sight(FVector A, FVector B, double Width = 14) const;
+    bool InReach(FVector P, int RoomId) const;
+    FVector Constrain(FVector Start, FVector End) const;
+    FVector SafeSpawn(int I) const;
     float CamPitch = 0, ManualHold = 0;
     bool Choosing = false, EditKeys = false, TitleSettings = false;
     FKey Bound[10];

@@ -19,7 +19,9 @@ int main()
     assert(options[15] == 1);
 
     ReadOptions(old + "2,", options);
-    assert(options[15] == 2);
+    assert(options[15] == 2 && options[16] == 0 && options[17] == 0);
+    ReadOptions(old + "2,2,1,", options);
+    assert(options[15] == 2 && options[16] == 2 && options[17] == 1);
     ReadOptions(old + "0,extra,ignored", options);
     assert(options[15] == 0);
 

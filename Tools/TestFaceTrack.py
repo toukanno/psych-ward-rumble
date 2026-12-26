@@ -47,6 +47,22 @@ class Inputs(unittest.TestCase):
         self.cap.read.assert_not_called()
         self.cap.release.assert_called_once()
 
+    def test_stop_during_detection_never_publishes(self):
+        detector=app.mp.tasks.vision.FaceLandmarker.create_from_options.return_value.__enter__.return_value
+        def stop_now(*_):
+            self.file.with_suffix('.stop').touch()
+            return Obj(face_blendshapes=[[Obj(category_name=k,score=.5) for k in app.CHANNELS]])
+        detector.detect_for_video.side_effect=stop_now
+        with self.assertRaisesRegex(RuntimeError,'No face'):app.track(self.params,self.file)
+        self.assertFalse(self.file.exists())
+        self.assertFalse(self.file.with_suffix('.stop').exists())
+        self.cap.release.assert_called_once()
+
+    def test_invalid_shape_values(self):
+        for scores in ({}, {k:float('nan') for k in app.CHANNELS}, {k:2. for k in app.CHANNELS}):
+            self.assertIsNone(app.blend_values(Obj(face_blendshapes=[[Obj(category_name=k,score=v) for k,v in scores.items()]])))
+        self.assertEqual(len(app.blend_values(Obj(face_blendshapes=[[Obj(category_name=k,score=.5) for k in app.CHANNELS]]))),21)
+
     def test_busy(self):
         self.params.camera=True
         self.cap.isOpened.return_value=False

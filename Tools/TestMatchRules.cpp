@@ -22,5 +22,11 @@ int main()
             assert(!WonOnScore(true, Patients, Staff));
             assert(WonOnScore(false, Patients, Staff) == (Patients >= 7 || Staff >= 7));
         }
-    std::cout << "CPU tuning and 242 score cases passed\n";
+    static_assert(PresetFor(0).Score==7 && PresetFor(0).Seconds==90);
+    static_assert(PresetFor(1).Score==3 && PresetFor(1).Seconds==45);
+    static_assert(PresetFor(2).Score==10 && PresetFor(2).Seconds==120);
+    for (int preset=0;preset<3;++preset)
+        for(int a=0;a<12;++a)for(int b=0;b<12;++b)
+            assert(WonOnScore(false,a,b,PresetFor(preset).Score)==(a>=PresetFor(preset).Score||b>=PresetFor(preset).Score));
+    std::cout << "CPU tuning and 674 score cases passed\n";
 }

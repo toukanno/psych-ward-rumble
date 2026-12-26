@@ -29,3 +29,8 @@ jobs:
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror -pedantic Tools/TestSettingsRules.cpp -o /tmp/ward-settings-test
           /tmp/ward-settings-test
+      - name: Test swept combat and arena rules
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -pedantic Tools/TestCombatRules.cpp -o /tmp/ward-combat-test
+          /tmp/ward-combat-test
+      - run: python -B Tools/TestCompareBench.py

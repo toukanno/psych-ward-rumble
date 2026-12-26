@@ -6,9 +6,9 @@
 namespace WardSettings
 {
 // Append-only order: the old 15-entry format has no CPU difficulty field.
-constexpr std::size_t Count = 16;
-constexpr int Limits[Count] = {4,6,4,1,4,5,3,1,1,1,1,5,1,1,0,2};
-constexpr int Defaults[Count] = {4,3,2,1,3,5,1,0,1,0,0,2,0,0,0,1};
+constexpr std::size_t Count = 18;
+constexpr int Limits[Count] = {4,6,4,1,4,5,3,1,1,1,1,5,1,1,0,2,2,1};
+constexpr int Defaults[Count] = {4,3,2,1,3,5,1,0,1,0,0,2,0,0,0,1,0,0};
 
 constexpr bool IsSpace(char c)
 {
