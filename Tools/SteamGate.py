@@ -10,7 +10,6 @@ import stat
 import tempfile
 from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
-from PIL import Image
 from ReleaseEvidence import GAMEPLAY_SHOTS,validate_series,validate_matrix,validate_replay,validate_groom1080
 
 MANUAL={
@@ -67,7 +66,7 @@ def validate_inventory(path):
         if f"content/real/wardcast{i}_head.uasset" not in known:raise ValueError("Missing individual DNA in inventory")
 
 def validate_candidate(report):
-    from Release import REQUIRED,check_view,check_neck_motion
+    from Release import REQUIRED,gameplay_manifest,check_neck_motion
     from VisualQA import validate,validate_environment,validate_pose,validate_facility,validate_hand
     report=Path(report).resolve()
     data=read_json(report)
@@ -121,16 +120,8 @@ def validate_candidate(report):
             int(stats["Controls"])<21 or int(stats["Shapes"])<1 or not 0<float(stats["MorphCm"])<10 or
             not 0<float(stats["PeakCm"])<1000):raise ValueError(f"Invalid rig {i}")
         if stats!=data["rigs"][i]:raise ValueError(f"Rig report differs for {i}")
-    # 画面一覧から抜けやすい設定・操作キー・カーテンも、実画像として読めることを要求する。
-    for shot in GAMEPLAY_SHOTS:
-        path=root/f"Screenshots/{shot}.png"
-        if shot in ("Ward1","Ward3","Ward6","Ward19","Ward42"):
-            check_view(path)
-        else:
-            with Image.open(path) as image:
-                if image.format!="PNG" or image.width<320 or image.height<180:
-                    raise ValueError(f"Bad screenshot {shot}")
-                image.load()
+    # ハッシュを更新した別の画像でも、白紙・同一フレーム・寸法違いを見逃さない。
+    gameplay_manifest(root, steam_evidence=True)
     validate_series(root/"Series.csv")
     if validate_matrix(root/"Matrix.csv")!=data.get("matrixSummary"):raise ValueError("Matrix summary mismatch")
     validate_groom1080(root/"Groom1080.csv")

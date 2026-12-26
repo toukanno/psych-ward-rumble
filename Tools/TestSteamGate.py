@@ -5,8 +5,10 @@ from zipfile import ZipFile
 from PIL import Image,ImageDraw
 from unittest.mock import patch
 import VisualQA
+import Release
 from Release import REQUIRED
-from ReleaseEvidence import validate_matrix
+from ReleaseEvidence import GAMEPLAY_SHOTS,validate_matrix
+from TestRelease import FIXTURE_SIZE,gameplay_frame
 from TestReleaseEvidence import matrix,series
 from SteamGate import (BASE_EVIDENCE,MANUAL,checked_entries,digest,make_manual_template,
                        read_json,stage,validate_candidate,validate_manual)
@@ -40,12 +42,13 @@ class Gate(unittest.TestCase):
             f"Content/Real/WardCast{i}_Head.uasset,1,{'a'*64}\n" for i in range(6)))
         trace="".join(f"{i},1,0,0,0,0"+",-2:150:1000:-1:0"*6+"\n" for i in range(29,300,30))
         (evidence/"ReplayTrace.txt").write_text(trace+"---\n"+trace)
+        capture_size=patch.object(Release,"GAMEPLAY_SIZE",FIXTURE_SIZE)
+        capture_size.start()
+        self.addCleanup(capture_size.stop)
+        (evidence/"Screenshots").mkdir()
+        for index,shot in enumerate(GAMEPLAY_SHOTS):
+            (evidence/f"Screenshots/{shot}.png").write_bytes(gameplay_frame(index))
         for name in BASE_EVIDENCE:
-            if name.endswith(".png"):
-                file=evidence/name;file.parent.mkdir(exist_ok=True)
-                if not (evidence/"fixture.png").exists():
-                    Image.effect_noise((400,240),40).convert("RGB").save(evidence/"fixture.png")
-                file.write_bytes((evidence/"fixture.png").read_bytes())
             if name.startswith("Logs/"):
                 file=evidence/name;file.parent.mkdir(exist_ok=True);file.write_text("synthetic fixture only")
         self.payload={"Windows/Ward.exe":b"MZ fixture","Windows/Ward/Binaries/Win64/Ward-Win64-Shipping.exe":b"MZ fixture",
@@ -58,7 +61,7 @@ class Gate(unittest.TestCase):
             "seriesRuns":90,"matrixRuns":90,"matrixSummary":validate_matrix(evidence/"Matrix.csv"),
             "visualReviewRequired":True,
             "evidence":{f.relative_to(evidence).as_posix():digest(f) for f in evidence.rglob("*")
-                        if f.is_file() and f.name!="fixture.png"}}
+                        if f.is_file()}}
         self.save()
     def visual_fixture(self,evidence):
         from VisualQA import ENV_VARIANTS,ENV_VIEWS,POSE_ACTIONS,FACILITY_SCENES,HAND_POSES
@@ -108,11 +111,23 @@ class Gate(unittest.TestCase):
     def test_tampered_evidence(self):
         (self.root/"Evidence/Cases.txt").write_text("Fake=1")
         with self.assertRaises(ValueError):validate_candidate(self.report)
-    def test_all_20_gameplay_shots_required(self):
-        self.assertEqual(sum(k.startswith("Screenshots/") for k in BASE_EVIDENCE),20)
-        del self.data["evidence"]["Screenshots/Keys.png"]
+    def test_all_gameplay_shots_required(self):
+        required={key for key in BASE_EVIDENCE if key.startswith("Screenshots/")}
+        self.assertEqual(len(required),26)
+        for key in sorted(required):
+            with self.subTest(key=key):
+                original=self.data["evidence"].pop(key)
+                self.save()
+                with self.assertRaisesRegex(ValueError,"Required evidence missing"):
+                    validate_candidate(self.report)
+                self.data["evidence"][key]=original
+    def test_duplicate_comic_shots_even_with_matching_hash(self):
+        key="Screenshots/ComicRejected.png"
+        target=self.root/"Evidence"/key
+        target.write_bytes((target.parent/"ComicApproved.png").read_bytes())
+        self.data["evidence"][key]=digest(target)
         self.save()
-        with self.assertRaisesRegex(ValueError,"Required evidence missing"):
+        with self.assertRaisesRegex(RuntimeError,"Duplicate.*ComicApproved and ComicRejected"):
             validate_candidate(self.report)
     def test_corrupt_settings_shot_even_with_matching_hash(self):
         key="Screenshots/Settings.png"
@@ -120,7 +135,7 @@ class Gate(unittest.TestCase):
         file.write_bytes(b"invalid PNG")
         self.data["evidence"][key]=digest(file)
         self.save()
-        with self.assertRaises(OSError):
+        with self.assertRaisesRegex(RuntimeError,"Bad screenshot Settings"):
             validate_candidate(self.report)
     def test_repeated_placeholder_is_not_a_replay(self):
         key="ReplayTrace.txt"

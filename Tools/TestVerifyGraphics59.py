@@ -64,7 +64,7 @@ class Runner(unittest.TestCase):
             (self.root / "Content/WardData" / name).write_bytes(b"generated")
         on_stage(self.stage)
         for suite, count in (("VisualQA", 216), ("EnvironmentQA", 28), ("PoseQA", 90),
-                             ("FacilityQA", 16), ("HandQA", 36), ("Test", 20)):
+                             ("FacilityQA", 16), ("HandQA", 36), ("Test", len(verify.Release.GAMEPLAY_SHOTS))):
             folder = self.stage / suite
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "manifest.json").write_text(json.dumps({
@@ -93,7 +93,8 @@ class Runner(unittest.TestCase):
     def test_local_release_and_evidence(self):
         result = self.verify()
         self.assertEqual(result["state"], "passed_pending_visual_review", result)
-        self.assertEqual(sum(result["screenshots"].values()), 406)
+        self.assertEqual(result["screenshots"]["Test"], 26)
+        self.assertEqual(sum(result["screenshots"].values()), 412)
         self.assertEqual(result["seriesMatches"] + result["matrixMatches"], 180)
         self.assertEqual(result["benchmark"]["runs"], 12)
         self.assertFalse(result["benchmark"]["deviceWideSamplesAvailable"])
@@ -145,6 +146,19 @@ class Runner(unittest.TestCase):
         result = self.verify()
         self.assertEqual(result["phase"], "validate_runtime")
         self.assertEqual(result["state"], "failed")
+        self.bundle.assert_not_called()
+
+    def test_legacy_gameplay_count_blocks_current_build(self):
+        def old_build(*args, **kwargs):
+            stage = self.build(*args, **kwargs)
+            (stage / "Test/manifest.json").write_text(json.dumps({
+                "count": 20, "captureValidated": True, "screenshots": [{}] * 20}))
+            return stage
+        self.release.side_effect = old_build
+        result = self.verify()
+        self.assertEqual(result["state"], "failed")
+        self.assertIn("Incomplete capture: Test", result["error"]["message"])
+        self.frames.assert_not_called()
         self.bundle.assert_not_called()
 
     def test_no_success_on_archive_error(self):

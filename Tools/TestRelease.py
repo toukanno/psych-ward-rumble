@@ -129,6 +129,16 @@ class Gates(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             Release.test(self.root, True)
 
+    def test_each_comic_frame_is_required(self):
+        for name in Release.COMIC_SHOTS:
+            with self.subTest(name=name):
+                path = self.saved / 'Screenshots/Windows' / f'{name}.png'
+                original = path.read_bytes()
+                path.unlink()
+                with self.assertRaisesRegex(FileNotFoundError, name):
+                    Release.gameplay_manifest(self.saved)
+                path.write_bytes(original)
+
     @patch.object(Release, 'run')
     def test_incomplete_match(self, runner):
         (self.saved / 'Screenshots/Windows/Ward42.png').write_bytes(b'bad')
@@ -150,7 +160,7 @@ class Gates(unittest.TestCase):
         menu = Image.new('RGB', FIXTURE_SIZE, 'navy')
         ImageDraw.Draw(menu).text((25, 15), 'Settings   Volume: 80%', fill='white')
         menu.save(shots / 'Settings.png')
-        self.assertEqual(Release.gameplay_manifest(self.saved)['count'], 20)
+        self.assertEqual(Release.gameplay_manifest(self.saved)['count'], len(Release.GAMEPLAY_SHOTS))
         menu.convert('RGBA').save(shots / 'Keys.png', compress_level=1)
         with self.assertRaisesRegex(RuntimeError, 'Duplicate.*Settings and Keys'):
             Release.gameplay_manifest(self.saved)

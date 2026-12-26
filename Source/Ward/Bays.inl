@@ -419,6 +419,7 @@ void AWardHUD::EndCall(int Side)
     Notice = Side ? TEXT("ノック成功！  ご歓談は談話室で   医療 +1") : TEXT("消灯後の密会成功！  患者 +1");
     NoticeTime = 2.6f;
     PopSound(this, Side ? 200 : 680, Side ? 870 : 240, .27f);
+    MarkMoment(WardMoment::Kind::Fountain,Door(CallBay));
     Award(Side);
     // The intervention sets off an absurd pillow fountain.
     for (int J = 0; J < 12; J++)
@@ -426,8 +427,11 @@ void AWardHUD::EndCall(int Side)
         auto A = Root();
         Part(A, {0, 0, 0}, {63, 39, 23}, J % 2 ? Snow : 0xf498ad, 1);
         V P = Door(CallBay) + V(0, 0, 115);
+        const V Launch=R(0, 30 * J, 0).RotateVector(V(420, 0, 390 + J * 12));
+        // 決勝点では時間が止まるので、最後の一枚でも12個が扇状に見える位置に置く。
+        if (Mode==2) P+=Launch*.18+V(0,0,-18.63);
         A->SetActorLocation(P);
-        Shots.Add({A, P, R(0, 30 * J, 0).RotateVector(V(420, 0, 390 + J * 12)), -3, 0});
+        Shots.Add({A, P, Launch, -3, 0});
     }
 }
 bool AWardHUD::ReadyToKnock()const{
@@ -437,7 +441,7 @@ bool AWardHUD::ReadyToKnock()const{
 void AWardHUD::UpdateCall(float Dt)
 {
     NoticeTime -= Dt;
-    if (!NoCall && !Practice && !CallState && Left <= NextCall && Left > 11)
+    if (!NoCall && !Practice && !Patrol.Active() && !CallState && Left <= NextCall && Left > 11)
     {
         NextCall = Left - 6;
         if ((!Test||Series) && MatchRandom.FRand() > .8)

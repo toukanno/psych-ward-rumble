@@ -11,6 +11,7 @@ from urllib.parse import quote
 from zipfile import ZipFile
 
 import VisualQA
+from ReleaseEvidence import GAMEPLAY_SHOTS
 
 SUITES = {
     "VisualQA": ("人物・首元", VisualQA.validate),
@@ -21,6 +22,9 @@ SUITES = {
 }
 LABELS = {
     "Curtain": "カーテン", "Settings": "設定", "Keys": "操作キー",
+    "ComicSpill": "カート急停止・飛び出す枕", "ComicPatrol": "院長巡回・全員知らん顔",
+    "ComicQuilt": "布団返し", "ComicApproved": "巨大ハンコ・承認済",
+    "ComicRejected": "巨大ハンコ・要再提出", "ComicReplay": "珍プレー再生",
     **{f"Ward{n}": f"開始から {n} 秒" for n in range(1, 43)},
     "left-45": "左向き 45°", "right-45": "右向き 45°",
     "front": "正面", "left": "左", "right": "右", "rear": "背面", "high": "上から", "low": "下から",
@@ -186,7 +190,7 @@ def export_frames(stage, destination, report):
         if row["uniform"] == uniform and row["view"] in views:
             frames.append(("VisualQA", row))
     frames.sort(key=lambda item: (item[1]["portrait"], views.index(item[1]["view"])))
-    if len(frames) != 6 * len(views) or len(gameplay) != 20:
+    if len(frames) != 6 * len(views) or len(gameplay) != len(GAMEPLAY_SHOTS):
         raise ValueError("Incomplete portrait or gameplay review")
     frames.extend(("Test", row) for row in gameplay.values())
     review = {key: report[key] for key in ("run", "engine", "sourceSHA256")}
@@ -220,7 +224,7 @@ def generate(stage, baseline=None):
     # 旧形式の専用撮影だけの実行先にも対応する。
     groups = {key: value[0] for key, value in SUITES.items()}
     if (stage / "Test/manifest.json").is_file():
-        groups["Test"] = "通常プレイ・設定"
+        groups["Test"] = "通常プレイ・設定・珍プレー"
     for suite, title in groups.items():
         saved = stage / suite / "Saved"
         rows = read_shots(saved, suite)

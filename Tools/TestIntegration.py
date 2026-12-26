@@ -104,6 +104,16 @@ class Integration(unittest.TestCase):
         runtime.update("UniqueSlotRole"+str(i) for i in range(3))
         self.assertEqual(runtime,Release.REQUIRED)
 
+    def test_comic_capture_names_match_the_game(self):
+        source=(SOURCE/"ComedyQA.inl").read_text(encoding="utf8")
+        names=re.search(r'\bNames\s*\[\s*\d*\s*\]\s*=\s*\{([^}]+)\}',source)
+        self.assertIsNotNone(names)
+        captures=tuple(re.findall(r'TEXT\("([^"]+)"\)',names.group(1)))
+        self.assertEqual(captures,Release.COMIC_SHOTS)
+        self.assertEqual(len(set(captures)),6)
+        self.assertEqual(Release.GAMEPLAY_SHOTS[-6:],captures)
+        self.assertEqual(len(set(Release.GAMEPLAY_SHOTS)),26)
+
     def test_five_render_suites(self):
         self.assertEqual(len(VisualQA.expected()),216)
         expected=dict(VisualQA=216,EnvironmentQA=28,PoseQA=90,FacilityQA=16,HandQA=36)

@@ -120,7 +120,8 @@ void AWardHUD::RecordQA(){
     CallState=2; CallBay=4; CallTime=1;Couple[0]=4;Couple[1]=5;Responder=0;
     People[0].P=Door(4)-V(0,100,0);Points[1]=6;
     Play(.016f);
-    Check(TEXT("KnockWin"),Mode==2&&Points[1]==7&&People[0].Knocks==1&&!CallState&&Shots.Num()==12);
+    Check(TEXT("KnockWin"),Mode==2&&Points[1]==7&&People[0].Knocks==1&&!CallState&&Shots.Num()==12&&
+          V::Dist2D(Shots[0].P,Shots[6].P)>120);
     Damage(0,3,200,V(1,0,0));
     Check(TEXT("FrozenScore"),Points[1]==7&&People[3].HP==100);
     Fresh(0);
@@ -249,18 +250,20 @@ void AWardHUD::RecordQA(){
     FFileHelper::SaveStringToFile(FirstTrace+TEXT("---\n")+SecondTrace,
         *(FPaths::ProjectSavedDir()/TEXT("ReplayTrace.txt")));
     Fresh(0);
-    FString ValidKeys, DuplicateKeys, MissingKeys, ReservedKeys, CustomKeys;
-    for(int i=0;i<10;i++){
+    FString ValidKeys, DuplicateKeys, MissingKeys, ReservedKeys, CustomKeys, LegacyKeys;
+    for(int i=0;i<ActionCount;i++){
+        if(i<10)LegacyKeys+=(i==0?EKeys::RightMouseButton:InitialKeys[i]).ToString()+TEXT(",");
         ValidKeys+=InitialKeys[i].ToString()+TEXT(",");
         DuplicateKeys+=InitialKeys[i==1?0:i].ToString()+TEXT(",");
         ReservedKeys+=(i==0?EKeys::Escape:InitialKeys[i]).ToString()+TEXT(",");
         CustomKeys+=(i==0?EKeys::Z:InitialKeys[i]).ToString()+TEXT(",");
-        if(i!=3)MissingKeys+=InitialKeys[i].ToString()+TEXT(",");
+        if(i!=3 && i<10)MissingKeys+=InitialKeys[i].ToString()+TEXT(",");
     }
-    FKey Restored[10];
+    FKey Restored[ActionCount];
     bool Valid=RestoreKeys(ValidKeys,Restored);
-    auto DefaultsRestored=[&](){for(int i=0;i<10;i++)if(Restored[i]!=InitialKeys[i])return false;return true;};
+    auto DefaultsRestored=[&](){for(int i=0;i<ActionCount;i++)if(Restored[i]!=InitialKeys[i])return false;return true;};
     Valid&=DefaultsRestored();
+    Valid&=RestoreKeys(LegacyKeys,Restored)&&Restored[0]==EKeys::RightMouseButton&&Restored[10]==EKeys::LeftControl;
     Valid&=RestoreKeys(CustomKeys,Restored)&&Restored[0]==EKeys::Z;
     for(const FString &Bad : {DuplicateKeys,MissingKeys,ReservedKeys,ValidKeys+TEXT("W,"),FString(TEXT("invalid"))}){
         Valid&=!RestoreKeys(Bad,Restored)&&DefaultsRestored();
@@ -377,7 +380,86 @@ void AWardHUD::RecordQA(){
     Shots.Add({Root(),V(-370,0,114),V(1280,0,0),0,0});
     for(int k=0;k<12&&!Shots.IsEmpty();k++)Play(.04f);
     Check(TEXT("AllyShot"),PassAlly&&People[1].HP==100&&People[3].HP==86&&Shots.IsEmpty());
-    Fresh(0);
+    {
+        // 撃ち返した枕は医療側の弾。帰路に入った味方を通過し、元の投手には枕の威力で当たる。
+        Fresh(1);
+        People[0].P=V::ZeroVector;
+        People[3].P=V(-245,0,0);
+        People[0].Quilt.Start(People[0].Job,180.);
+        Shots.Add({Root(),V(-80,0,114),V(1280,0,0),3,0});
+        Play(.02f);
+        Check(TEXT("QuiltReflect"),Shots.Num()==1 && Shots[0].Reflected && Shots[0].Owner==0 &&
+              Shots[0].V.X==-1280 && Shots[0].Distance==0 && Shots[0].Age==0 &&
+              People[0].HP==100 && People[0].Quilt.Impact>0 && !People[0].Quilt.Active());
+        const bool Cooling=!People[0].Quilt.Start(People[0].Job,180.);
+        Shots.Add({Root(),People[0].P+V(-72,0,114),V(1280,0,0),3,0});
+        Play(.01f);
+        Check(TEXT("QuiltSingle"),Cooling && People[0].HP==86 && Shots.Num()==1 && Shots[0].Reflected);
+        People[1].P=V(-120,0,0);
+        for(int Step=0; Step<20 && !Shots.IsEmpty(); ++Step) Play(.01f);
+        Check(TEXT("QuiltReturn"),Shots.IsEmpty() && People[1].HP==100 && People[3].HP==86 && Deal[0]==14);
+
+        Fresh(0);
+        People[0].P=V(-245,0,0);
+        People[3].P=V::ZeroVector;
+        Shots.Add({Root(),V(-80,0,114),V(1280,0,0),0,0});
+        Play(.02f);
+        Check(TEXT("QuiltDefaultCPU"),Options[15]==1 && Shots.IsEmpty() &&
+              People[3].HP==86 && People[3].Quilt.Cooldown==0.);
+
+        // 巡回中は投球準備を解除し、新たな投球・必殺技・密会を止める。巡回後は再開する。
+        Fresh(0);
+        People[0].P=V::ZeroVector;
+        People[3].P=V(190,0,0);
+        Patrol.Advance(10.99,Left,false,0);
+        NextCall=91;
+        UpdateCall(.001f);
+        const bool Waiting=Patrol.Warning() && !CallState;
+        People[0].Charging=true;
+        People[0].Fire=.2f;
+        People[0].Power=People[3].Power=People[3].Fire=0;
+        Play(.02f);
+        const bool QuietOnly=Patrol.Quiet() && !CallState;
+        Check(TEXT("PatrolQuiet"),QuietOnly && !People[0].Charging && !People[3].Charging &&
+              Shots.IsEmpty() && ShotCount==0 && Casts[0]==0 && Casts[1]==0);
+        Patrol.Advance(WardPatrol::QuietSeconds,Left,false,0);
+        Play(.01f);
+        Check(TEXT("PatrolOverlap"),Waiting && QuietOnly && !Patrol.Active() && CallState==1 && Casts[0]==1);
+
+        // 判子は落下前にダメージを与えず、着地時に一度だけ命中・空振りを決める。
+        Fresh(2);
+        People[0].P=V(-360,0,0);
+        People[3].P=V::ZeroVector;
+        Shots.Add({Root(),V::ZeroVector,V::ZeroVector,-2,.50f,0});
+        Play(.01f);
+        const bool Falling=Shots.Num()==1 && !Shots[0].Landed && People[3].HP==100;
+        Play(.01f);
+        const bool Approved=Shots.Num()==1 && Shots[0].Landed && Shots[0].Connected &&
+                            People[3].HP==66 && Callout==TEXT("承認済");
+        Play(.01f);
+        Check(TEXT("StampHit"),Falling && Approved && People[3].HP==66 && Hits[2]==1);
+        Shots.Add({Root(),People[0].P,V::ZeroVector,-2,.50f,0});
+        Play(.02f);
+        Check(TEXT("StampMiss"),Shots.Num()==2 && Shots[1].Landed && !Shots[1].Connected &&
+              People[0].HP==100 && People[3].HP==66 && Callout==TEXT("要再提出"));
+
+        // 誰にも当たらずにワゴンが壁に衝突した時だけ荷台の枕が飛び出す。
+        Fresh(1);
+        People[0].P=V(165,676,0);
+        People[0].Drive=V(0,1,0);
+        People[0].V=People[0].Drive*1640.;
+        People[0].Dash=.2f;
+        Play(.025f);
+        auto CargoCount=[this](){
+            int Count=0;
+            for(const auto &Item:Cargo) if(Item.Body) ++Count;
+            return Count;
+        };
+        Check(TEXT("CartSpill"),People[0].Dash==0 && !People[0].SpecialHit &&
+              CargoCount()==WardCargo::Count && Shots.IsEmpty());
+        Fresh(0);
+        Check(TEXT("CartReset"),CargoCount()==0);
+    }
     Shots.Add({Root(),V(0,0,114),V(1280,0,0),0,.8f});
     Shots[0].Distance=ThrowRange-5;
     Play(.01f);
