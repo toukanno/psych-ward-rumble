@@ -102,11 +102,24 @@ void AWardHUD::BuildBays()
     for (int Sign : {-1,1})
     {
         const double X = Sign * 440.;
-        // Prototype padded islands share the same footprint as gameplay collision.
-        Part(Lounge,{X,0,35},{200,230,70},0x3e666e);
-        Part(Lounge,{X,0,92},{200,230,44},0x517b81);
-        Part(Lounge,{X,0,116},{184,214,5},0xb7ccbd);
+        // Two upholstered booth islands, inside the same collision footprints.
+        Part(Lounge,{X,0,1},{258,286,2},0x9b896b);
+        Part(Lounge,{X,0,26},{192,222,52},0x544b42);
+        Part(Lounge,{X,0,51},{200,230,22},0x426e70,1);
+        Part(Lounge,{X+Sign*83,0,84},{34,230,70},0x426e70,1);
+        for (int End : {-1,1})
+            Part(Lounge,{X,End*98.,74},{200,34,46},0x365b60,1);
+        for(int Cushion=-1;Cushion<=1;++Cushion)
+        {
+            Part(Lounge,{X-Sign*8,Cushion*57.,64},{138,54,13},0x6d9a94,1);
+            Part(Lounge,{X+Sign*70,Cushion*57.,100},{22,54,37},0x6d9a94,1);
+        }
+        Part(Lounge,{X-Sign*42,-36,79},{42,30,12},0xd0af89,1);
+        Part(Lounge,{X-Sign*46,42,80},{42,28,12},0xd7d9c1,1);
     }
+    Part(Lounge,{0,0,1},{300,490,2},0x537b7d);
+    for(int Mark:{-1,1})
+        Part(Lounge,{Mark*137.,0,2},{5,472,1},0xb4c7b6);
     Dividers = Root();
     Curtain = Root();
     Curtain->SetActorHiddenInGame(true);

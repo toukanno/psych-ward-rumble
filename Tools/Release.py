@@ -1,5 +1,6 @@
 """Unreal version-checked local release pipeline. Only --cloud can contact Epic for auto-rigging."""
 import argparse
+import csv
 import datetime
 import hashlib
 import json
@@ -18,8 +19,10 @@ DIST = ROOT / 'Dist'
 DIST.mkdir(exist_ok=True)
 from EnginePath import find_engine, read_engine_version
 import shutil
+from ReleaseEvidence import validate_matrix, validate_series
+from CompareBench import load as load_benchmark
 UE = None
-REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice PracticeToNormal FrozenSimulation DisableActiveCall ReplayPhase KeySettingsRestore Elbows'.split())
+REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice PracticeToNormal FrozenSimulation DisableActiveCall ReplayPhase KeySettingsRestore Elbows ReplayTrace SweptContact SweptWall LoungeCollision RoundPresets'.split())
 STATUS = DIST / 'ReleaseStatus.txt'
 LOGS = ROOT / 'Saved' / 'Release'
 LOGS.mkdir(parents=True, exist_ok=True)
@@ -106,13 +109,76 @@ def preflight(cloud):
     if cloud and not (UE/'Plugins/MetaHuman/MetaHumanCharacter/Content/Optional').is_dir():
         raise RuntimeError('Epic Launcherで MetaHuman Creator Core Data を追加してください')
 
+def hash_file(path):
+    digest=hashlib.sha256()
+    with Path(path).open("rb") as source:
+        for part in iter(lambda:source.read(1024*1024),b""):
+            digest.update(part)
+    return digest.hexdigest()
+
+def source_revision():
+    def git(*args):
+        return subprocess.check_output(["git",*args],cwd=ROOT,text=True).strip()
+    revision=git("rev-parse","HEAD")
+    if git("status","--porcelain","--untracked-files=no"):
+        raise RuntimeError("Steam候補のソースに未コミット変更があります。先にコミットしてください")
+    return revision
+
+def check_windows_payload(win):
+    for exe in (win/"Ward.exe",win/"Ward/Binaries/Win64/Ward-Win64-Shipping.exe"):
+        with exe.open("rb") as handle:
+            if handle.read(2)!=b"MZ":raise RuntimeError(f"Not a PE executable: {exe}")
+    paks=win/"Ward/Content/Paks"
+    if not any(p.is_file() and p.stat().st_size>0 for p in paks.glob("*.pak")) and not (
+        any(p.stat().st_size>0 for p in paks.glob("*.utoc")) and any(p.stat().st_size>0 for p in paks.glob("*.ucas"))):
+        raise RuntimeError("Missing packaged game content")
+
+def release_suite(stage):
+    # These are real runtime jobs, never mock a successful result in a release.
+    exe=stage/"Windows/Ward.exe"
+    for name,flag in (("Series","-WardSeries"),("Matrix","-WardMatrix")):
+        user=stage/name
+        require_fresh(user)
+        run(name+" game simulation",[exe,flag,"-RenderOffscreen","-windowed","-ResX=1280","-ResY=720",
+            "-unattended","-NoSound",f"-UserDir={user}"],timeout=7200)
+    series=stage/"Series/Saved/Series.csv"
+    matrix=stage/"Matrix/Saved/Matrix.csv"
+    benchmark=stage/"Groom1080.csv"
+    validate_series(series)
+    summary=validate_matrix(matrix)
+    run("Benchmark Windows",[sys.executable,ROOT/"Tools/Benchmark.py",exe,"--output",benchmark],timeout=2100)
+    load_benchmark(benchmark)
+    return {"Series.csv":series,"Matrix.csv":matrix,"Groom1080.csv":benchmark},summary
+
+def asset_inventory(path):
+    # Inventory identifies source materials; rights and licenses require separate manual evidence.
+    candidates=[]
+    for folder in ("Content","Config","Source","Tools","Plugins"):
+        root=ROOT/folder
+        if root.is_dir():
+            for item in root.rglob("*"):
+                if item.is_file() and item.stat().st_size>0 and not item.is_symlink() and not any(
+                        part in ("Binaries","Intermediate","__pycache__","Saved",".git") for part in item.relative_to(ROOT).parts):
+                    candidates.append(item)
+    with path.open("w",newline="",encoding="utf-8") as file:
+        writer=csv.writer(file);writer.writerow(["Path","Size","SHA256"])
+        for item in sorted(candidates):
+            writer.writerow([item.relative_to(ROOT).as_posix(),item.stat().st_size,hash_file(item)])
+
 def release(args):
     global UE
     status('事前確認')
+    steam=getattr(args,"steam",False)
+    if steam and sys.platform!="win32":
+        raise RuntimeError("Steam候補は実際の Windows + UE 5.9 環境でのみ生成できます")
+    revision=source_revision() if steam else None
     UE = find_engine()
     engine_version = read_engine_version(UE)
     preflight(args.cloud and not all(h.is_file() for h in HEADS))
-    strict = args.cloud or args.verify_cloud
+    strict = args.cloud or args.verify_cloud or steam
+    if steam:
+        if engine_version[:2]!=(5,9):raise RuntimeError("Steam候補には UE 5.9 が必要です")
+        check_heads()
     if not args.verify_cloud and not args.test_local:
         run('Build Editor', ['cmd.exe', '/d', '/c', 'Build.cmd'], {'WARD_ENGINE':str(UE)})
         if args.cloud and not all(h.is_file() for h in HEADS):
@@ -136,7 +202,33 @@ def release(args):
     name = archive_name(engine_version, strict)
     stage = Path(tempfile.mkdtemp(prefix=name+'-', dir=LOGS))
     run('Package Shipping', ['cmd.exe','/d','/c','Package.cmd'], {'WARD_ARCHIVE': str(stage), 'WARD_ENGINE': str(UE)})
-    verify_and_archive(stage, name, strict, engine_version)
+    if steam:
+        check_windows_payload(stage/"Windows")
+        reports=test(stage,strict)
+        evidence,summary=release_suite(stage)
+        if source_revision()!=revision:raise RuntimeError("ビルド中にソースのコミットが変更されました")
+        inventory=stage/"AssetInventory.csv"
+        asset_inventory(inventory);evidence[inventory.name]=inventory
+        for item in sorted((stage/"Test/Saved").glob("RigTest*.txt")):
+            evidence[item.name]=item
+        evidence["Cases.txt"]=stage/"Test/Saved/Cases.txt"
+        evidence["ReplayTrace.txt"]=stage/"Test/Saved/ReplayTrace.txt"
+        for item in sorted((stage/"Test/Saved/Screenshots/Windows").glob("*.png")):
+            evidence["Screenshots/"+item.name]=item
+        for log in ("Build","CheckCast","Prepare","Resample","CheckNeck","Package","Test","Series","Matrix","Benchmark"):
+            evidence["Logs/"+log+".log"]=LOGS/(log+".log")
+        destination=DIST/"SteamCandidates"/stage.name
+        partial=destination.with_name(destination.name+".partial")
+        partial.mkdir(parents=True,exist_ok=False)
+        verify_and_archive(stage,name,strict,engine_version,destination=partial,
+            evidence=evidence,summary=summary,revision=revision,reports=reports)
+        from SteamGate import make_manual_template,validate_candidate
+        validate_candidate(partial/(name+".json"))
+        make_manual_template(partial/(name+".json"),partial/"ManualChecks.json")
+        partial.rename(destination)
+        status(f"Automated Steam candidate: {destination.name}; manual/rights/Steam review pending")
+    else:
+        verify_and_archive(stage, name, strict, engine_version)
 
 
 def archive_name(version, strict):
@@ -145,8 +237,10 @@ def archive_name(version, strict):
     return prefix + ('-MetaHuman' if strict else '-Local')
 
 
-def verify_and_archive(stage, name, strict, engine_version):
-    reports = test(stage, strict)
+def verify_and_archive(stage, name, strict, engine_version, *, destination=None,
+                       evidence=None,summary=None,revision=None,reports=None):
+    if reports is None:reports=test(stage,strict)
+    destination=DIST if destination is None else destination
     status('Checking Windows archive')
     temp = stage / (name + '.zip')
     with zipfile.ZipFile(temp, 'w', zipfile.ZIP_DEFLATED, compresslevel=1) as z:
@@ -157,28 +251,37 @@ def verify_and_archive(stage, name, strict, engine_version):
         bad = z.testzip()
         if bad or 'Windows/Ward.exe' not in z.namelist():
             raise RuntimeError(f'Archive validation failed: {bad}')
-    sha = hashlib.sha256()
-    with temp.open('rb') as source:
-        for part in iter(lambda: source.read(1024*1024), b''):
-            sha.update(part)
-    report = stage / (name + '.json')
-    report.write_text(json.dumps({'sha256':sha.hexdigest(), 'rigs':reports,
-        'cases':(stage/'Test/Saved/Cases.txt').read_text(encoding='utf-8-sig').splitlines(),
-        'cloudRequired':strict,'engineVersion':'.'.join(map(str,engine_version)),'finished':datetime.datetime.now().isoformat()}, indent=2))
-    temp.replace(DIST / temp.name)
-    report.replace(DIST / report.name)
-    status(f'Passed: {name}.zip (6 rigs, game test, ZIP CRC). Build: {stage.name}')
+    report=stage/(name+".json")
+    metadata={"sha256":hash_file(temp),"rigs":reports,
+        "cases":(stage/"Test/Saved/Cases.txt").read_text(encoding="utf-8-sig").splitlines(),
+        "cloudRequired":strict,"engineVersion":".".join(map(str,engine_version)),
+        "finished":datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    if evidence is not None:
+        hashes={}
+        for relative,source in evidence.items():
+            target=destination/"Evidence"/relative
+            target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(source,target);hashes[relative]=hash_file(target)
+        metadata.update({"schema":2,"candidateType":"steam-automated","sourceCommit":revision,
+            "archive":temp.name,"seriesRuns":90,"matrixRuns":90,"matrixSummary":summary,"evidence":hashes})
+    report.write_text(json.dumps(metadata,indent=2),encoding="utf-8")
+    temp.replace(destination/temp.name)
+    report.replace(destination/report.name)
+    status(f'{"Archive built; final evidence check pending" if evidence is not None else "Passed"}: {name}.zip (6 rigs, game test, ZIP CRC). Build: {stage.name}')
 
 
 if __name__ == '__main__':
-    import msvcrt
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--cloud', action='store_true')
     mode.add_argument('--verify-cloud', action='store_true')
     mode.add_argument('--local', action='store_true')
     mode.add_argument('--test-local', action='store_true')
+    mode.add_argument('--steam', action='store_true', help='local strict UE 5.9 candidate with full automated suite; never uploads')
     args = parser.parse_args()
+    if sys.platform!="win32":
+        parser.exit(1,"Windows + matching Unreal Engine is required for an actual build.\n")
+    import msvcrt
     with (LOGS / 'build.lock').open('a+b') as lock:
         limit = time.monotonic() + 1800
         while True:

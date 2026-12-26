@@ -141,6 +141,31 @@ void AWardHUD::RecordQA(){
     Check(TEXT("ReplayPhase"),Replay&&RoundTime==SimulatedTime);
     Time=OriginalTime;
 
+    // Longer trace comparison with active attacks and specials, not only initial movement.
+    auto Trace=[&](){
+        FString Data;
+        for(auto &P:People){P.Fire=0;P.Power=0;}
+        for(int Frame=0;Frame<300;++Frame)
+        {
+            if(Mode==1)Play(1.f/30);
+            if(Frame%30!=29)continue;
+            Data+=FString::Printf(TEXT("%d,%d,%d,%d,%d,%d"),Frame,Mode,Points[0],Points[1],CallState,Shots.Num());
+            for(const auto &P:People)Data+=FString::Printf(TEXT(",%d:%d:%d:%d:%d"),
+                FMath::RoundToInt(P.P.X*10),FMath::RoundToInt(P.P.Y*10),FMath::RoundToInt(P.HP*10),P.Target,
+                FMath::RoundToInt(P.Wait*100));
+            Data+=TEXT("\n");
+        }
+        return Data;
+    };
+    Fresh(0);
+    const FString FirstTrace=Trace();
+    Time+=173;ReplaySeed=true;Fresh(0);
+    const FString SecondTrace=Trace();
+    Time=OriginalTime;
+    Check(TEXT("ReplayTrace"),FirstTrace==SecondTrace&&!FirstTrace.IsEmpty());
+    FFileHelper::SaveStringToFile(FirstTrace+TEXT("---\n")+SecondTrace,
+        *(FPaths::ProjectSavedDir()/TEXT("ReplayTrace.txt")));
+    Fresh(0);
     FString ValidKeys, DuplicateKeys, MissingKeys, ReservedKeys, CustomKeys;
     for(int i=0;i<10;i++){
         ValidKeys+=InitialKeys[i].ToString()+TEXT(",");
@@ -177,5 +202,40 @@ void AWardHUD::RecordQA(){
         Bends&=Sides==3;
     }
     Check(TEXT("Elbows"),Bends);
+    Fresh(0);
+    // Lower slot index is farther away: swept intersection must pick nearer slot.
+    People[0].P=V(0,-300,0);
+    People[3].P=V(0,250,0);People[4].P=V(0,0,0);People[5].P=V(600,500,0);
+    V From(0,-250,114),To(0,350,114);
+    double Fraction=2;
+    const bool Nearest=ProjectileContact(0,From,To,true,Fraction)==4 && Fraction>=0 && Fraction<.5;
+    People[4].Safe=1;
+    const bool PassSafe=ProjectileContact(0,From,To,true,Fraction)==3;
+    People[4].Safe=0;People[4].Dash=.2f;
+    const bool PassDash=ProjectileContact(0,From,To,true,Fraction)==3;
+    Check(TEXT("SweptContact"),Nearest&&PassSafe&&PassDash);
+    Fresh(0);
+    People[0].P=V(165,500,0);People[3].P=V(165,850,0);
+    People[4].P=V(-450,0,0);People[5].P=V(450,0,0);
+    From=V(165,550,114);To=V(165,930,114);
+    const bool WallFirst=ProjectileContact(0,From,To,false,Fraction)<0&&Fraction<1;
+    People[4].P=V(165,610,0);
+    const bool TargetFirst=ProjectileContact(0,From,To,false,Fraction)==4&&Fraction<.3;
+    Check(TEXT("SweptWall"),WallFirst&&TargetFirst);
+    Fresh(0);
+    RoundArena=1;
+    const bool Stage=WallHit(V(440,0,0),29)&&!WallHit(V(0,0,0),29)&&
+        !Sight(V(440,-200,0),V(440,200,0))&&Sight(V(0,-200,0),V(0,200,0))&&
+        Constrain(V(440,-200,0),V(440,200,0)).Y<0;
+    RoundArena=0;
+    Check(TEXT("LoungeCollision"),Stage);
+    Fresh(0);
+    RoundTarget=3;RoundDuration=45;Left=45;Points[0]=2;Award(0);
+    const bool Short=Mode==2&&Points[0]==3;
+    Fresh(0);RoundTarget=10;RoundDuration=120;Left=120;Points[0]=7;
+    Play(.016f);
+    Check(TEXT("RoundPresets"),Short&&Mode==1&&Left>119);
+    Fresh(0);
+
     FFileHelper::SaveStringToFile(Result,*(FPaths::ProjectSavedDir()/TEXT("Cases.txt")));
 }

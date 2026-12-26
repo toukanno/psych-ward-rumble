@@ -127,3 +127,7 @@ c++ -std=c++17 -Wall -Wextra -Werror -pedantic Tools/TestSettingsRules.cpp -o wa
 - 新規ステージ、カメラ、ゲームパッド、CPU強度、WardSeries、Shipping ビルドは Windows 実機での確認が必要。
 - UE 5.8 / 5.9 は同一PC・GPU・ドライバー・解像度で各版の Benchmark.py を実行し、`python Tools/CompareBench.py <5.8のGroom1080.csv> <5.9のGroom1080.csv>` で中央値を比較する。実測値は未取得。
 - 新規キャラクターの仕様案と素材台帳の残作業は ContentPlan59.md を参照。
+
+### Steam出荷候補（UE 5.9 / Windows限定）
+
+`SteamRelease59.cmd` が既存の個別リグを使ってエディター、Shipping、WardTest、合計180試合、1080pの6回測定を実行する。すべて成功した場合のみ、固有フォルダーに候補ZIPと証拠を生成する。実機操作、素材権利、Steam非公開インストールのチェックは別途記録する。Steam向けステージングは `Tools/SteamGate.py` で手動実行し、Steamへの接続・アップロード・公開を行わない。詳細は SteamRelease59.md。
