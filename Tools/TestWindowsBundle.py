@@ -9,6 +9,7 @@ import zipfile
 from PIL import Image
 
 import WindowsBundle as bundle
+from ReleaseEvidence import GAMEPLAY_SHOTS
 
 
 class Delivery(unittest.TestCase):
@@ -19,7 +20,7 @@ class Delivery(unittest.TestCase):
         self.stage = self.root/"Saved/Release/tmp"
         self.win = self.stage/"Windows"
         self.builds = self.root/"Dist/TestBuilds"
-        self.report = dict(run="1234", engine="5.9.0", sourceSHA256="0"*64, screenshots={"Test":20},
+        self.report = dict(run="1234", engine="5.9.0", sourceSHA256="0"*64, screenshots={"Test":len(GAMEPLAY_SHOTS)},
                            generatedSHA256="1"*64, seriesMatches=90, matrixMatches=90, benchmark={"runs":12})
         audit=bundle.AssetAudit
         for key,value in (("DIMENSIONS",{}),("PROFILE_DIMENSIONS",{n:(16,16) for n in audit.PROFILE_DIMENSIONS})):

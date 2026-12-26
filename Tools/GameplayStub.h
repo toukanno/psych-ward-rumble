@@ -2,6 +2,9 @@
 // 対戦判定だけを実行する。描画、入力機器、音声、UE の乱数列は再現しない。
 #include "BayMathStub.h"
 #include "MatchRules.h"
+#include "WardQuilt.h"
+#include "WardPatrol.h"
+#include "WardMoment.h"
 #include "SettingsRules.h"
 #include "WardSecondary.h"
 #include "WardExpression.h"
@@ -105,8 +108,9 @@ struct AHUD
     std::deque<AActor> Actors;
     AActor* Root(){return &Actors.emplace_back();}
     AActor* PlayerOwner=Root();
-    void Part(AActor*,V,V,int,int=0){}
+    void Part(AActor*,V,V,int,int=0,float=0,USceneComponent* = nullptr,R=R{}){}
 };
 struct FContender;
 inline void ApplyMotion(FContender&,int,double,float,V,bool=false){}
 inline void PopSound(void*,int,int,float){}
+inline void WardPatrolPose(FContender&,int,double,bool){}

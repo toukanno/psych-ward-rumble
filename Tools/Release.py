@@ -22,10 +22,14 @@ DIST = ROOT / 'Dist'
 DIST.mkdir(exist_ok=True)
 from EnginePath import find_engine, read_engine_version
 import shutil
-from ReleaseEvidence import GAMEPLAY_SHOTS, validate_groom1080, validate_matrix, validate_series
+from ReleaseEvidence import COMIC_SHOTS, GAMEPLAY_SHOTS, validate_groom1080, validate_matrix, validate_series
 GAMEPLAY_SIZE = (1280, 720)
 UE = None
 REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice PracticeToNormal FrozenSimulation DisableActiveCall ReplayPhase KeySettingsRestore Elbows Knees ReplayTrace SweptContact SweptWall LoungeCollision RoundPresets KOBodyWall CameraHide CameraRecover CorrectiveDelta MatchLabel FinalRespawn SafeLane AimStable AimReplace AimShield ExcludePrivate AllyShot ShotDistance SlowClock BedCorners LockerCorners DoorGap WallSlide WindowLimit SeatLimit NeckRim FriendlyPush AimFade PillowRadius ThinWall WallImpact ImpactReset RoundTrips RoomTransfer BehindBed RetargetRoom'.split())
+REQUIRED.update({
+    "QuiltReflect", "QuiltSingle", "QuiltReturn", "QuiltDefaultCPU", "PatrolQuiet",
+    "PatrolOverlap", "StampHit", "StampMiss", "CartSpill", "CartReset",
+})
 STATUS = DIST / 'ReleaseStatus59.txt'
 LOGS = ROOT / 'Saved' / 'Release'
 LOGS.mkdir(parents=True, exist_ok=True)
@@ -85,14 +89,6 @@ def check_heads():
             raise RuntimeError(f'個別DNAの人物番号が不一致です。対象 {asset.name}、期待値 {index}')
 
 
-def check_view(shot):
-    with Image.open(shot) as im:
-        im.load()
-        if im.format != 'PNG' or im.width < 320 or im.height < 180:
-            raise RuntimeError(f'Bad screenshot {shot.name}')
-        check_camera_detail(im, shot.name)
-
-
 def check_camera_detail(image, name):
     # スコアと操作バーを除き、画面中央の複数箇所に背景の細部が見えるか調べる。
     w, h = image.size
@@ -146,13 +142,14 @@ def test(build, require_cloud, rhi=None):
     return reports
 
 
-def gameplay_manifest(saved):
-    # 通常プレイのスクリーンショットも比較時に撮影条件と内容を再照合する。
+def gameplay_manifest(saved, *, steam_evidence=False):
+    # Steam候補ではWindowsサブフォルダーを省いて保存する。検証条件は撮影直後と同じに保つ。
+    folder = saved / ('Screenshots' if steam_evidence else 'Screenshots/Windows')
     _, _, rhi = (saved/"Runtime.txt").read_text(encoding="utf-8-sig").strip().partition(" ")
     rows = []
     seen = {}
     for t in GAMEPLAY_SHOTS:
-        shot = saved / 'Screenshots' / 'Windows' / f'{t}.png'
+        shot = folder / f'{t}.png'
         data = shot.read_bytes()
         try:
             # verify はチャンクの整合性のみを検査する。全画素の復号には再オープンが必要。
@@ -168,7 +165,7 @@ def gameplay_manifest(saved):
         # 設定・キー画面などの単純な構図も許可し、ほぼ単色の画像だけを除外する。
         if max(ImageStat.Stat(pixels).stddev) < 2:
             raise RuntimeError(f'Blank screenshot {t}')
-        if t in ('Ward1','Ward3','Ward6','Ward19','Ward42'):
+        if t in ('Ward1','Ward3','Ward6','Ward19','Ward42') or t in COMIC_SHOTS:
             check_camera_detail(pixels, shot.name)
         # PNGの圧縮設定やアルファ値が違っても、見えている同一フレームを検出する。
         digest = hashlib.sha256(pixels.tobytes()).digest()
@@ -343,7 +340,7 @@ def release(args, *, on_stage=None):
         for api in ('d3d11','d3d12'):
             test(stage,strict,api)
             target=stage/('Test-'+api)/'Saved'
-            for key in ('Ward1','Ward3','Ward6','Ward14','Ward42','Curtain'):
+            for key in ('Ward1','Ward3','Ward6','Ward14','Ward42','Curtain') + COMIC_SHOTS:
                 screenshot=target/'Screenshots/Windows'/(key+'.png')
                 shutil.copyfile(screenshot, DIST/f'UE59-{api}-{key}.png')
                 graphics[f'RHI/{api}/{key}.png']=screenshot

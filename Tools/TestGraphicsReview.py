@@ -12,6 +12,7 @@ from zipfile import ZipFile
 import GraphicsReview as review
 import TestSteamGate
 import VisualQA
+from ReleaseEvidence import COMIC_SHOTS
 
 
 class Index(HTMLParser):
@@ -80,8 +81,9 @@ class Review(unittest.TestCase):
             self.assertIsNone(bundle.testzip())
             metadata = json.loads(bundle.read("Review.json"))
             self.assertTrue(metadata["visualReviewRequired"])
-            self.assertEqual(len(metadata["screenshots"]), 50)
-            self.assertEqual(len(bundle.namelist()), 53)
+            self.assertEqual(len(metadata["screenshots"]), 56)
+            self.assertEqual(len(bundle.namelist()), len(metadata["screenshots"]) + 3)
+            self.assertTrue({f"Test/{name}.png" for name in COMIC_SHOTS} <= set(bundle.namelist()))
             for row in metadata["screenshots"]:
                 name = Path(row["file"])
                 path = self.stage / name.parent / "Saved/Screenshots/Windows" / name.name
@@ -94,15 +96,39 @@ class Review(unittest.TestCase):
         from Release import gameplay_manifest
         saved = self.add_gameplay()
         page = review.generate(self.stage)
-        self.assertEqual(len(Index(page).images), 406)
-        self.assertIn("カーテン", page.read_text(encoding="utf8"))
+        self.assertEqual(len(Index(page).images), 412)
+        html = page.read_text(encoding="utf8")
+        self.assertIn("カーテン", html)
+        for name in COMIC_SHOTS:
+            self.assertIn(review.LABELS[name], html)
         shutil.copytree(self.stage, self.previous)
-        self.assertEqual(len(Index(review.generate(self.stage, self.previous)).images), 812)
+        self.assertEqual(len(Index(review.generate(self.stage, self.previous)).images), 824)
         (saved / "Runtime.txt").write_text("5.9.0 D3D12")
         with self.assertRaisesRegex(ValueError, "Capture manifest mismatch: Test"):
             review.generate(self.stage)
         (saved.parent / "manifest.json").write_text(json.dumps(gameplay_manifest(saved)))
-        self.assertEqual(len(Index(review.generate(self.stage, self.previous)).images), 792)
+        self.assertEqual(len(Index(review.generate(self.stage, self.previous)).images), 798)
+
+    def test_legacy_gameplay_baseline_pairs_only_the_original_views(self):
+        self.add_gameplay()
+        shutil.copytree(self.stage, self.previous)
+        manifest = self.previous / "Test/manifest.json"
+        data = json.loads(manifest.read_text())
+        original = []
+        for row in data["screenshots"]:
+            if row["mode"] in COMIC_SHOTS:
+                (self.previous / "Test/Saved" / row["file"]).unlink()
+            else:
+                original.append(row)
+        self.assertEqual(len(original), 20)
+        data.update(count=len(original), screenshots=original)
+        manifest.write_text(json.dumps(data))
+        index = Index(review.generate(self.stage, self.previous))
+        self.assertEqual(len(index.images), 412 + 386 + len(original))
+        for name in COMIC_SHOTS:
+            matches = [item for item in index.images if item["src"].endswith(f"/{name}.png")]
+            self.assertEqual(len(matches), 1)
+            self.assertIn("今回", matches[0]["alt"])
 
     def test_matching_previous_views(self):
         shutil.copytree(self.stage, self.previous)

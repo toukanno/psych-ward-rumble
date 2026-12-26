@@ -5,6 +5,9 @@
 #include "WardSecondary.h"
 #include "WardExpression.h"
 #include "WardCorridor.h"
+#include "WardQuilt.h"
+#include "WardPatrol.h"
+#include "WardMoment.h"
 #include "WardHandheld.h"
 #include "WardMode.generated.h"
 
@@ -32,7 +35,8 @@ struct FContender
     USceneComponent *Legs[2]{};
     USceneComponent *Arms[2]{};
     FVector P{}, V{};
-    USceneComponent *Cart = nullptr;
+    USceneComponent *Cart = nullptr, *QuiltRoot = nullptr;
+    WardQuilt::Guard Quilt;
     USceneComponent *Head = nullptr;
     class UProceduralMeshComponent *Skin = nullptr;
     TArray<FVector> Neutral, Normal, BindPose;
@@ -99,6 +103,7 @@ struct FPropShot
     int Caster = -1;
     bool Landed = false, Connected = false;
     double Distance = 0;
+    bool Reflected = false;
 };
 
 UCLASS()
@@ -112,6 +117,20 @@ class AWardHUD : public AHUD
     FContender People[6];
     TSharedPtr<struct FWardRig> Rigs[6];
     TArray<FPropShot> Shots;
+    struct FWardCargo { AActor *Body=nullptr; FVector Origin{}, Toss{}; float Age=0.f; };
+    FWardCargo Cargo[18]{};
+    void LoadCargo(FContender &F);
+    void SpillCargo(int I);
+    void StepCargo(float Dt);
+    void ResetCargo();
+    void MakeQuilt(FContender &F);
+    void PoseQuilt(FContender &F);
+    WardPatrol::State Patrol;
+    bool QuiltPressed = false;
+    void DressShot(AActor *A, int Kind);
+    void MarkMoment(WardMoment::Kind Event, FVector Focus);
+    void ResetMoments();
+    TSharedPtr<struct FWardHighlights> Highlights;
     bool Lineup = false;
     int Lead = 0;
     AActor *Dividers = nullptr, *Curtain = nullptr;
@@ -150,7 +169,7 @@ class AWardHUD : public AHUD
     FVector SafeSpawn(int I) const;
     float CamPitch = 0, ManualHold = 0;
     bool Choosing = false, EditKeys = false, TitleSettings = false;
-    FKey Bound[10];
+    FKey Bound[11];
     int ActionIndex = 0;
     FString KeyMessage;
     bool KeyMap(bool Load);
@@ -165,9 +184,13 @@ class AWardHUD : public AHUD
     int MenuIndex = 0;
     void Preferences(bool Write);
     void RecordQA();
+    void DrawComedyQA();
+    bool StageComedy(int Scene);
+    int ComedyFrame = 0;
+    bool ReviewMoment = false;
     void SeriesStep();
     void MatrixStep();
-    int ProjectileContact(int ShooterIndex, FVector Old, FVector Next, bool FirstStep, double &Fraction) const;
+    int ProjectileContact(int ShooterIndex, FVector Old, FVector Next, bool FirstStep, double &Fraction, bool Reflected=false) const;
     bool Series = false, Matrix = false, IdleTrial = false;
     int Deal[2]{}, Casts[3]{}, Hits[3]{}, RepeatKO = 0, ShotCount = 0, FirstSide = -1, Streak[2]{}, BestRun[2]{};
     FRandomStream MatchRandom;
@@ -213,6 +236,10 @@ class AWardHUD : public AHUD
     void Play(float Dt);
     void Damage(int I, int J, float D, FVector Dir);
     void Show();
+    void RecordMoment();
+    void ToggleMoment();
+    void StepMoment(float Dt);
+    bool ViewingMoment() const;
 
   public:
     virtual void DrawHUD() override;

@@ -1555,6 +1555,7 @@ void AWardHUD::Make(int I, int Job, int PortraitOverride)
     {
         F.Cart = Joint(A, A->GetRootComponent(), V::ZeroVector);
         InstallFittings(A, F.Cart, WardCorridor::Group::Trolley);
+        LoadCargo(F);
         F.Cart->SetVisibility(false, true);
     }
     auto BodyRoot = A->GetRootComponent();
@@ -1568,6 +1569,7 @@ void AWardHUD::Make(int I, int Job, int PortraitOverride)
         F.Portrait = PortraitOverride;
     if (Series)
         return;
+    MakeQuilt(F);
     const double Scale = WardBody::BodyScale(F.Portrait);
     F.BodyScale = Scale;
     F.Walk = FMath::Fmod(I * .137f, 1.f);
@@ -1599,6 +1601,10 @@ void AWardHUD::Make(int I, int Job, int PortraitOverride)
 }
 
 #include "Bays.inl"
+#include "WardCargo.inl"
+#include "WardPatrol.inl"
+#include "WardQuilt.inl"
+#include "WardMoment.inl"
 void AWardHUD::Award(int Side)
 {
     if (Mode != 1)
@@ -1647,6 +1653,10 @@ V AWardHUD::SafeSpawn(int I) const
 }
 void AWardHUD::BeginRound(int K)
 {
+    ResetMoments();
+    ResetCargo();
+    Patrol.Reset();
+    QuiltPressed = false;
     if (!ReplaySeed)
     {
         auto Preset = WardRules::PresetFor(Test && !Matrix ? 0 : Options[16]);
@@ -1727,6 +1737,10 @@ void AWardHUD::Damage(int I, int J, float D, V Dir)
         F.Windup = 0;
         F.Dash = 0;
         F.Wait = 2.5f;
+        if (F.Cart) F.Cart->SetVisibility(false,true);
+        F.Quilt.Cancel();
+        PoseQuilt(F);
+        MarkMoment(WardMoment::Kind::Knockout, F.P);
         F.Charging = false;
         F.Fire = 0;
         F.Impact = 0;
@@ -1749,6 +1763,41 @@ constexpr double BodyRadius=37.5;
 constexpr double PillowHit=BodyRadius+PillowWidth*.5;
 double AimOpacity(double Distance){return Distance>ThrowRange?.26:1.;}
 }
+void AWardHUD::DressShot(AActor *A, int Kind)
+{
+    if (Kind == 0)
+    {
+        Part(A, {0, 0, 0}, {42, PillowWidth, 21}, 0xf5eee3, 1);
+        Part(A, {0, 0, 0}, {33, 49, 10}, 0xe1e1dc);
+        for (int U : {-1, 1})
+            for (int H : {-1, 1})
+                Part(A, {15. * U, 23. * H, 0}, {9, 11, 7}, 0xf4f1e7, 1);
+    }
+    else if (Kind == 1)
+    {
+        Part(A, {0, 0, 0}, {18, 18, 28}, Snow, 2);
+        Part(A, {0, 0, 0}, {18.4, 18.4, 13}, 0x22778c, 2);
+        Part(A, {0, 0, 16}, {12, 12, 5}, 0x214c66, 2);
+    }
+    else if (Kind == 2)
+    {
+        Part(A, {0, 0, -7}, {31, 31, 9}, 0x753826, 2);
+        Part(A, {0, 0, -12}, {29, 29, 3}, 0x402426, 2);
+        Part(A, {0, 0, 6}, {10, 10, 22}, 0x923d24, 2);
+        Part(A, {0, 0, 16}, {19, 19, 14}, 0xa34d2d, 1);
+    }
+    else if (Kind == -2)
+    {
+        Part(A, {0, 0, 0}, {190, 190, 21}, 0x692c21, 2);
+        Part(A, {0, 0, -14}, {181, 181, 8}, 0x311815, 2);
+        Part(A, {0, 0, 15}, {175, 175, 11}, Steel, 2);
+        Part(A, {0, 0, 55}, {52, 52, 90}, 0x7c3e22, 2);
+        Part(A, {0, 0, 97}, {91, 91, 69}, 0x874825, 1);
+    }
+    else
+        for (int K = 0; K < 8; K++)
+            Part(A, R(0, K * 45, 0).RotateVector(V(244, 0, 0)), {65, 92, 31}, Snow, 1);
+}
 void AWardHUD::AdvanceMatch(float Elapsed)
 {
     // Bound physics work on a stalled frame while preserving elapsed match time.
@@ -1765,7 +1814,7 @@ void AWardHUD::AdvanceMatch(float Elapsed)
         Remaining-=Slice;
     }
 }
-int AWardHUD::ProjectileContact(int ShooterIndex, V Old, V Next, bool FirstStep, double &Fraction) const
+int AWardHUD::ProjectileContact(int ShooterIndex, V Old, V Next, bool FirstStep, double &Fraction, bool Reflected) const
 {
     const V Delta=Next-Old;
     Fraction=WallFraction(Old,Next);
@@ -1778,7 +1827,7 @@ int AWardHUD::ProjectileContact(int ShooterIndex, V Old, V Next, bool FirstStep,
             !WardCombat::Vulnerable(Private(K),Target.Wait,Target.Safe,Target.Dash))continue;
         const V Relative=Old-(Target.P+V(0,0,114));
         const double T=WardCombat::FirstContact(Relative.X,Relative.Y,Relative.Z,Delta.X,Delta.Y,Delta.Z,
-            People[ShooterIndex].Job?51.:PillowHit);
+            People[ShooterIndex].Job && !Reflected ? 51. : PillowHit);
         if(T<Fraction && T<=1 && Sight(Old+Delta*T,Target.P)){Fraction=T;Hit=K;}
     }
     return Hit;
@@ -1809,6 +1858,15 @@ void AWardHUD::Play(float Dt)
     Flash -= Dt;
     if ((NoCall || Practice) && CallState)
         EndCall(-1);
+    StepCargo(Dt);
+    const bool WasWarning = Patrol.Warning(), WasQuiet = Patrol.Quiet();
+    Patrol.Advance(Dt,Left,Practice,CallState,false,FMath::Max(Points[0],Points[1]));
+    if (!WasWarning && Patrol.Warning()) PopSound(this,590,940,.14f);
+    if (!WasQuiet && Patrol.Quiet())
+    {
+        MarkMoment(WardMoment::Kind::Patrol,People[0].P);
+        PopSound(this,490,280,.08f);
+    }
     UpdateCall(Dt);
     if (!Practice)
         Left = Left-Dt < 1.e-5 ? 0. : Left-Dt;
@@ -1819,9 +1877,12 @@ void AWardHUD::Play(float Dt)
         FinishRound();
         return;
     }
+    const bool StartGuard=QuiltPressed;
+    QuiltPressed=false;
     for (int I = 0; I < 6; I++)
     {
         auto &F = People[I];
+        F.Quilt.Tick(Dt);
         if (F.Wait > 0)
         {
             F.Wait -= Dt;
@@ -1981,7 +2042,27 @@ void AWardHUD::Play(float Dt)
                 Move=BestMove;
             }
         }
-        if ((I || !IdleTrial) && !Escort && !Attend && Clear && F.Fire <= 0 &&
+        // 構えは1回の押下につき1回。CPUは最高難度のみ、正面から届く枕に反応する。
+        if (Patrol.Quiet() || Escort || Attend)
+            F.Quilt.Cancel();
+        else if (F.Job && F.Safe<=0 && F.Quilt.Cooldown<=0. && F.Dash<=0 && F.Windup<=0)
+        {
+            if (!Auto && StartGuard)
+                F.Quilt.Start(F.Job,Aim.Rotation().Yaw);
+            else if (Auto && (I || !IdleTrial) && Options[15]==2)
+                for (const auto &Incoming : Shots)
+                {
+                    if (Incoming.Owner<0 || Incoming.Reflected || People[Incoming.Owner].Job!=0) continue;
+                    const V Delta=F.P+V(0,0,114)-Incoming.P;
+                    if (Delta.Size()>315. || V::DotProduct(Delta.GetSafeNormal(),Incoming.V.GetSafeNormal())<.98 ||
+                        V::DotProduct(Aim,Delta.GetSafeNormal())>-.3 || !Sight(F.P,Incoming.P))continue;
+                    F.Quilt.Start(F.Job,(-Incoming.V).Rotation().Yaw);
+                    break;
+                }
+        }
+        const bool CanAttack=!Patrol.Quiet() && !F.Quilt.Visible() && !Escort && !Attend;
+        if (!CanAttack) F.Charging=false;
+        if ((I || !IdleTrial) && CanAttack && Clear && F.Fire <= 0 &&
             (I ? D < 1200 : Test || AutoFire || Down(EKeys::Gamepad_RightTrigger) || Down(Bound[5]) || Down(Bound[4])))
         {
             F.Fire = I ? Cpu.AttackInterval : .68f;
@@ -1994,33 +2075,13 @@ void AWardHUD::Play(float Dt)
             F.Charging = false;
             ShotCount++;
             auto A = Root();
-            if (!F.Job)
-            {
-                Part(A, {0, 0, 0}, {42, PillowWidth, 21}, 0xf5eee3, 1);
-                Part(A, {0, 0, 0}, {33, 49, 10}, 0xe1e1dc);
-                for (int U : {-1, 1})
-                    for (int H : {-1, 1})
-                        Part(A, {15. * U, 23. * H, 0}, {9, 11, 7}, 0xf4f1e7, 1);
-            }
-            else if (F.Job == 1)
-            {
-                Part(A, {0, 0, 0}, {18, 18, 28}, Snow, 2);
-                Part(A, {0, 0, 0}, {18.4, 18.4, 13}, 0x22778c, 2);
-                Part(A, {0, 0, 16}, {12, 12, 5}, 0x214c66, 2);
-            }
-            else
-            {
-                Part(A, {0, 0, -7}, {31, 31, 9}, 0x753826, 2);
-                Part(A, {0, 0, -12}, {29, 29, 3}, 0x402426, 2);
-                Part(A, {0, 0, 6}, {10, 10, 22}, 0x923d24, 2);
-                Part(A, {0, 0, 16}, {19, 19, 14}, 0xa34d2d, 1);
-            }
+            DressShot(A, F.Job);
             A->SetActorLocation(F.P + Aim * 47 + V(0, 0, 114));
             Shots.Add({A, F.P + Aim * 47 + V(0, 0, 114), Aim * 1280, I, 0});
             if (!I)
                 PopSound(this, 330, 620, .075f);
         }
-        if ((I || !IdleTrial) && !Escort && !Attend && Clear && F.Power <= 0 &&
+        if ((I || !IdleTrial) && CanAttack && Clear && F.Power <= 0 &&
             (I || Test ? D < (F.Job == 0   ? 286
                               : F.Job == 1 ? 490
                                            : 750)
@@ -2046,17 +2107,7 @@ void AWardHUD::Play(float Dt)
                         Damage(I, K, 54, (People[K].P - F.P).GetSafeNormal());
                 auto A = Root();
                 A->SetActorLocation(Center);
-                if (F.Job == 2)
-                {
-                    Part(A, {0, 0, 0}, {190, 190, 21}, 0x692c21, 2);
-                    Part(A, {0, 0, -14}, {181, 181, 8}, 0x311815, 2);
-                    Part(A, {0, 0, 15}, {175, 175, 11}, Steel, 2);
-                    Part(A, {0, 0, 55}, {52, 52, 90}, 0x7c3e22, 2);
-                    Part(A, {0, 0, 97}, {91, 91, 69}, 0x874825, 1);
-                }
-                else
-                    for (int K = 0; K < 8; K++)
-                        Part(A, R(0, K * 45, 0).RotateVector(V(244, 0, 0)), {65, 92, 31}, Snow, 1);
+                DressShot(A, F.Job ? -2 : -1);
                 Shots.Add({A, Center, V::ZeroVector, F.Job ? -2 : -1, 0, I});
             }
         }
@@ -2090,12 +2141,21 @@ void AWardHUD::Play(float Dt)
         {
             F.Dash = 0;
             F.V = V::ZeroVector;
+            if (F.Job==1 && !F.SpecialHit)
+            {
+                SpillCargo(I);
+                MarkMoment(WardMoment::Kind::Spill,F.P);
+            }
             if (F.Cart)
                 F.Cart->SetVisibility(false, true);
             PopSound(this, 320, 55, .13f);
         }
         if (!Series)
+        {
             ApplyMotion(F, I, FMath::Min(Speed, V::Dist2D(Previous, F.P) / FMath::Max(.0001f, Dt)), Dt, Aim, Options[19] != 0);
+            if(Patrol.Quiet()) WardPatrolPose(F,I,Patrol.Elapsed(),Options[19]!=0);
+            PoseQuilt(F);
+        }
     }
     for (int N = Shots.Num() - 1; N >= 0; N--)
     {
@@ -2127,6 +2187,7 @@ void AWardHUD::Play(float Dt)
                     }
                 PopSound(this, 119, 34, .27f);
                 Flash = 1.26f;
+                MarkMoment(S.Connected ? WardMoment::Kind::Approved : WardMoment::Kind::Rejected, S.P);
                 Callout = S.Connected ? TEXT("承認済") : TEXT("要再提出");
             }
             if (S.Age > .78f)
@@ -2147,10 +2208,26 @@ void AWardHUD::Play(float Dt)
             S.Distance+=Delta.Size();
             Gone|=S.Distance>=ThrowRange-1.e-6;
             double First=2;
-            const int Hit=ProjectileContact(S.Owner,Old,S.P,S.Age<=Dt,First);
+            const int Hit=ProjectileContact(S.Owner,Old,S.P,S.Age<=Dt,First,S.Reflected);
             if(Hit>=0)
             {
-                Damage(S.Owner,Hit,People[S.Owner].Job?11:14,S.V.GetSafeNormal());
+                auto &Defender = People[Hit];
+                if (Defender.Quilt.Reflect(People[S.Owner].Job,S.Reflected,false,(-S.V).Rotation().Yaw))
+                {
+                    // 接触点から逆方向へ投げ返す。陣営だけ変更し、枕の大きさと威力を保つ。
+                    S.P = Old + Delta*First;
+                    S.Owner = Hit;
+                    S.Reflected = true;
+                    S.V = -S.V;
+                    S.Distance = 0.;
+                    S.Age = 0.f;
+                    S.Body->SetActorLocation(S.P);
+                    PoseQuilt(Defender);
+                    MarkMoment(WardMoment::Kind::Return, Defender.P);
+                    PopSound(this,390,990,.12f);
+                    continue;
+                }
+                Damage(S.Owner,Hit,People[S.Owner].Job && !S.Reflected ? 11:14,S.V.GetSafeNormal());
                 Gone=true;
             }
             else if(First<=1)
@@ -2189,14 +2266,26 @@ void AWardHUD::Show()
         DrawText(Text, Pig(C), X * W - TW * .5f, Y * H, Font, U * Scale);
     };
     FLinearColor BG(.006f, .013f, .028f, .89f);
+    if (ViewingMoment())
+    {
+        const auto &Hilight=*Highlights;
+        Bar(.21f,.035f,.58f,.079f,BG);
+        Label(Hilight.Caption(),.5f,.05f,1.03f,Amber,.55f);
+        Bar(.21f,.86f,.58f,.077f,BG);
+        Label(Pad ? TEXT("珍プレー再生    ×0.75      X / B  戻る") : TEXT("珍プレー再生    ×0.75      V / ESC  戻る"),
+              .5f,.873f,.89f,Snow,.55f);
+        const float Progress=float(FMath::Min(1.,Hilight.Elapsed/Hilight.Film.Length()));
+        Bar(.21f,.931f,.58f*Progress,.006f,Pig(Mint));
+        return;
+    }
     auto DrawSettings = [&]() {
         if (EditKeys)
         {
             Bar(.23, .07, .54, .86, BG);
             Label(TEXT("操作設定   /   キー割り当て"), .5, .105, 1.2, Amber);
-            for (int i = 0; i < 10; i++)
+            for (int i = 0; i < ActionCount; i++)
             {
-                float Y = .202f + i * .052f;
+                float Y = .185f + i * .048f;
                 if (ActionIndex == i)
                     Bar(.29, Y - .005, .42, .048, Pig(0x215863));
                 Label(Actions[i], .4, Y, .93);
@@ -2279,9 +2368,9 @@ void AWardHUD::Show()
                       : (Pad ? TEXT("十字キー  設定    START  再開    B  役変更    BACK  終了")
                              : TEXT("↑ ↓  項目     ← →  変更     P  再開     B  役変更     ESC  終了")),
                   .5, .844, .8, Amber);
-            Label(Pad ? TEXT("左  移動    RT  攻撃    A  必殺技    X  ノック    Y  視点")
-                      : FString::Printf(TEXT("%s  攻撃   %s  必殺技   %s  ノック   %s  視点   TAB  キー変更"), *KeyName(4),
-                                        *KeyName(6), *KeyName(8), *KeyName(9)),
+            Label(Pad ? TEXT("左 移動   RT 攻撃   LT 布団返し   A 必殺技   X ノック   Y 視点")
+                      : FString::Printf(TEXT("%s 攻撃  %s 必殺技  %s 布団返し  %s ノック  %s 視点  TAB キー変更"), *KeyName(4),
+                                        *KeyName(6), *KeyName(10), *KeyName(8), *KeyName(9)),
                   .5, .909, .76);
         }
     };
@@ -2439,7 +2528,11 @@ void AWardHUD::Show()
                 if (P.Z > 0 && P.Y > .16 * H && P.Y < .86 * H)
                 {
                     Circle(Effect.P, 76, 0xc33224);
-                    Label(Effect.Connected ? TEXT("承認済") : TEXT("要再提出"), P.X / W, P.Y / H - .02, 1.03, 0xff6650);
+                    const float X=FMath::Clamp(float(P.X/W),.115f,.885f),Y=float(P.Y/H);
+                    const int SealColor=Effect.Connected ? Mint : 0xff806e;
+                    Bar(X-.097f,Y-.033f,.194f,.066f,Pig(SealColor));
+                    Bar(X-.094f,Y-.029f,.188f,.058f,BG);
+                    Label(Effect.Connected ? TEXT("承認済") : TEXT("要再提出"), X, Y-.024f, .98f, SealColor,.174f);
                 }
             }
         }
@@ -2459,21 +2552,25 @@ void AWardHUD::Show()
             Label(TEXT("FPS 計測中"), .148f, .030f, 1.02f, Snow, .235f);
     }
     Bar(.02f, .896f, .37f, .077f, BG);
-    if (bHandheld && Mode == 1 && Pad && User.Wait <= 0)
+    const bool HandheldHints = bHandheld && Mode == 1 && Pad && User.Wait <= 0;
+    if (HandheldHints)
     {
         // 残り秒数を A の横にまとめ、照準や部屋名に重ならない位置に表示する。
         Label(FString::Printf(TEXT("%s    HP %d"), WardNames[User.Portrait], int(User.HP)),
-              .205f, .91f, 1.18f, Amber, .35f);
+              User.Job ? .11f : .205f, .91f, 1.18f, Amber, User.Job ? .17f : .35f);
         auto Hint = [&](float X, const FString &Text, int Color, bool Active) {
             Bar(X, .896f, .108f, .077f, BG);
             if (Active)
                 Bar(X, .967f, .108f, .006f, Pig(Color));
             Label(Text, X + .054f, .912f, .99f, Color, .098f);
         };
-        Hint(.439f, AutoFire ? TEXT("自動攻撃") : TEXT("RT 攻撃"), Snow,
-             AutoFire || PlayerOwner->IsInputKeyDown(EKeys::Gamepad_RightTrigger));
+        const bool Blocked = Patrol.Quiet() || User.Quilt.Visible();
+        Hint(.439f, Blocked ? TEXT("攻撃停止") : AutoFire ? TEXT("自動攻撃") : TEXT("RT 攻撃"),
+             Blocked ? Steel : Snow, !Blocked && (AutoFire || PlayerOwner->IsInputKeyDown(EKeys::Gamepad_RightTrigger)));
         if (User.Power > 0)
             Hint(.551f, FString::Printf(TEXT("A %.1f秒"), FMath::CeilToInt(User.Power * 10.f) / 10.), Steel, false);
+        else if (Blocked)
+            Hint(.551f, TEXT("A 待機"), Steel, false);
         else
             Hint(.551f, TEXT("A 必殺技"), Mint, true);
         if (Responder == 0 && ReadyToKnock())
@@ -2521,7 +2618,17 @@ void AWardHUD::Show()
             Label(FString::Printf(TEXT("%d号室"), 301 + k), Pin.X / W, Pin.Y / H + .006f, .79f, Alert ? Coral : Snow);
         }
     }
-    if (CallState && Mode == 1)
+    if (Mode==1 && Patrol.Active())
+    {
+        Bar(.248f,.107f,.504f,.069f,BG);
+        const int Lamp=Patrol.Warning()?Amber:Mint;
+        Bar(.248f,.107f,.006f,.069f,Pig(Lamp));
+        Bar(.746f,.107f,.006f,.069f,Pig(Lamp));
+        Label(Patrol.Warning() ? TEXT("院長が来るぞ！") : TEXT("巡回中…　全員、知らん顔"),.5f,.119f,.97f,Lamp,.48f);
+        const float Remaining=float(Patrol.Remaining()/(Patrol.Warning()?WardPatrol::WarningSeconds:WardPatrol::QuietSeconds));
+        Bar(.248f,.173f,.504f*Remaining,.004f,Pig(Lamp));
+    }
+    else if (CallState && Mode == 1)
     {
         Bar(.20, .107, .60, .067, BG);
         FString Hint = CallState == 1 ? TEXT("消灯後の密会！？  ２人が病室へ移動中")
@@ -2544,10 +2651,24 @@ void AWardHUD::Show()
         Bar(.26, .11, .48, .06, BG);
         Label(Notice, .5, .12, 1., Amber);
     }
-    if (Mode == 1 && Flash > 0 && !CallState && !Options[19])
+    if (Mode == 1 && Flash > 0 && !CallState && !Patrol.Active() && !Options[19])
         Label(Callout, .5, .22, 1.12, Amber);
     if (Mode == 1)
     {
+        if (User.Job && User.Wait<=0)
+        {
+            // 医療チームの LT は携帯表示では HP の右半分に収める。
+            if (!HandheldHints)
+                Bar(.46f,.896f,.278f,.077f,BG);
+            const auto &Guard=User.Quilt;
+            const FString Status=Patrol.Quiet() ? FString(TEXT("巡回中")) : Guard.Impact>0. ? FString(TEXT("成功！")) :
+                Guard.Active() ? FString(TEXT("構え")) : Guard.Cooldown>0. ? FString::Printf(TEXT("%.1f"),Guard.Cooldown) :
+                User.Safe>0 ? FString(TEXT("無敵中")) : (User.Windup>0 || User.Dash>0) ? FString(TEXT("突進中")) :
+                FString(TEXT("READY"));
+            Label(FString::Printf(TEXT("%s  布団返し  %s"),Pad ? TEXT("LT") : *KeyName(10),*Status),
+                  HandheldHints ? .295f : .599f, .911f, .88f, Guard.Visible() ? Amber : Mint,
+                  HandheldHints ? .18f : .259f);
+        }
         int Here = Bay(User.P);
         Label(Here < 0 ? FString(RoundArena?TEXT("談話室"):TEXT("中央ホール")) : FString::Printf(TEXT("%d号室"), 301 + Here), .87, .92, .9,
               Amber);
@@ -2564,6 +2685,12 @@ void AWardHUD::Show()
     else if (Mode == 2)
     {
         Bar(.22, .213, .56, .563, BG);
+        if(Highlights && Highlights->Film.Ready())
+        {
+            Bar(.22f,.79f,.56f,.072f,BG);
+            Label(FString::Printf(TEXT("%s 珍プレー再生　%s"),Pad ? TEXT("X") : TEXT("V"),Highlights->Caption()),
+                  .5f,.802f,.87f,Mint,.53f);
+        }
         Label(FString::Printf(TEXT("対戦コード %04d     最長連続得点   患者 %d   医療 %d"), MatchCode, BestRun[0],
                               BestRun[1]),
               .5, .233, .73);
@@ -2586,13 +2713,16 @@ void AWardHUD::Show()
             if (HandheldMeter.HasP99())
                 Tail = FString::Printf(TEXT("P99  %s%.0f ms"), HandheldMeter.P99Clipped() ? TEXT(">") : TEXT(""),
                                        HandheldMeter.P99Ms());
-            Bar(.22f, .785f, .56f, .073f, BG);
+            // 下部に珍プレー再生の案内があるときは、スコアと結果の間に置く。
+            const float StatsY = Highlights && Highlights->Film.Ready() ? .118f : .785f;
+            Bar(.22f, StatsY, .56f, .073f, BG);
             Label(FString::Printf(TEXT("平均  %.1f FPS      %s"), HandheldMeter.RoundFPS(), *Tail),
-                  .5f, .798f, 1.04f, Mint, .535f);
+                  .5f, StatsY + .013f, 1.04f, Mint, .535f);
         }
     }
 }
 #include "QA.inl"
+#include "ComedyQA.inl"
 #include "Series.inl"
 #include "Matrix.inl"
 #include "WardPoseData.h"
@@ -2687,6 +2817,11 @@ void AWardHUD::DrawHUD()
         return;
     }
     const bool Benchmark = FParse::Param(FCommandLine::Get(), TEXT("WardBench"));
+    if (Test && !Benchmark && Time > 44.f)
+    {
+        DrawComedyQA();
+        return;
+    }
     if (Benchmark)
     {
         static int Step = 0;
@@ -2719,7 +2854,7 @@ void AWardHUD::DrawHUD()
          {EKeys::Gamepad_DPad_Up, EKeys::Gamepad_DPad_Down, EKeys::Gamepad_DPad_Left, EKeys::Gamepad_DPad_Right,
           EKeys::Gamepad_FaceButton_Bottom, EKeys::Gamepad_FaceButton_Right, EKeys::Gamepad_FaceButton_Left,
           EKeys::Gamepad_FaceButton_Top, EKeys::Gamepad_Special_Right, EKeys::Gamepad_RightTrigger,
-          EKeys::Gamepad_LeftShoulder, EKeys::Gamepad_Special_Left})
+          EKeys::Gamepad_LeftTrigger, EKeys::Gamepad_LeftShoulder, EKeys::Gamepad_Special_Left})
         if (Press(Key))
         {
             Pad = true;
@@ -2744,7 +2879,7 @@ void AWardHUD::DrawHUD()
             }
     }
     for (FKey Key : {EKeys::Tab, EKeys::SpaceBar, EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four,
-                     EKeys::Left, EKeys::Right, EKeys::P, EKeys::W, EKeys::LeftMouseButton})
+                     EKeys::Left, EKeys::Right, EKeys::P, EKeys::W, EKeys::LeftMouseButton, EKeys::V, Bound[10]})
         if (Press(Key))
         {
             Pad = false;
@@ -2800,8 +2935,27 @@ void AWardHUD::DrawHUD()
             return;
         }
     }
+    bool RestoreResultView=false;
     bool ExitKey = Press(EKeys::Escape);
-    if (!Test && Mode != 1 && (ExitKey || Press(EKeys::Gamepad_Special_Left)))
+    if (!Test && Mode==2 && Highlights && Highlights->Film.Ready())
+    {
+        const bool ReplayKey=Press(EKeys::V) || Press(EKeys::Gamepad_FaceButton_Left);
+        if(ViewingMoment() && (ReplayKey || ExitKey || Press(EKeys::B) ||
+            Press(EKeys::Gamepad_FaceButton_Right) || Press(EKeys::Gamepad_Special_Left)))
+        {
+            ToggleMoment();
+            ExitKey=false;
+            // 戻る操作で同時にタイトル遷移や終了が起きないようにする。
+            RestoreResultView=true;
+        }
+        else if(ReplayKey && !ViewingMoment()) ToggleMoment();
+        if(ViewingMoment())
+        {
+            StepMoment(Dt);
+            if(ViewingMoment()) { Show(); return; }
+        }
+    }
+    if (!Test && !RestoreResultView && Mode != 1 && (ExitKey || Press(EKeys::Gamepad_Special_Left)))
     {
         UKismetSystemLibrary::QuitGame(this,PlayerOwner,EQuitPreference::Quit,false);
         return;
@@ -2862,7 +3016,9 @@ void AWardHUD::DrawHUD()
             BeginRound(Choice);
         if (Mode == 1)
         {
+            QuiltPressed=!Test && (Press(Bound[10]) || Press(EKeys::Gamepad_LeftTrigger));
             AdvanceMatch(Test ? Dt : GetWorld()->GetDeltaSeconds());
+            RecordMoment();
         }
         Shake = FMath::Max(0.f, Shake - Dt);
         auto P = People[0].P;
@@ -2904,7 +3060,7 @@ void AWardHUD::DrawHUD()
             Cam->SetActorLocationAndRotation(
                 {-756 + P.X * .80f, P.Y * .79f, 725 + Shake * 55 * ShakeLevel * (Options[19] ? 0.f : 1.f) * FMath::Sin(Time * 63)}, R(-39, 0, 0));
         }
-        if (Mode > 1 && (Press(EKeys::B) || Press(EKeys::Gamepad_FaceButton_Right)))
+        if (!RestoreResultView && Mode > 1 && (Press(EKeys::B) || Press(EKeys::Gamepad_FaceButton_Right)))
         {
             BeginRound(0);
             EndCall(-1);
@@ -2987,7 +3143,5 @@ void AWardHUD::DrawHUD()
             HasCallShot = true;
             FScreenshotRequest::RequestScreenshot(TEXT("Curtain.png"), true, false);
         }
-        if (Time > 44)
-            FPlatformMisc::RequestExit(false);
     }
 }

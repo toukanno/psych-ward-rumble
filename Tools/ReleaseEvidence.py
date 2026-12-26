@@ -4,9 +4,10 @@ import math
 import re
 from pathlib import Path
 
-# WardTest の時刻指定17枚と、条件付き・メニュー撮影3枚。作成側と再検査側で共用する。
+# WardTest の時刻指定17枚、条件付き・メニュー3枚、珍プレー6枚。撮影順は ComedyQA.inl と対応。
+COMIC_SHOTS = ("ComicSpill", "ComicPatrol", "ComicQuilt", "ComicApproved", "ComicRejected", "ComicReplay")
 GAMEPLAY_SHOTS = tuple(f"Ward{n}" for n in (1,3,4,6,7,8,9,12,13,14,15,16,19,22,24,25,42)) + (
-    "Curtain", "Settings", "Keys")
+    "Curtain", "Settings", "Keys") + COMIC_SHOTS
 
 def validate_replay(path):
     traces=Path(path).read_text(encoding="utf-8-sig").split("---\n")
