@@ -94,15 +94,15 @@ class AWardHUD : public AHUD
     void RefreshCast();
     void AnimateFace(int I);
     int Choice = 0, Mode = 0, Points[2]{};
-    float Time = 0, Left = 90, Shake = 0;
+    float Time = 0, RoundTime = 0, Left = 90, Shake = 0;
     bool HasCallShot = false, Test = false, ShoulderView = false;
     float LookYaw = 0, ArmLength = 1.f;
     float Flash = 0;
     FString Callout;
     float HitClock = 0, LastAngle = 0;
-    int Cursor = 0, Options[15]{};
+    int Cursor = 0, Options[16]{};
     float CamPitch = 0, ManualHold = 0;
-    bool Choosing = false, EditKeys = false;
+    bool Choosing = false, EditKeys = false, TitleSettings = false;
     FKey Bound[10];
     int ActionIndex = 0;
     FString KeyMessage;
