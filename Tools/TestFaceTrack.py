@@ -23,6 +23,7 @@ class Inputs(unittest.TestCase):
         app.model=lambda _:b''
         self.record=[]
         detector=app.mp.tasks.vision.FaceLandmarker.create_from_options.return_value.__enter__.return_value
+        self.detector=detector
         def detect(img,stamp):
             if self.file.exists():self.record.append(struct.unpack('<21f',self.file.read_bytes()))
             return Obj(face_blendshapes=[[Obj(category_name=k,score=1. if k=='eyeBlinkLeft' else 0.) for k in app.CHANNELS]])
@@ -39,6 +40,47 @@ class Inputs(unittest.TestCase):
         self.assertEqual(self.record[0][1],1.)
         self.assertEqual(self.record[0][11],0.)
         self.assertEqual(sum(self.record[0]),1.)
+
+    def test_limits(self):
+        self.assertEqual(app.sample({'jawOpen':1.3})[0],1.)
+        self.assertEqual(app.sample({'jawOpen':-.2})[0],0.)
+        with self.assertRaises(ValueError):app.sample({'jawOpen':float('nan')})
+
+    def test_frozen_then_resume(self):
+        self.params.camera=True
+        self.cap.read.side_effect=[(True,i) for i in range(63)]+[(False,None)]
+        state=[]
+        def frozen(img,stamp):
+            state.append(self.file.exists())
+            return Obj(face_blendshapes=[[Obj(category_name='jawOpen',score=.2 if len(state)<=60 else .65)]])
+        self.detector.detect_for_video.side_effect=frozen
+        app.track(self.params,self.file)
+        self.assertEqual(state[59:62],[True,False,True])
+
+    def test_loss(self):
+        self.params.camera=True
+        self.cap.read.side_effect=[(True,i) for i in range(4)]+[(False,None)]
+        data=[]
+        def lost(img,stamp):
+            data.append(struct.unpack('<21f',self.file.read_bytes())[0] if self.file.exists() else None)
+            if len(data)==2:return Obj(face_blendshapes=[])
+            return Obj(face_blendshapes=[[Obj(category_name='jawOpen',score=0 if len(data)==1 else 1)]])
+        self.detector.detect_for_video.side_effect=lost
+        app.track(self.params,self.file)
+        self.assertEqual(data,[None,0,None,1])
+
+    def test_loop(self):
+        self.params.once=False
+        self.cap.read.side_effect=[(True,1),(False,None),(True,2),(False,None),(False,None)]
+        stamps=[]
+        def loop(img,stamp):
+            stamps.append(stamp)
+            return Obj(face_blendshapes=[[Obj(category_name='jawOpen',score=.4)]])
+        self.detector.detect_for_video.side_effect=loop
+        app.track(self.params,self.file)
+        self.assertEqual(len(stamps),2)
+        self.assertGreater(stamps[1],stamps[0])
+        self.cap.set.assert_called_with(app.cv2.CAP_PROP_POS_FRAMES,0)
 
     def test_stop(self):
         self.params.camera=True
