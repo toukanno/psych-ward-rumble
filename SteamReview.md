@@ -12,7 +12,7 @@ Move with WASD. Hold Space or left click to throw. Press Left Shift or E for a s
 
 When the curtain closes, the nurse can approach the marked doorway and press F to knock. A successful knock scores a point for staff. If seven seconds elapse first, patients score. This event can be disabled under 密会イベント.
 
-P pauses or resumes. Use the arrows to change settings. Open key bindings with Tab while paused, select an action with Enter and press a new key. Delete restores default bindings. B returns to role selection from pause or results. After a match, press Enter to play again or R to reuse the random seed. Esc pauses during play and exits from the pause or results screen. F8 stops optional face capture. The standard launch does not use a camera. The interface is in Japanese.
+P pauses or resumes. At the title, P opens settings and P or Esc returns. Use the arrows to change settings. Three CPU difficulty levels adjust movement and attack intervals for all five CPU characters; Normal keeps the original tuning. Open key bindings with Tab in settings, select an action with Enter and press a new key. Delete restores default bindings. B returns to role selection from pause or results. After a match, press Enter to play again or R to reuse the random seed. Esc pauses during play and exits from the pause or results screen. F8 stops optional face capture. The standard launch does not use a camera. The interface is in Japanese.
 
 ## 内容説明案
 
