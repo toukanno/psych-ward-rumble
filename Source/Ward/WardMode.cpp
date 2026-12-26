@@ -899,6 +899,8 @@ void AWardHUD::Build()
         FParse::Param(FCommandLine::Get(), TEXT("WardPoseQA")) ||
         FParse::Param(FCommandLine::Get(), TEXT("WardFacilityQA")) ||
         FParse::Param(FCommandLine::Get(), TEXT("WardHandQA"));
+    // 自動撮影とベンチマークの画面・計測条件を保つ。
+    bHandheld = !Test && FParse::Param(FCommandLine::Get(), TEXT("WardHandheld"));
     Preferences(false);
     KeyMap(true);
 }
@@ -2444,11 +2446,46 @@ void AWardHUD::Show()
         if (CallState == 2 && Responder == 0)
             Circle(Door(CallBay), 102, ReadyToKnock() ? Mint : Amber);
     }
+    if (bHandheld && Mode == 1)
+    {
+        Bar(.02f, .018f, .255f, .067f, BG);
+        Bar(.02f, .018f, .004f, .067f, Pig(Mint));
+        if (HandheldMeter.HasRecent())
+        {
+            Label(FString::Printf(TEXT("%.1f FPS"), HandheldMeter.RecentFPS()), .088f, .030f, 1.02f, Snow, .118f);
+            Label(FString::Printf(TEXT("%.1f ms"), HandheldMeter.RecentMs()), .211f, .030f, 1.02f, Mint, .112f);
+        }
+        else
+            Label(TEXT("FPS 計測中"), .148f, .030f, 1.02f, Snow, .235f);
+    }
     Bar(.02f, .896f, .37f, .077f, BG);
-    Label(FString::Printf(TEXT("%s    HP %d    %s  %s"), WardNames[User.Portrait], int(User.HP),
-                          Pad ? TEXT("A") : *KeyName(6),
-                          User.Power > 0 ? *FString::Printf(TEXT("%.1f"), User.Power) : TEXT("READY")),
-          .205f, .91f, 1.08f, Amber);
+    if (bHandheld && Mode == 1 && Pad && User.Wait <= 0)
+    {
+        // 残り秒数を A の横にまとめ、照準や部屋名に重ならない位置に表示する。
+        Label(FString::Printf(TEXT("%s    HP %d"), WardNames[User.Portrait], int(User.HP)),
+              .205f, .91f, 1.18f, Amber, .35f);
+        auto Hint = [&](float X, const FString &Text, int Color, bool Active) {
+            Bar(X, .896f, .108f, .077f, BG);
+            if (Active)
+                Bar(X, .967f, .108f, .006f, Pig(Color));
+            Label(Text, X + .054f, .912f, .99f, Color, .098f);
+        };
+        Hint(.439f, AutoFire ? TEXT("自動攻撃") : TEXT("RT 攻撃"), Snow,
+             AutoFire || PlayerOwner->IsInputKeyDown(EKeys::Gamepad_RightTrigger));
+        if (User.Power > 0)
+            Hint(.551f, FString::Printf(TEXT("A %.1f秒"), FMath::CeilToInt(User.Power * 10.f) / 10.), Steel, false);
+        else
+            Hint(.551f, TEXT("A 必殺技"), Mint, true);
+        if (Responder == 0 && ReadyToKnock())
+            Hint(.663f, TEXT("X ノック"), Amber, true);
+        else
+            Hint(.663f, TEXT("Y 視点"), Snow, ShoulderView);
+    }
+    else
+        Label(FString::Printf(TEXT("%s    HP %d    %s  %s"), WardNames[User.Portrait], int(User.HP),
+                              Pad ? TEXT("A") : *KeyName(6),
+                              User.Power > 0 ? *FString::Printf(TEXT("%.1f"), User.Power) : TEXT("READY")),
+              .205f, .91f, 1.08f, Amber);
     if (!CaptureOff && FParse::Param(FCommandLine::Get(), TEXT("WardCaptureActive")))
         Label(TEXT("顔入力   F8 停止"), .88, .032, .8, Amber);
     if (!CaptureOff && FParse::Param(FCommandLine::Get(), TEXT("WardSpeechPreview")))
@@ -2543,6 +2580,16 @@ void AWardHUD::Show()
                   .459 + .045 * (i % 3), .8, People[i].Side ? StaffColor : PatientColor);
         Label(Pad ? TEXT("A 再戦    LB 同じ乱数    B 役変更    BACK 終了") : TEXT("ENTER 再戦    R 同じ乱数    B 役変更    ESC 終了"), .5,
               .647, .97, Amber);
+        if (bHandheld && HandheldMeter.FrameCount() > 0)
+        {
+            FString Tail = TEXT("P99  --");
+            if (HandheldMeter.HasP99())
+                Tail = FString::Printf(TEXT("P99  %s%.0f ms"), HandheldMeter.P99Clipped() ? TEXT(">") : TEXT(""),
+                                       HandheldMeter.P99Ms());
+            Bar(.22f, .785f, .56f, .073f, BG);
+            Label(FString::Printf(TEXT("平均  %.1f FPS      %s"), HandheldMeter.RoundFPS(), *Tail),
+                  .5f, .798f, 1.04f, Mint, .535f);
+        }
     }
 }
 #include "QA.inl"
@@ -2678,6 +2725,24 @@ void AWardHUD::DrawHUD()
             Pad = true;
             InputMethodKnown = true;
         }
+    if (bHandheld && Mode == 1)
+    {
+        // ボタンを押さずスティックで操作を再開した時も案内を戻す。
+        auto Axis = [this](FKey Key) { return PlayerOwner->GetInputAnalogKeyState(Key); };
+        if (!Pad && WardHandheld::StickActive(Axis(EKeys::Gamepad_LeftX), Axis(EKeys::Gamepad_LeftY),
+                                              Axis(EKeys::Gamepad_RightX), Axis(EKeys::Gamepad_RightY),
+                                              ShoulderView, .05 * Options[11]))
+        {
+            Pad = true;
+            InputMethodKnown = true;
+        }
+        for (FKey Key : Bound)
+            if (Press(Key))
+            {
+                Pad = false;
+                InputMethodKnown = true;
+            }
+    }
     for (FKey Key : {EKeys::Tab, EKeys::SpaceBar, EKeys::Enter, EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four,
                      EKeys::Left, EKeys::Right, EKeys::P, EKeys::W, EKeys::LeftMouseButton})
         if (Press(Key))
@@ -2878,6 +2943,9 @@ void AWardHUD::DrawHUD()
                 ExamLeaves[Index]->SetRelativeLocation(V(WardCorridor::ExamX,
                     WardCorridor::ExamY+(Index?1.:-1.)*ExamDoor.Offset(),0));
     UpdateAtmosphere();
+    // シミュレーションの刻み幅とは別に、連続する HUD 描画の間隔を測る。
+    if (bHandheld)
+        HandheldMeter.Step(Mode, FPlatformTime::Seconds());
     Show();
     if (LastDrawnMode != Mode)
     {
