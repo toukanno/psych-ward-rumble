@@ -4,7 +4,6 @@ import datetime
 import hashlib
 import json
 import math
-import msvcrt
 import os
 from pathlib import Path
 import subprocess
@@ -19,8 +18,8 @@ DIST = ROOT / 'Dist'
 DIST.mkdir(exist_ok=True)
 from EnginePath import find_engine
 import shutil
-UE = find_engine()
-REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice Elbows'.split())
+UE = None
+REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice PracticeToNormal FrozenSimulation DisableActiveCall ReplayPhase Elbows'.split())
 STATUS = DIST / 'ReleaseStatus.txt'
 LOGS = ROOT / 'Saved' / 'Release'
 LOGS.mkdir(parents=True, exist_ok=True)
@@ -108,7 +107,9 @@ def preflight(cloud):
         raise RuntimeError('Epic Launcherで MetaHuman Creator Core Data を追加してください')
 
 def release(args):
+    global UE
     status('事前確認')
+    UE = find_engine()
     preflight(args.cloud and not all(h.is_file() for h in HEADS))
     strict = args.cloud or args.verify_cloud
     if not args.verify_cloud and not args.test_local:
@@ -163,6 +164,7 @@ def verify_and_archive(stage, name, strict):
 
 
 if __name__ == '__main__':
+    import msvcrt
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--cloud', action='store_true')
