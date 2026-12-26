@@ -3,6 +3,7 @@ from pathlib import Path
 import re, math, unittest, collections, shutil, subprocess, tempfile
 from Benchmark import metrics, resolution
 from WearTexture import generate
+from MeasureResources import summarize
 from PIL import Image
 from io import BytesIO
 ROOT=Path(__file__).resolve().parents[1]
@@ -94,6 +95,35 @@ class Graphics(unittest.TestCase):
         self.assertIn('Options[18] && ShoulderView && Mode == 1',CPP)
         self.assertIn('Options[19] && !Options[16]',CPP)
         self.assertIn('Options[20] && !Options[16]',CPP)
+    def test_resource_summary_missing_gpu_is_not_zero(self):
+        row=dict(pids=[100,101],residentBytes=1000,privateBytes=2000,cpuSeconds=1.5,
+                 gpuStatus="unsupported-or-inaccessible",gpuDedicatedBytes=None,gpuSharedBytes=None)
+        report=summarize([row])
+        self.assertIsNone(report["peakDedicatedBytes"])
+        self.assertEqual(report["gpuSamples"],0)
+        self.assertEqual(report["peakObservedCpuSeconds"],1.5)
+        measured=dict(row,gpuStatus="available",gpuDedicatedBytes=4096,gpuSharedBytes=2048)
+        report=summarize([row,measured])
+        self.assertEqual(report["peakDedicatedBytes"],4096)
+        self.assertEqual(report["peakSharedBytes"],2048)
+        self.assertEqual(report["gpuSamples"],1)
+        with self.assertRaises(RuntimeError):summarize([])
+        with self.assertRaises(RuntimeError):summarize([dict(row,gpuDedicatedBytes=0)])
+        with self.assertRaises(RuntimeError):summarize([dict(measured,gpuSharedBytes=-1)])
+        with self.assertRaises(RuntimeError):summarize([dict(row,cpuSeconds=float("nan"))])
+    def test_small_decoration_low_quality_only(self):
+        self.assertIn("(A == Room || A == Dividers) && !Glow",CPP)
+        self.assertIn("FMath::Max3(Size.X,Size.Y,Size.Z) <= 24.",CPP)
+        self.assertIn("SetCullDistance(Options[15]==0?2350.f:0.f)",CPP)
+        self.assertIn("SetCastShadow(Options[15]!=0)",CPP)
+    def test_facility_mode_is_isolated(self):
+        facility=(SOURCE/"FacilityQA.inl").read_text()
+        self.assertIn('if (FParse::Param(FCommandLine::Get(), TEXT("WardFacilityQA")))', CPP)
+        self.assertIn('Scene->SetActorLocation(Origin)',facility)
+        self.assertNotIn('BuildBays(',facility)
+        self.assertNotIn('WallHit(',facility)
+        self.assertIn('Scenes=8, Views=2',facility)
+        self.assertIn('DepthOfFieldFocalDistance=float(V::Dist(Eye,V(45,65,80)))',facility)
     def test_neck_material_contract(self):
         script=(ROOT/'Tools/Portrait.py').read_text()
         build=(ROOT/'Build.cmd').read_text()

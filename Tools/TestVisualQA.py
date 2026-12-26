@@ -68,6 +68,25 @@ class Captures(unittest.TestCase):
         (self.shots/'Pose_P5_A4_T2.png').unlink()
         with self.assertRaises(FileNotFoundError):
             VisualQA.validate_pose(self.saved)
+    def test_facility_review_is_pending_and_isolated(self):
+        (self.saved/'FacilityQAComplete.txt').write_text('16\n')
+        for scene in range(8):
+            for view in range(2):
+                image=Image.new('RGB',(48,32),'black')
+                ImageDraw.Draw(image).rectangle((4,4,43,27),fill=(255,scene*2+view,120))
+                image.save(self.shots/f'Facility_M{scene}_V{view}.png')
+        result=VisualQA.validate_facility(self.saved)
+        self.assertEqual(result['count'],16)
+        self.assertTrue(result['previewOnly'])
+        self.assertTrue(all(x['review']=='PENDING' for x in result['screenshots']))
+        a=self.shots/'Facility_M7_V0.png'
+        b=self.shots/'Facility_M7_V1.png'
+        b.write_bytes(a.read_bytes())
+        with self.assertRaisesRegex(RuntimeError,'Duplicate'):
+            VisualQA.validate_facility(self.saved)
+        b.unlink()
+        with self.assertRaises(FileNotFoundError):
+            VisualQA.validate_facility(self.saved)
     def test_missing_capture(self):
         (self.shots/VisualQA.expected()[-1][3]).unlink()
         with self.assertRaises(FileNotFoundError):

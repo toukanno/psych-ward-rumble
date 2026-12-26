@@ -144,8 +144,11 @@ class AWardHUD : public AHUD
     void DrawVisualQA();
     void DrawEnvironmentQA();
     void DrawPoseQA();
+    void DrawFacilityQA();
     void ApplyLighting();
     void UpdateAtmosphere();
+    void ApplyDetailQuality();
+    TArray<TWeakObjectPtr<UStaticMeshComponent>> DistantDecor;
     USpotLightComponent *Torch = nullptr;
     AExponentialHeightFog *AtmosphericFog = nullptr;
     UInstancedStaticMeshComponent *RainMesh = nullptr, *DustMesh = nullptr;

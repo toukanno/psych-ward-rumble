@@ -134,6 +134,41 @@ def capture_pose(exe,output):
     (output/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf8")
     return manifest
 
+FACILITY_SCENES=("consultation","dining","washroom","stairs","lift","exterior-day","exterior-night","consultation-dof")
+
+def validate_facility(saved):
+    saved=Path(saved)
+    if (saved/"FacilityQAComplete.txt").read_text(encoding="utf-8-sig").strip()!="16":
+        raise RuntimeError("Facility QA did not complete all 16 captures")
+    entries=[]
+    for i,scene in enumerate(FACILITY_SCENES):
+        for j in range(2):
+            shot=saved/"Screenshots/Windows"/f"Facility_M{i}_V{j}.png"
+            with Image.open(shot) as im:
+                im.load()
+                if im.format!="PNG" or im.size!=SIZE or ImageStat.Stat(im.convert("L")).stddev[0]<5:
+                    raise RuntimeError(f"Invalid facility screenshot: {shot.name}")
+            entries.append(dict(scene=scene,view=j,file=str(shot.relative_to(saved)),
+                                sha256=hashlib.sha256(shot.read_bytes()).hexdigest(),review="PENDING"))
+    # DOF may look identical on unsupported hardware; this remains a visual-review issue.
+    if any(entries[i]["sha256"]==entries[i+1]["sha256"] for i in range(0,len(entries),2)):
+        raise RuntimeError("Duplicate facility views")
+    return {"count":len(entries),"captureValidated":True,"visualReviewRequired":True,
+            "previewOnly":True,"screenshots":entries}
+
+def capture_facility(exe,output):
+    exe=Path(exe).resolve()
+    output=Path(output).resolve()
+    if not exe.is_file():raise FileNotFoundError(exe)
+    output.mkdir(parents=True,exist_ok=False)
+    with (output/"run.log").open("wb") as log:
+        subprocess.run([str(exe),"-WardFacilityQA","-RenderOffscreen","-windowed","-ResX=1280",
+                        "-ResY=720","-ForceRes","-unattended","-NoSound",f"-UserDir={output}"],
+                       check=True,timeout=600,stdout=log,stderr=subprocess.STDOUT)
+    manifest=validate_facility(output/"Saved")
+    (output/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf8")
+    return manifest
+
 def capture(exe, output):
     exe=Path(exe).resolve()
     output=Path(output).resolve()
@@ -157,8 +192,9 @@ if __name__=="__main__":
     suite.add_argument("--environment",action="store_true")
     suite.add_argument("--pose",action="store_true")
     args=parser.parse_args()
-    if (args.environment or args.pose) and args.baseline:parser.error("--baseline currently applies to character QA")
-    print(json.dumps((capture_environment if args.environment else capture_pose if args.pose else capture)(args.exe,args.output),ensure_ascii=False))
+    suite.add_argument("--facility",action="store_true")
+    if (args.environment or args.pose or args.facility) and args.baseline:parser.error("--baseline currently applies to character QA")
+    print(json.dumps((capture_environment if args.environment else capture_pose if args.pose else capture_facility if args.facility else capture)(args.exe,args.output),ensure_ascii=False))
     if args.baseline:
         report=compare(args.baseline,args.output/"Saved")
         (args.output/"comparison.json").write_text(json.dumps(report,indent=2),encoding="utf8")

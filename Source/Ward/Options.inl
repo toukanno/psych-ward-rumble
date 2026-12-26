@@ -52,6 +52,7 @@ void AWardHUD::Preferences(bool Write){
         Options[15]=BenchQuality;
     if (!Test || FixedQuality)
     {
+        ApplyDetailQuality();
         for (const TCHAR *Name : {TEXT("sg.ShadowQuality"),TEXT("sg.PostProcessQuality"),
              TEXT("sg.EffectsQuality"),TEXT("sg.TextureQuality"),TEXT("sg.AntiAliasingQuality")})
             if (auto *CVar=IConsoleManager::Get().FindConsoleVariable(Name))

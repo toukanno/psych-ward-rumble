@@ -33,6 +33,10 @@ int main()
             assert(WardBody::TorsoDepth(p,y)>.94&&WardBody::TorsoDepth(p,y)<1.06);
         }
     }
+    assert(WardBody::WristDepth(570,40)==40);
+    assert(WardBody::WristDepth(650,40)==32);
+    for(int y=580;y<640;++y)
+        assert(std::abs(WardBody::WristDepth(y+1,40)-WardBody::WristDepth(y,40))<.21);
     assert(WardBody::CollarRelief(200,1,.5)==0);
     assert(WardBody::NeckRelief(147,6,2)==0);
     assert(WardBody::NeckRelief(154,6,2)==0);

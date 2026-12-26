@@ -30,6 +30,12 @@ inline double HandWidth(int portrait,double row)
 {
     return 1.+(Select(Hands,portrait)-1.)*Smooth(610,660,row);
 }
+// Taper the arm depth into the palm without a step at the wrist.
+inline double WristDepth(double row,double width)
+{
+    const double palm=width*1.48<32.?width*1.48:32.;
+    return width+(palm-width)*Smooth(580.,640.,row);
+}
 inline double CollarRelief(double row,double front,double side)
 {
     if(front<=0)return 0;

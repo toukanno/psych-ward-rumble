@@ -147,8 +147,8 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                     Shift = Shoe * 44;
                 }
             }
-            else if (Y > 609)
-                Depth = FMath::Min(32., Width * 1.48);
+            else
+                Depth = WardBody::WristDepth(Y, Width);
             if (!Section && Lo > 0 && Y < 217)
             {
                 double T = FMath::SmoothStep(200., 217., Y);
@@ -306,7 +306,23 @@ UStaticMeshComponent *AWardHUD::Part(AActor *A, V P, V Size, int Color, int Shap
     C->SetMaterial(0, M);
     C->SetCastShadow(!Glow && A != Ceiling);
     C->RegisterComponent();
+    // Only small, non-emissive pieces in the static ward scenery qualify.
+    // Never cull walls, barriers, characters, curtain/privacy geometry or match props.
+    if ((A == Room || A == Dividers) && !Glow &&
+        FMath::Max3(Size.X,Size.Y,Size.Z) <= 24.)
+        DistantDecor.Add(C);
     return C;
+}
+void AWardHUD::ApplyDetailQuality()
+{
+    // Preserve the default/high and medium appearance. At low quality,
+    // tiny scenery details stop casting shadows and can be culled well beyond close-up range.
+    for (auto Weak : DistantDecor)
+        if (auto Detail=Weak.Get())
+        {
+            Detail->SetCastShadow(Options[15]!=0);
+            Detail->SetCullDistance(Options[15]==0?2350.f:0.f);
+        }
 }
 void AWardHUD::ApplyLighting()
 {
@@ -716,7 +732,8 @@ void AWardHUD::Build()
         FParse::Param(FCommandLine::Get(), TEXT("WardTest")) || FParse::Param(FCommandLine::Get(), TEXT("WardBench")) ||
         FParse::Param(FCommandLine::Get(), TEXT("WardVisualQA")) ||
         FParse::Param(FCommandLine::Get(), TEXT("WardEnvironmentQA")) ||
-        FParse::Param(FCommandLine::Get(), TEXT("WardPoseQA"));
+        FParse::Param(FCommandLine::Get(), TEXT("WardPoseQA")) ||
+        FParse::Param(FCommandLine::Get(), TEXT("WardFacilityQA"));
     Preferences(false);
     KeyMap(true);
 }
@@ -1987,6 +2004,7 @@ void AWardHUD::Show()
 #include "Series.inl"
 #include "WardPoseData.h"
 #include "VisualQA.inl"
+#include "FacilityQA.inl"
 void AWardHUD::DrawHUD()
 {
     Super::DrawHUD();
@@ -2005,6 +2023,11 @@ void AWardHUD::DrawHUD()
     if (FParse::Param(FCommandLine::Get(), TEXT("WardPoseQA")))
     {
         DrawPoseQA();
+        return;
+    }
+    if (FParse::Param(FCommandLine::Get(), TEXT("WardFacilityQA")))
+    {
+        DrawFacilityQA();
         return;
     }
     float Dt = FMath::Min(.05f, GetWorld()->GetDeltaSeconds()), Old = Time;
