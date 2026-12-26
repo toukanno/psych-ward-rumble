@@ -1,5 +1,6 @@
 """UE の外で旧版の残ったプロジェクトへの素材追加と再実行を検査する。"""
 from pathlib import Path
+import re
 import runpy
 import sys
 import unittest
@@ -58,6 +59,32 @@ class PortraitAssets(unittest.TestCase):
         self.editor.WardMode.build_ward_groom.side_effect = lambda *_: False
         with self.assertRaisesRegex(RuntimeError, "Hair0_V2"):
             self.generate()
+
+    def test_repair_only_missing_texture_dependencies(self):
+        self.generate()
+        self.created.clear()
+        missing = {name for name in VerifyGraphics59.REAL if name.startswith("T_")}
+        for name in missing:
+            self.assets.remove(REAL + name)
+            group = "Skin" if name == "T_SkinMicroNormal" else "Eye"
+            self.assets.add(f"/MetaHumanCharacter/Lookdev_UHM/{group}/Textures/{name}")
+        tools = self.editor.AssetToolsHelpers.get_asset_tools.return_value
+        tools.duplicate_asset.side_effect = self.create
+        self.generate()
+        self.generate()
+        self.assertEqual(self.created, {REAL + name for name in missing})
+        self.assertEqual(tools.duplicate_asset.call_count, 3)
+
+    def test_build_guards_include_scans_and_texture_dependencies(self):
+        build = (TOOLS.parent / "Build.cmd").read_text(encoding="utf8")
+        scans = re.search(r'set "WARD_SCANS=([^"]+)"',build).group(1).split()
+        self.assertEqual({"Scan"+n for n in scans}, set(VerifyGraphics59.SCANS))
+        textures = re.search(r'set "WARD_FACE_TEXTURES=([^"]+)"',build).group(1).split()
+        self.assertEqual(set(textures), {n for n in VerifyGraphics59.REAL if n.startswith("T_")})
+        for phase in build.split("if defined WARD_REFRESH ("):
+            self.assertIn("%WARD_FACE_TEXTURES%",phase)
+            for prefix in ("Scan", "M_Scan"):
+                self.assertIn(rf'for %%i in (%WARD_SCANS%) do if not exist "%~dp0Content\Real\{prefix}%%i.uasset"',phase)
 
 
 if __name__ == "__main__":

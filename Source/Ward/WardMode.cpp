@@ -1613,6 +1613,16 @@ void AWardHUD::Play(float Dt)
         FinishRound();
         return;
     }
+    // 試合終了時刻までの部分だけをイベントにも渡す。処理落ちで時間切れなら得点させない。
+    if (!Practice)
+    {
+        if (Left <= 0)
+        {
+            FinishRound();
+            return;
+        }
+        Dt = FMath::Min(Dt, float(Left));
+    }
     WallFlash=FMath::Max(0.f,WallFlash-Dt);
     RoundTime += Dt;
     HitClock -= Dt;
@@ -1620,10 +1630,10 @@ void AWardHUD::Play(float Dt)
     if ((NoCall || Practice) && CallState)
         EndCall(-1);
     UpdateCall(Dt);
-    if (Mode != 1)
-        return;
     if (!Practice)
         Left = Left-Dt < 1.e-5 ? 0. : Left-Dt;
+    if (Mode != 1)
+        return;
     if (Left <= 0)
     {
         FinishRound();

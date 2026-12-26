@@ -1,7 +1,42 @@
 """Validate actual game-generated CSVs. Fixture tests do not substitute for execution."""
 import csv
 import math
+import re
 from pathlib import Path
+
+# WardTest の時刻指定17枚と、条件付き・メニュー撮影3枚。作成側と再検査側で共用する。
+GAMEPLAY_SHOTS = tuple(f"Ward{n}" for n in (1,3,4,6,7,8,9,12,13,14,15,16,19,22,24,25,42)) + (
+    "Curtain", "Settings", "Keys")
+
+def validate_replay(path):
+    traces=Path(path).read_text(encoding="utf-8-sig").split("---\n")
+    if len(traces)!=2 or traces[0]!=traces[1]:
+        raise ValueError("Same-seed simulation trace differs")
+    # QA.inl は30フレームごとに、試合の状態6項目と6人の X:Y:HP:標的:復帰時間を記録する。
+    snapshots=traces[0].splitlines()
+    if len(snapshots)!=10:
+        raise ValueError("Expected 10 replay snapshots")
+    for frame,line in zip(range(29,300,30),snapshots):
+        parts=line.split(",")
+        if (len(parts)!=12 or parts[0]!=str(frame) or parts[1] not in ("1","2") or
+            not all(re.fullmatch(r"[0-9]+",v) for v in parts[2:6]) or
+            not all(re.fullmatch(r"-?[0-9]+:-?[0-9]+:[0-9]+:-?[0-9]+:[0-9]+",v) for v in parts[6:])):
+            raise ValueError(f"Invalid replay snapshot at frame {frame}")
+
+def validate_groom1080(path):
+    # 通常の比較ツールは旧版のCSVにも対応するが、出荷候補は実行番号と描画条件も照合する。
+    from CompareBench import load
+    records=rows(path)
+    expected={(run,hair) for run in (1,2,3) for hair in (0,1)}
+    for record in records:
+        key=(integer(record,"Run"),integer(record,"Hair"))
+        if (key not in expected or integer(record,"Width")!=1920 or integer(record,"Height")!=1080 or
+                record.get("Quality")!="engine-default"):
+            raise ValueError("Duplicate run or wrong Groom1080 settings")
+        expected.remove(key)
+    if expected:
+        raise ValueError("Incomplete Groom1080 runs")
+    return load(path)
 
 def rows(path):
     with Path(path).open(encoding="utf-8-sig",newline="") as src:

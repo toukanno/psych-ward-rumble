@@ -10,8 +10,8 @@ import stat
 import tempfile
 from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
-from ReleaseEvidence import validate_series,validate_matrix
-from CompareBench import load as load_bench
+from PIL import Image
+from ReleaseEvidence import GAMEPLAY_SHOTS,validate_series,validate_matrix,validate_replay,validate_groom1080
 
 MANUAL={
     "clean_install":"Clean Windows install, no Python or editor; offline launch, three roles, 5+ minutes, exit",
@@ -27,7 +27,7 @@ MANUAL={
     "store_content":"Store screenshots and description reflect final game; content questionnaire, age disclosures and localization",
     "steam_install":"Configure Win64 depot, launch Ward.exe, package, redistributables; privately upload and test install/update",
 }
-BASE_EVIDENCE={"Cases.txt","ReplayTrace.txt","Series.csv","Matrix.csv","Groom1080.csv","AssetInventory.csv"}|{f"RigTest{i}.txt" for i in range(6)}|{f"Screenshots/{name}.png" for name in ("Ward1","Ward3","Ward6","Ward15","Ward19","Ward42","Curtain")}|{f"Logs/{name}.log" for name in ("Build","Package","Test","Series","Matrix","Benchmark")}
+BASE_EVIDENCE={"Cases.txt","ReplayTrace.txt","Series.csv","Matrix.csv","Groom1080.csv","AssetInventory.csv"}|{f"RigTest{i}.txt" for i in range(6)}|{f"Screenshots/{name}.png" for name in GAMEPLAY_SHOTS}|{f"Logs/{name}.log" for name in ("Build","Package","Test","Series","Matrix","Benchmark")}
 BASE_EVIDENCE.update({"Runtime.txt","NeckRim.csv","ExpressionDelta.csv","VisualQA/Saved/VisualSeam.csv"})
 for suite in ("VisualQA","EnvironmentQA","PoseQA","FacilityQA","HandQA"):
     BASE_EVIDENCE.update({f"{suite}/manifest.json",f"{suite}/Saved/{suite}Complete.txt"})
@@ -112,9 +112,7 @@ def validate_candidate(report):
         if key in cases:raise ValueError("Duplicate game assertion")
         cases[key]=value
     if not REQUIRED<=cases.keys() or any(value!="1" for value in cases.values()):raise ValueError("Game assertions failed")
-    trace=(root/"ReplayTrace.txt").read_text(encoding="utf-8-sig").split("---\n")
-    if len(trace)!=2 or trace[0]!=trace[1] or len(trace[0].splitlines())!=10:
-        raise ValueError("Same-seed simulation trace differs")
+    validate_replay(root/"ReplayTrace.txt")
     validate_inventory(root/"AssetInventory.csv")
     if len(data.get("rigs",[]))!=6:raise ValueError("Rig evidence missing")
     for i in range(6):
@@ -123,11 +121,19 @@ def validate_candidate(report):
             int(stats["Controls"])<21 or int(stats["Shapes"])<1 or not 0<float(stats["MorphCm"])<10 or
             not 0<float(stats["PeakCm"])<1000):raise ValueError(f"Invalid rig {i}")
         if stats!=data["rigs"][i]:raise ValueError(f"Rig report differs for {i}")
-    for shot in ("Ward1","Ward3","Ward6","Ward19","Ward42"):
-        check_view(root/f"Screenshots/{shot}.png")
+    # 画面一覧から抜けやすい設定・操作キー・カーテンも、実画像として読めることを要求する。
+    for shot in GAMEPLAY_SHOTS:
+        path=root/f"Screenshots/{shot}.png"
+        if shot in ("Ward1","Ward3","Ward6","Ward19","Ward42"):
+            check_view(path)
+        else:
+            with Image.open(path) as image:
+                if image.format!="PNG" or image.width<320 or image.height<180:
+                    raise ValueError(f"Bad screenshot {shot}")
+                image.load()
     validate_series(root/"Series.csv")
     if validate_matrix(root/"Matrix.csv")!=data.get("matrixSummary"):raise ValueError("Matrix summary mismatch")
-    load_bench(root/"Groom1080.csv")
+    validate_groom1080(root/"Groom1080.csv")
     # Integrity and basic launchable payload; this does not replace a clean installation test.
     with ZipFile(archive) as z:
         names=checked_entries(z)

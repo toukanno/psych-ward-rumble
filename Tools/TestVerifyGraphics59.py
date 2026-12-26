@@ -18,7 +18,7 @@ class Runner(unittest.TestCase):
         self.addCleanup(self.stack.close)
         self.stack.enter_context(redirect_stdout(io.StringIO()))
         self.stack.enter_context(redirect_stderr(io.StringIO()))
-        self.root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        self.root = Path(self.stack.enter_context(tempfile.TemporaryDirectory())).resolve()
         self.stage = self.root / "Saved/Release/stage"
         self.logs = self.root / "Saved/Graphics59"
         self.engine = self.root / "Engine"
@@ -46,10 +46,14 @@ class Runner(unittest.TestCase):
         mock(verify.AssetAudit, "scans", return_value={"level0RGBA8Bytes": 1024})
         mock(verify.AssetAudit, "render_info", return_value={"r.Nanite": None})
         self.review = mock(verify.GraphicsReview, "generate", return_value=self.stage / "GraphicsReview.html")
+        mock(verify.Release, "status")
+        self.replay = mock(verify, "validate_replay")
+        self.bundle = mock(verify.WindowsBundle, "publish", return_value={"archive":"bundle.zip","sha256":"a"*64})
         self.validate = mock(verify.VisualQA, "validate")
         self.compare = mock(verify.VisualQA, "compare", return_value={"count": 180, "visualReviewRequired": True})
 
     def build(self, args, on_stage):
+        self.assertTrue(args.test_bundle)
         self.assertFalse(any((args.cloud, args.verify_cloud, args.rebuild_cast, args.test_local, args.steam)))
         self.assertEqual(self.rig.read_bytes(), b"custom rig")
         for name in verify.REAL:
@@ -98,6 +102,26 @@ class Runner(unittest.TestCase):
         self.compare.assert_not_called()
         self.review.assert_called_once_with(self.stage, None)
         self.assertEqual(result["reviewPage"], "GraphicsReview.html")
+        self.assertEqual(result["archive"], "bundle.zip")
+        self.bundle.assert_called_once()
+        self.replay.assert_called_once_with(self.stage/"Test/Saved/ReplayTrace.txt")
+
+    def test_replay_failure_prevents_zip(self):
+        self.replay.side_effect = ValueError("bad trace")
+        result = self.verify()
+        self.assertEqual(result["phase"], "validate_runtime")
+        self.assertEqual(result["state"], "failed")
+        self.bundle.assert_not_called()
+
+    def test_no_success_on_archive_error(self):
+        self.bundle.side_effect = OSError("disk full")
+        result = self.verify()
+        self.assertEqual(result["phase"], "archive_test_build")
+        self.assertEqual(result["state"], "failed")
+        self.assertNotIn("archive",result)
+
+    def test_backup_keeps_previous_inputs(self):
+        result = self.verify()
         self.assertEqual((self.logs / result["run"] / "backup/Content/Real/Scan1.uasset").read_bytes(), b"old scan")
         self.assertEqual(self.scan.read_bytes(), b"generated")
 
@@ -168,6 +192,7 @@ class Runner(unittest.TestCase):
         result = self.verify()
         self.assertEqual(result["state"], "failed")
         self.assertEqual(result["phase"], "review_index")
+        self.bundle.assert_not_called()
         self.assertNotIn("reviewPage", result)
 
     def test_edit_during_simulation_invalidates_report(self):

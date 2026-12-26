@@ -30,16 +30,21 @@ for i in range(6):
 if not u.EditorAssetLibrary.does_asset_exist('/Game/Real/Hair6_V2'):
     if not u.WardMode.build_ward_groom(6,u.load_asset('/Game/Real/M_Fibre0_V2')):
         raise RuntimeError("Cannot build side part for the first portrait")
+# 顔の素材ファイルが残っていても、その参照先だけ欠けた場合には再生成する。
+def portrait_texture(source):
+    name=source.rsplit('/',1)[-1]
+    local='/Game/Real/'+name
+    if not u.EditorAssetLibrary.does_asset_exist(local):
+        orig=u.load_asset(source)
+        if not orig:raise RuntimeError(source)
+        if not tools.duplicate_asset(name,'/Game/Real',orig) or not u.EditorAssetLibrary.save_asset(local,False):
+            raise RuntimeError('Cannot save '+local)
+    return local
+skin_normal=portrait_texture('/MetaHumanCharacter/Lookdev_UHM/Skin/Textures/T_SkinMicroNormal')
+iris_color=portrait_texture('/MetaHumanCharacter/Lookdev_UHM/Eye/Textures/T_Iris001_01_D')
+sclera_color=portrait_texture('/MetaHumanCharacter/Lookdev_UHM/Eye/Textures/T_EyeSclera_D')
 def sample(texture,x,y):
     t=node(u.MaterialExpressionTextureSample,x,y)
-    if texture.startswith('/MetaHumanCharacter/'):
-        local='/Game/Real/'+texture.split('/')[-1]
-        if not u.EditorAssetLibrary.does_asset_exist(local):
-            orig=u.load_asset(texture)
-            if not orig:raise RuntimeError(texture)
-            tools.duplicate_asset(local.split('/')[-1],'/Game/Real',orig)
-            u.EditorAssetLibrary.save_asset(local,False)
-        texture=local
     t.texture=u.load_asset(texture)
     if not t.texture:raise RuntimeError(texture)
     return t
@@ -92,7 +97,7 @@ for i in range(6):
     emit.set_editor_property('const_b',.17)
     connect(enamel,'',emit,'A')
     lib.connect_material_property(emit,'',u.MaterialProperty.MP_EMISSIVE_COLOR)
-    n=sample('/MetaHumanCharacter/Lookdev_UHM/Skin/Textures/T_SkinMicroNormal',830,730)
+    n=sample(skin_normal,830,730)
     n.set_editor_property('sampler_type',u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
     connect(coord(2,2.6,1110,720),'',n,'UVs')
     soft=node(u.MaterialExpressionLinearInterpolate,440,740)
@@ -119,8 +124,8 @@ for i in range(6):
     save()
 if not exists('M_Cornea_V2'):
     mat=surface('M_Cornea_V2')
-    iris=sample('/MetaHumanCharacter/Lookdev_UHM/Eye/Textures/T_Iris001_01_D',1050,0)
-    sclera=sample('/MetaHumanCharacter/Lookdev_UHM/Eye/Textures/T_EyeSclera_D',1050,330)
+    iris=sample(iris_color,1050,0)
+    sclera=sample(sclera_color,1050,330)
     connect(coord(1,1,1320,330),'',sclera,'UVs')
     vertex=node(u.MaterialExpressionVertexColor,800,680)
     mix=node(u.MaterialExpressionLinearInterpolate,540,0)

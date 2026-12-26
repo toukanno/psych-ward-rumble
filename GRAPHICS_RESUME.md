@@ -2,6 +2,8 @@
 
 ## Windows で検証を始める
 
+一度だけテスト版を作る場合は環境準備後に `BuildTest59.cmd` を実行する。下記の `--watch` を使うと同じテスト版の作成を入力変更時に繰り返す。成功時のZIPは `Dist/TestBuilds/<実行ID>/` に保存し、`Saved/Graphics59/last.json` に `archive` と `sha256` を記録する。実画面の合否は画像を確認して判断する。
+
 UE 5.9 用の作業コピーで行う。UE 5.8 側の生成済み素材や配布版は別に保管する。対応する Visual Studio C++ ツール、Windows SDK、MetaHuman Creator Core Data、Python 3.10 が必要。UE を標準外の場所に入れた場合だけ WARD_ENGINE を指定する。
 
 ```bat

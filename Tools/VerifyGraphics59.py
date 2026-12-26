@@ -14,7 +14,8 @@ import AssetAudit
 import GraphicsReview
 import Release
 import VisualQA
-from ReleaseEvidence import rows, integer, number
+import WindowsBundle
+from ReleaseEvidence import rows, integer, number, validate_replay
 
 ROOT = Release.ROOT
 SCANS = list(AssetAudit.DIMENSIONS)
@@ -187,7 +188,7 @@ def verify_once(root, baseline=None):
         record("build_editor", sourceSHA256=before, engine=".".join(map(str, version)),
                refreshGeneratedAssets=refresh)
         args = argparse.Namespace(local=True, cloud=False, verify_cloud=False, rebuild_cast=False,
-                                  steam=False, test_local=False, compare_rhi=False)
+                                  steam=False, test_local=False, compare_rhi=False, test_bundle=True)
 
         def on_stage(stage):
             # 生成できていない素材を含めて配布版を作らない。
@@ -203,6 +204,8 @@ def verify_once(root, baseline=None):
             if fingerprints(root, baseline, engine) != (before, deps, generated):
                 raise RuntimeError("Inputs changed during packaging. Rebuild required.")
             write_json(stamp, {"dependencies": deps, "outputs": generated})
+        record("validate_runtime")
+        validate_replay(stage/"Test/Saved/ReplayTrace.txt")
         report["renderer"]=AssetAudit.render_info(stage / "Test/Saved/GraphicsCVars.csv")
         counts = {}
         for name, expected in {"VisualQA": 180, "EnvironmentQA": 28, "PoseQA": 90,
@@ -226,10 +229,15 @@ def verify_once(root, baseline=None):
         result = benchmark(stage)
         record("review_index", benchmark=result)
         page = GraphicsReview.generate(stage, baseline)
-        if fingerprints(root, baseline, engine) != (before, deps, generated):
-            raise RuntimeError("Inputs changed during verification. Rebuild required.")
-        record("complete", state="passed_pending_visual_review", reviewPage=page.name)
-        print(page, flush=True)
+        def verify_inputs():
+            if fingerprints(root, baseline, engine) != (before, deps, generated):
+                raise RuntimeError("Inputs changed during verification. Rebuild required.")
+
+        verify_inputs()
+        record("archive_test_build", reviewPage=page.name)
+        package = WindowsBundle.publish(root, stage, report, verify_inputs)
+        record("complete", state="passed_pending_visual_review", **package)
+        Release.status(f"Windows test build: {package['archive']} / Visual review: {page}")
     except (Exception, KeyboardInterrupt) as error:
         record(report["phase"], state="failed", error={"type": type(error).__name__, "message": str(error)})
         print(f"{type(error).__name__}: {error}", file=sys.stderr)

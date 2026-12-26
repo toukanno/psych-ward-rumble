@@ -22,3 +22,26 @@ jobs:
         run: python -B Tools/AssetAudit.py
       - name: Run offline graphics, release and C++17 checks
         run: python -B Tools/OfflineGraphicsLoop.py --require-native
+
+  windows-release-scripts:
+    name: Windows release scripts (offline)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: '1'
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: python -m pip install "Pillow>=10,<12"
+      - name: Check project targets UE 5.9
+        run: python -B Tools/EnginePath.py --project-version | findstr /x /l "5.9"
+      - name: Check Windows packaging with fixtures only
+        working-directory: Tools
+        run: >-
+          python -B -m unittest TestEnginePath TestRelease TestVerifyGraphics59
+          TestPortraitAssets TestExpressionAssets TestWindowsBundle
