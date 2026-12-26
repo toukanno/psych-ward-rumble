@@ -1,6 +1,7 @@
 """Unreal 5.9 local release pipeline. Only --cloud can contact Epic for auto-rigging."""
 import argparse
 import csv
+import re
 import datetime
 import hashlib
 import json
@@ -35,14 +36,32 @@ def status(msg):
     temp.replace(STATUS)
 
 
+def phase(label):
+    key=label.split()[0]
+    return {'Build':'エディタのビルド','AutoRig':'Epicの個別リグ作成','CheckCast':'6人の顔と補正形状の確認',
+            'CheckNeck':'首の形状検査','Prepare':'表情の準備','Resample':'表情の再サンプリング',
+            'Package':'Windows配布版のビルド','Test-default':'標準の起動テスト',
+            'Test-d3d11':'DirectX 11の起動テスト','Test-d3d12':'DirectX 12の起動テスト'}.get(key,label)
+
+
+def failure_reason(label, log):
+    if label.startswith('AutoRig'):
+        message=log.read_text(encoding='utf8',errors='replace').lower()
+        if any(code in message for code in ('invalid_grant','token expired','expired token','invalid_token',
+                                            'http 401','status code: 401','errors.com.epicgames.account.invalid_token')):
+            return 'Epicの認証が無効です。再ログイン後に再開してください。'
+        return '個別リグの生成または保存に失敗しました。'
+    return phase(label)+'に失敗しました。'
+
+
 def run(label, cmd, env=None, timeout=3600):
-    status(label)
+    status(phase(label))
     log = LOGS / (label.split()[0] + '.log')
     with log.open('wb') as output:
         result = subprocess.run(cmd, cwd=ROOT, env={**os.environ, **(env or {})},
                                 stdout=output, stderr=subprocess.STDOUT, timeout=timeout)
     if result.returncode:
-        raise RuntimeError(f'{label} failed ({result.returncode}). See {log}')
+        raise RuntimeError(f'{failure_reason(label,log)} 終了コード {result.returncode}。記録先 {log}')
 
 
 def check_heads():
@@ -51,6 +70,12 @@ def check_heads():
         raise RuntimeError('Missing character DNA: ' + ', '.join(missing))
     if len({hashlib.sha256(h.read_bytes()).digest() for h in HEADS}) != 6:
         raise RuntimeError('Duplicate character DNA files')
+    for index,asset in enumerate(HEADS):
+        with asset.open('rb') as f:
+            header=f.read(65536)
+        ids=set(re.findall(rb'WardCast([0-9]+)_Head', header))
+        if ids!={str(index).encode('ascii')}:
+            raise RuntimeError(f'個別DNAの人物番号が不一致です。対象 {asset.name}、期待値 {index}')
 
 
 def check_view(shot):
@@ -131,8 +156,12 @@ def test(build, require_cloud, rhi=None):
 def preflight(cloud):
     if shutil.disk_usage(ROOT).free<5*1024**3:
         raise RuntimeError('作業用の空き容量が5 GiB未満です')
-    if cloud and not (UE/'Plugins/MetaHuman/MetaHumanCharacter/Content/Optional').is_dir():
-        raise RuntimeError('Epic Launcherで MetaHuman Creator Core Data を追加してください')
+    if cloud:
+        data=UE/'Plugins/MetaHuman/MetaHumanCharacter/Content/Optional'
+        incomplete=[name for name in ('Body','Grooms','Presets','BodyTextures','TextureSynthesis')
+                    if not any(x.is_file() and x.stat().st_size for x in (data/name).rglob({'Body':'*.dna','TextureSynthesis':'*.ar'}.get(name,'*.uasset')))]
+        if incomplete:
+            raise RuntimeError('Epic Launcherで MetaHuman Creator Core Data を確認してください。不足分 '+', '.join(incomplete))
 
 def release(args):
     global UE
@@ -177,7 +206,7 @@ def verify_and_archive(stage, name, strict, compare_rhi=False):
             target=stage/('Test-'+api)/'Saved/Screenshots/Windows'
             for key in ['Ward1','Ward3','Ward6','Ward14','Ward42','Curtain']:
                 shutil.copyfile(target/(key+'.png'),DIST/f'UE59-{api}-{key}.png')
-    status('Checking Windows archive')
+    status('Windows配布版の圧縮と破損検査')
     temp = stage / (name + '.zip')
     with zipfile.ZipFile(temp, 'w', zipfile.ZIP_DEFLATED, compresslevel=1) as z:
         for file in sorted((stage / 'Windows').rglob('*')):
@@ -209,6 +238,22 @@ def verify_and_archive(stage, name, strict, compare_rhi=False):
     status(f'Passed: {name}.zip (6 rigs, game test, ZIP CRC). Build: {stage.name}')
 
 
+from contextlib import contextmanager
+
+@contextmanager
+def build_lock(path):
+    with path.open('a+b') as lock:
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as error:
+            raise RuntimeError('すでにビルドが実行中です。二重起動を中止しました。') from error
+        try:
+            yield
+        finally:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -219,16 +264,7 @@ if __name__ == '__main__':
     mode.add_argument('--test-local', action='store_true')
     parser.add_argument('--compare-rhi',action='store_true')
     args = parser.parse_args()
-    with (LOGS / 'build.lock').open('a+b') as lock:
-        limit = time.monotonic() + 1800
-        while True:
-            try:
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                break
-            except OSError:
-                if time.monotonic() > limit:
-                    raise RuntimeError('Release already running')
-                time.sleep(5)
+    with build_lock(LOGS/'build.lock'):
         try:
             release(args)
         except Exception as error:

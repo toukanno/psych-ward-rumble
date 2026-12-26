@@ -16,7 +16,7 @@ class Gates(unittest.TestCase):
         status.start();self.addCleanup(status.stop)
         self.assets = [self.root / f'actor{n}.uasset' for n in range(6)]
         for n, asset in enumerate(self.assets):
-            asset.write_bytes(bytes([n]))
+            asset.write_bytes(f'WardCast{n}_Head'.encode())
         self.win = self.root / 'Windows'
         self.win.mkdir()
         for file in ['Ward.exe', 'FaceTrack.py', 'FaceCapture.cmd']:
@@ -63,6 +63,17 @@ class Gates(unittest.TestCase):
     def write(self, n, individual, peak):
         (self.saved / f'RigTest{n}.txt').write_text(
             f'Individual={individual} Mapped=870 Controls=263 Capture=0 PeakCm={peak} Style={n} Shapes=737 MorphCm=0.04')
+
+    def test_swapped_headers(self):
+        with patch.object(Release,'HEADS',self.assets):
+            a,b=self.assets[2],self.assets[5]
+            data=a.read_bytes()
+            a.write_bytes(b.read_bytes())
+            b.write_bytes(data)
+            with self.assertRaisesRegex(RuntimeError,'人物番号'):Release.check_heads()
+            a.write_bytes(data)
+            b.write_bytes(b'broken')
+            with self.assertRaisesRegex(RuntimeError,'人物番号'):Release.check_heads()
 
     def test_distinct_assets(self):
         with patch.object(Release, 'HEADS', self.assets):
@@ -167,6 +178,56 @@ class Gates(unittest.TestCase):
             (self.saved/'Cases.txt').write_text(''.join(f'{k}=1\n' for k in Release.REQUIRED-{key}))
             with self.assertRaisesRegex(RuntimeError,'assertions'):
                 Release.test(self.root,True)
+
+    @patch.object(Release,'run')
+    def test_match_failures(self,runner):
+        path=self.saved/'Cases.txt'
+        valid=path.read_text()
+        for key in ('MatchLabel','Timeout','FinalFrame','KnockWin','FrozenScore','Draw','NeckRim'):
+            with self.subTest(key=key):
+                path.write_text(valid.replace(key+'=1',key+'=0'))
+                with self.assertRaisesRegex(RuntimeError,'assertions'):
+                    Release.test(self.root,True)
+        path.write_text(valid)
+        self.assertEqual(len(Release.test(self.root,True)),6)
+
+    def test_interrupted_preflight(self):
+        from types import SimpleNamespace
+        old=self.root/'game.zip'
+        old.write_bytes(b'good')
+        with patch.object(Release,'UE',self.root),patch.object(Release.shutil,'disk_usage') as space:
+            space.return_value=SimpleNamespace(free=5*1024**3-1)
+            with self.assertRaisesRegex(RuntimeError,'GiB'):Release.preflight(True)
+            space.return_value=SimpleNamespace(free=5*1024**3)
+            root=self.root/'Plugins/MetaHuman/MetaHumanCharacter/Content/Optional'
+            for name in ('Body','Grooms','Presets','BodyTextures','TextureSynthesis'):
+                directory=root/name
+                directory.mkdir(parents=True)
+                item=directory/{'Body':'test.dna','TextureSynthesis':'test.ar'}.get(name,'test.uasset')
+                item.touch()
+                with self.assertRaisesRegex(RuntimeError,name):Release.preflight(True)
+                item.write_bytes(b'data')
+            Release.preflight(True)
+            self.assertEqual(old.read_bytes(),b'good')
+
+    def test_concurrent_release_and_recovery(self):
+        lock=self.root/'build.lock'
+        with self.assertRaisesRegex(ValueError,'interrupted'):
+            with Release.build_lock(lock):
+                with self.assertRaisesRegex(RuntimeError,'二重起動'):
+                    with Release.build_lock(lock):self.fail()
+                raise ValueError('interrupted')
+        with Release.build_lock(lock):pass
+
+    def test_japanese_errors(self):
+        log=self.root/'fake.log'
+        for reason in ('invalid_grant','expired token','HTTP 401','invalid_token'):
+            log.write_text(reason)
+            self.assertIn('再ログイン',Release.failure_reason('AutoRig',log))
+        log.write_text('No rig with blendshapes returned')
+        self.assertIn('生成',Release.failure_reason('AutoRig',log))
+        self.assertIn('配布版',Release.failure_reason('Package Shipping',log))
+        self.assertIn('起動テスト',Release.phase('Test-d3d12 Windows build'))
 
     def test_space(self):
         from types import SimpleNamespace
