@@ -1,11 +1,11 @@
 """首輪郭の位置と回転補償の数値試験。通常ビルドでは実Head.binの検査も必須。"""
 import argparse
-import collections
 import csv
 import json
 import math
 from pathlib import Path
 import re
+import tempfile
 import BodyProportions
 from MeshAudit import read_head, audit
 from BindAudit import audit_bind
@@ -16,21 +16,46 @@ MOTIONS={'turn':(60,0,0),'lookUp':(0,28,0),'nod':(0,-34,0),'run':(8,6,5),
          'throw':(42,18,15),'cart':(17,-25,9),'hurt':(10,34,25)}
 
 
-def verify_topology(src):
-    xyz,faces=read_head(ROOT/'Content/WardData/Head.bin')
-    edges=collections.Counter(tuple(sorted((t[k],t[(k+1)%3]))) for t in faces
-                              if t[0]<5999 and min(xyz[i][2] for i in t)>145.5 for k in range(3))
-    border={e for e,c in edges.items() if c==1 and max(xyz[i][2] for i in e)<151}
-    rim=list(map(int,re.findall(r'\d+',src.split('int Rim[] = {')[1].split('}')[0])))
-    report=audit(xyz,faces,rim)
-    if len(rim)!=50 or not report["seamMatches"] or border!={tuple(sorted((rim[k-1],rim[k])))for k in range(len(rim))}:
-        raise RuntimeError("Head.bin neck-ring topology changed")
-    report['faceLandmarks']=measure(xyz,faces)
-    report['bodyProportions']=BodyProportions.measure(xyz,faces,rim)
-    report['bind']=audit_bind(ROOT/'Content/WardData/Bind.bin',xyz,rim)
+def save_audit(report):
+    # 再検査に失敗した場合、以前の成功レポートが最新結果として残らないようにする。
     path=ROOT/'Saved/Release/MeshAudit.json'
     path.parent.mkdir(parents=True,exist_ok=True)
-    path.write_text(json.dumps(report,indent=2),encoding='utf8')
+    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as stream:
+        staging=Path(stream.name)
+    try:
+        staging.write_text(json.dumps(report,indent=2,allow_nan=False),encoding='utf8')
+        staging.replace(path)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+def verify_topology(src):
+    stage='Head.bin'
+    report=dict(checkPassed=False,visualReviewRequired=True)
+    try:
+        xyz,faces=read_head(ROOT/'Content/WardData/Head.bin')
+        stage='neck'
+        rim=list(map(int,re.findall(r'\d+',src.split('int Rim[] = {')[1].split('}')[0])))
+        report.update(audit(xyz,faces,rim))
+        if len(rim)!=50 or not report["seamMatches"]:
+            raise RuntimeError(f"Head.bin neck-ring topology changed: {report['seamEdges']}/50 edges, "
+                               f"adjacent breaks={len(report['brokenEdgesAtRim'])}, "
+                               f"collapsed={report['collapsedFacesAtRim']}, "
+                               f"disconnected={report['disconnectedRimVertices']}")
+        for warning in report['warnings']:
+            print('Head.bin warning:',warning)
+        stage='faceLandmarks'
+        report['faceLandmarks']=measure(xyz,faces)
+        stage='bodyProportions'
+        report['bodyProportions']=BodyProportions.measure(xyz,faces,rim)
+        stage='Bind.bin'
+        report['bind']=audit_bind(ROOT/'Content/WardData/Bind.bin',xyz,rim)
+    except (OSError,ValueError,RuntimeError,IndexError) as error:
+        report.update(failureStage=stage,error=str(error))
+        save_audit(report)
+        raise
+    report['checkPassed']=True
+    save_audit(report)
 
 
 def rotate(p,yaw,pitch,roll,inverse=False):

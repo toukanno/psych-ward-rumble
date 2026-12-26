@@ -40,7 +40,7 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 
 | ID | 課題 | 状態 | 根拠・残作業 |
 |---:|---|---|---|
-| 001 | 頭部と首のメッシュの継ぎ目 | SOURCE | 首の50辺の欠損・重複をロード時に検出し、異常時は既存の一体型へ戻す。左右端の表裏を含む52サンプルで照合。位置差0.05cm以内を要求 ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp` |
+| 001 | 頭部と首のメッシュの継ぎ目 | SOURCE | 首50辺と隣接面の破損を検査し、別の開口と区別。合成頭部の欠損・重複・分離扇は失敗、離れた開口は警告。実Head.bin待ち ／ `WardSeam.h`・`MeshAudit.py`・`CheckNeck.py`・`TestBodyProportions.py` |
 | 002 | 首の長さ | SOURCE | 身長とジョイント高を同じ尺度に統一。18組×50点で輪郭の高さが一致、長さ自体は維持 ／ `WardSeam.h`・`TestSeam.cpp` |
 | 003 | 首の太さ | SOURCE | 頭・喉・胴で人物別の幅を共有。18組の接合部直径は8.112〜10.475cm、輪郭を数値照合。実画面での体格バランスは保留 ／ `WardSeam.h`・`TestSeam.cpp` |
 | 004 | 首と肩の接続 | SOURCE | 首から肩の実測断面まで曲線補間。18組で5行ごとの半幅変化は最大2.984cmから2.365cmに減少 ／ `WardSeam.h`・`TestSeam.cpp` |
@@ -53,12 +53,12 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 | 011 | 鎖骨の形状 | SOURCE | 首接合リング外の鎖骨の微小な連続起伏（UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
 | 012 | 胸鎖乳突筋 | SOURCE | 首前側・側面の微小な筋肉起伏、接合点は固定（部分対応、UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
 | 013 | 喉周辺の形状 | SOURCE | 喉中央の微小な起伏、接合点は固定（部分対応、UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
-| 014 | 後頭部から背中への接続 | SOURCE | 胴体断面の法線改善 ／ `WardMode.cpp`・`WardRig.inl` |
+| 014 | 後頭部から背中への接続 | SOURCE | 後頭部と襟の境界を逆回転で固定。首50点の位置と表裏の原画を検査、陰影は背面撮影待ち ／ `WardMode.cpp`・`WardRig.inl`・`CheckNeck.py`・`PortraitAudit.py` |
 | 015 | 顎下の影 | SOURCE | 頭部の面法線改善、影は実機確認 ／ `WardMode.cpp`・`WardRig.inl` |
 | 016 | 襟と首の隙間 | SOURCE | 襟上の肌を制服別に指定。6区間の襟へのUV補間で背景色候補0。立体的な隙間は実画面待ち ／ `WardSeam.h`・`PortraitAudit.py` |
 | 017 | 首のスキニングウェイト | SOURCE | 首の逆回転の重みを独立化。非有限の重みを拒否し、合計1.001超を比例補正。合成データで検査、実ボーンは生成待ち ／ `WardMode.cpp`・`BindAudit.py`・`WardRigGuard.h`・`TestRigGuard.cpp` |
-| 018 | 首を傾けた際の崩れ | SOURCE | 首回転時の補償 ／ `WardMode.cpp`・`WardRig.inl` |
-| 019 | 首元のLOD | SOURCE | 首リングの幾何を変えない遠距離NPCの時間LOD、近接/QAは従来30Hz。ポリゴンLODと実測は未対応（部分対応、UE未検証） ／ `WardFaceLOD.h`・`WardMode.cpp` |
+| 018 | 首を傾けた際の崩れ | SOURCE | 傾きに合わせて位置と法線を逆回転。7動作の50点で位置差を照合、動作中の皮膚の伸びは未確認 ／ `WardMode.cpp`・`CheckNeck.py`・`TestGraphics.py` |
+| 019 | 首元のLOD | SOURCE | 遠景でも首50点と肩、名札までの全頂点を維持。表裏各26点×18組で位置・UV・色・法線の936組が一致。表示中の断面の実検査は撮影待ち ／ `WardTorsoLOD.h`・`TestTorsoLOD.cpp`・`VisualQA.inl` |
 | 020 | 全キャラクター360度確認 | SOURCE | 6人×3制服×10視点で検査するコード。連続回転中の全角度は未評価 ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp` |
 
 ## 顔・表情
@@ -93,11 +93,11 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 | 041 | 頭身 | SOURCE | 髪を除く頭頂と顎の候補から頭身を計算。合成頭部を使い18組でC++の高さと照合。実Head.bin待ち ／ `BodyProportions.py`・`TestBodyProportions.py` |
 | 042 | 肩幅 | SOURCE | 6人物別の肩幅、関節位置と胴の連動。首リング不変（UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
 | 043 | 胸部 | SOURCE | 6人物別の胸部の奥行きと幅（UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
-| 044 | 背中 | SOURCE | 背中の断面法線 ／ `WardMode.cpp` |
+| 044 | 背中 | SOURCE | 背面の左右端に正面と同じ接線を設定。6人×3制服の軽量表示でも左右位置を照合。背中の陰影は実画面待ち ／ `WardMode.cpp`・`WardBodyData.h`・`TestTorsoLOD.cpp` |
 | 045 | 腰の位置 | SOURCE | 制服・左右別に654行の腰軸を補間。医師の白衣の下は対応断面が無いため既存の左右62を維持 ／ `WardApparel.h`・`TestApparel.cpp` |
 | 046 | 腕の長さ | SOURCE | 肩・肘・手首の実断面に投球時の基準方向を合わせ、腕の長さを検査 ／ `WardApparel.h`・`TestApparel.cpp` |
 | 047 | 上腕の太さ | SOURCE | 袖の245〜259行の外縁を最大約1cm内側へ。通常動作4,032条件で上端の横方向の突出なし。投球中央306条件では最大4.120cm残る。投球72構図で袖と首の画角を計算 ／ `WardShoulder.h`・`TestShoulder.cpp` |
-| 048 | 肘の形状 | SOURCE | 肘の断面法線と曲げ更新 ／ `Profiles.inl`・`WardMode.cpp` |
+| 048 | 肘の形状 | SOURCE | 身長と制服の肘位置に合わせて曲げを補間。関節寸法を数値照合、曲げたときの距離保存はUE内の試験待ち ／ `WardMode.cpp`・`TestApparel.cpp`・`QA.inl` |
 | 049 | 手首の接続 | SOURCE | 手首の断面奥行きを580–640行で連続補間、C++数値試験済み。実メッシュ目視待ち（部分対応、UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
 | 050 | 手の大きさ | SOURCE | 6人物別の手幅補間。独立した指付きの手はプレビュー専用で、ゲーム本編へのフィットは未実施 ／ `WardBodyData.h`・`TestPose.cpp` |
 | 051 | 指の長さ | SOURCE | 6体型の独立手モデル試作、指の長さをC++数値検証。既存の手へのフィット未実施（部分対応、UE未検証） ／ `WardHandData.h`・`HandQA.inl` |
@@ -126,7 +126,7 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 | 069 | 衣服物理 | SOURCE | QA限定。歩行・被弾に応じた袖とズボンの減衰振動。半袖では前腕固定。布同士の衝突計算なし ／ `WardSecondary.inl`・`TestSecondary.cpp` |
 | 070 | 看護師制服 | SOURCE | 看護師の名札、袖・膝の変形、腕のUV端を補正。短い袖の動きはQA限定 ／ `WardScan.h`・`Profiles.inl`・`ScanAudit.py` |
 | 071 | 医師白衣 | SOURCE | 白衣の裾で両脚間の背景に落ちる5断面を除去。首の背面は襟を避け176行を参照。裾の形状は実画面待ち ／ `WardScan.h`・`Profiles.inl`・`ScanAudit.py` |
-| 072 | 職員名札 | SOURCE | 職員バッジを追加 ／ `WardMode.cpp` |
+| 072 | 職員名札 | SOURCE | 職員の名札を胸の9列目に沿って回転。2制服×6人×2密度で表面の最小余裕は検査点で−2.50mmから＋2.84mmへ。見え方は未確認 ／ `WardBadge.h`・`WardMode.cpp`・`TestTorsoLOD.cpp` |
 | 073 | 靴の質感 | SOURCE | 靴底側の未使用テクスチャ範囲を追加投影。左右前後計12面で背景色混入なし。粗さは実画面待ち ／ `WardApparel.h`・`TestApparelScans.py` |
 | 074 | 靴底 | SOURCE | 最終断面から靴底を補い静止時の床の隙間約0.8〜1.1cmを理論上0に修正 ／ `WardApparel.h`・`TestApparel.cpp` |
 | 075 | 靴下 | SOURCE | QA限定。足首の3断面から制服別に靴下の縁を生成。膝に追従。足全体の靴下は未実装 ／ `WardMode.cpp`・`TestSeam.cpp` |
@@ -142,14 +142,14 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 |---:|---|---|---|
 | 081 | 待機動作 | SOURCE | 待機時の呼吸に連動して頭をわずかに動かし被弾時は減衰。周期試験済み ／ `WardExpression.h`・`WardMode.cpp`・`TestExpression.cpp` |
 | 082 | 呼吸動作 | SOURCE | 試合と待機で呼吸周期を分け、顎と首の角度を同じ呼吸位相に統一 ／ `WardExpression.h`・`TestExpression.cpp` |
-| 083 | 歩行 | SOURCE | 歩行位相を正規化 ／ `Locomotion.inl`・`WardMode.cpp` |
-| 084 | 走行 | SOURCE | 走行位相を正規化 ／ `Locomotion.inl`・`WardMode.cpp` |
+| 083 | 歩行 | SOURCE | 歩行周期を正規化し、66フレーム×18組で足の最下点と肩を数値検査。足の接地補正は試験用 ／ `Locomotion.inl`・`WardMode.cpp`・`TestApparel.cpp`・`TestShoulder.cpp` |
+| 084 | 走行 | SOURCE | 走行周期を正規化し、44フレーム×18組で足元と肩を数値検査。歩行からの移行の見た目は未確認 ／ `Locomotion.inl`・`WardMode.cpp`・`TestApparel.cpp`・`TestShoulder.cpp` |
 | 085 | 方向転換 | SOURCE | 通常旋回を秒720度以内で最短方向に補間。±180度境界、投球・突進時の即時照準を数値検査 ／ `WardCamera.h`・`TestCamera.cpp` |
 | 086 | 歩行の足滑り | SOURCE | 体格スケールに合う接地高さ・位相補間（IKはなし） ／ `Locomotion.inl`・`WardMode.cpp` |
 | 087 | 床への接地 | SOURCE | 静止時は靴底を接地。歩走1,980条件中1,903条件で補正が必要。最大12.144cmのため動的補正はQA限定、通常時のめり込みは要確認 ／ `WardApparel.h`・`TestApparel.cpp` |
 | 088 | 腕振り | SOURCE | 曲げ面の連続性と同一姿勢の再計算省略 ／ `Locomotion.inl`・`WardMode.cpp` |
-| 089 | 首振り | SOURCE | 首の固定化・補間 ／ `WardMode.cpp`・`WardRig.inl` |
-| 090 | 視線追従 | SOURCE | 実ターゲットへの眼球視線 ／ `WardMode.cpp`・`WardRig.inl` |
+| 089 | 首振り | SOURCE | 頭の左右回転を首の下端で打ち消し、左右60度の数値試験で接合位置を照合。実際の首のねじれは未確認 ／ `WardMode.cpp`・`WardRig.inl`・`CheckNeck.py` |
+| 090 | 視線追従 | SOURCE | 有効な相手の方向から視線を補正。左右の対称性と補正幅4.05度以内を検査。実際の目線は未確認 ／ `WardMode.cpp`・`WardExpression.h`・`TestExpression.cpp` |
 | 091 | 頭部回転範囲 | SOURCE | 背後の対象への眼球回転を減衰。首の逆回転と視線の角度境界を検査。頭自体の可動域は維持 ／ `WardExpression.h`・`TestExpression.cpp`・`CheckNeck.py` |
 | 092 | 着席 | SOURCE | オリジナル補間キー3点の着席姿勢（QAプレビューのみ）（UE未検証） ／ `WardPoseData.h`・`VisualQA.inl` |
 | 093 | 立ち上がり | SOURCE | オリジナル補間キー3点の立ち上がり姿勢（QAプレビューのみ）（UE未検証） ／ `WardPoseData.h`・`VisualQA.inl` |
@@ -171,18 +171,18 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 | 104 | 天井ディテール | SOURCE | 蛍光灯と換気口を天井面に合わせ、天井下の空隙を修正。配置式で高さを確認 ／ `WardInterior.h`・`TestInterior.cpp` |
 | 105 | 病室ドア | SOURCE | 開いた状態のスライド扉パネル（UE未検証） ／ `WardMode.cpp` |
 | 106 | ドアノブ | SOURCE | 通路外にスライド扉の取っ手を追加（UE未検証） ／ `WardMode.cpp` |
-| 107 | 病室番号 | SOURCE | 301〜306の物理番号表示 ／ `WardMode.cpp` |
-| 108 | ベッド | SOURCE | ベッドの縁ディテール追加 ／ `WardMode.cpp` |
+| 107 | 病室番号 | SOURCE | 301〜306の6室の番号を廊下に向け、表示位置が札の表面から2cm手前であることを検査。字幅と可読性は未確認 ／ `Bays.inl`・`TestInterior.cpp` |
+| 108 | ベッド | SOURCE | 6床の側縁に長さ203cmの部材を12本配置。寝具との寸法関係を配置式で照合 ／ `WardMode.cpp`・`TestInterior.cpp` |
 | 109 | マットレス | SOURCE | マットレスを104×206cmに調整。ベッド枠や柵の重なりを減らし、内寸を検査 ／ `WardInterior.h`・`TestInterior.cpp` |
 | 110 | シーツのシワ | SOURCE | 病室6床のシーツに起伏を追加し1メッシュに統合。外周の高さ、毛布との重なり、法線、起伏−4.8〜＋8.7mmを数値検査。質感は目視待ち ／ `WardLinen.h`・`Bays.inl`・`TestLinen.cpp` |
-| 111 | 枕 | SOURCE | 枕端の丸み ／ `WardMode.cpp` |
+| 111 | 枕 | SOURCE | 枕本体6個に球状の端12個を付け、寝具への接地と収まりを検査。実際の丸みは未確認 ／ `WardMode.cpp`・`Bays.inl`・`TestInterior.cpp` |
 | 112 | カーテン透過 | SOURCE | 部分対応：プライバシーを維持した布の逆光風マテリアル。透過させない（UE未検証） ／ `Atmosphere.py`・`WardMode.cpp` |
 | 113 | 窓ガラス | SOURCE | 部分対応：既存窓画像を維持し半透明光沢レイヤー（UE未検証） ／ `Atmosphere.py`・`WardMode.cpp` |
-| 114 | 窓枠 | SOURCE | 窓の縦・横フレーム ／ `WardMode.cpp` |
-| 115 | 床と壁の接合 | SOURCE | 壁の巾木 ／ `WardMode.cpp` |
+| 114 | 窓枠 | SOURCE | 窓9面のうち側窓4面で縦枠、長さ1010cmの横枠、窓台の位置と寸法を照合 ／ `WardMode.cpp`・`TestInterior.cpp` |
+| 115 | 床と壁の接合 | SOURCE | 外周2本と病室側12本の巾木を配置。高さ8cm・10cm、床と壁への接触を検査 ／ `WardMode.cpp`・`Bays.inl`・`TestInterior.cpp` |
 | 116 | 家具配置 | SOURCE | 24輪の床からの浮き、点滴台、床頭台の本とコップの重なりを修正。配置を数値検査 ／ `Bays.inl`・`WardMode.cpp`・`TestInterior.cpp` |
 | 117 | 壁面の傷や汚れ | SOURCE | オリジナルの壁面汚れ・擦り傷を生成（UE未検証） ／ `WearTexture.py`・`Atmosphere.py` |
-| 118 | 時計 | SOURCE | 病棟のアナログ時計 ／ `WardMode.cpp` |
+| 118 | 時計 | SOURCE | 直径42cmの文字盤、半径17cmに30度間隔の12目盛、針2本の寸法と位置を検査 ／ `WardMode.cpp`・`TestInterior.cpp` |
 | 119 | 生活感 | SOURCE | 各病室のリネン・掲示小物を追加 ／ `WardMode.cpp` |
 | 120 | 建築スケール | SOURCE | 6室の間仕切り・床・天井・家具をcm単位の共通定数で配置。生成式の数値試験済み ／ `WardInterior.h`・`TestInterior.py` |
 
@@ -202,13 +202,13 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 | 130 | 階段 | SOURCE | 12段の階段・手すりの独立プレビュー。移動・衝突判定未追加（部分対応、UE未検証） ／ `FacilityQA.inl` |
 | 131 | 手すり | SOURCE | 手すりの支持部を腰壁へ接続し、浮きと間隔を検査 ／ `Bays.inl`・`TestInterior.cpp` |
 | 132 | エレベーター | SOURCE | エレベーター扉・操作盤の独立プレビュー。乗降処理未追加（部分対応、UE未検証） ／ `FacilityQA.inl` |
-| 133 | 非常口表示 | SOURCE | EXITサイン ／ `WardMode.cpp` |
-| 134 | 案内板 | SOURCE | 病室案内 ／ `WardMode.cpp` |
+| 133 | 非常口表示 | SOURCE | EXIT表示を案内板の1.5cm手前に配置。向き180度と指定文字サイズ20を検査。実画面の可読性は未確認 ／ `WardMode.cpp`・`TestInterior.cpp` |
+| 134 | 案内板 | SOURCE | 病室案内301〜306の文字列、案内板からの距離1.5cm、向きと指定サイズ15を検査。読める距離は未確認 ／ `WardMode.cpp`・`TestInterior.cpp` |
 | 135 | 消火器 | SOURCE | 操作範囲外に壁付け消火器と表示を追加（実画面待ち） ／ `WardMode.cpp` |
 | 136 | 医療ワゴン | SOURCE | 停車中のワゴンを通路外に追加。看護師操作のカート・突進は従来の仕様 ／ `WardMode.cpp`・`TestInterior.cpp` |
 | 137 | 書類・クリップボード | SOURCE | 部分対応：壁面掲示用の書類風ディテール ／ `WardMode.cpp` |
 | 138 | 配管・換気口 | SOURCE | 配管、吊り具、換気口を天井に追加・整列。高さと干渉を数値検査 ／ `WardMode.cpp`・`WardInterior.h`・`TestInterior.cpp` |
-| 139 | 掲示板 | SOURCE | 病室掲示パネル ／ `WardMode.cpp` |
+| 139 | 掲示板 | SOURCE | 病室6枚の掲示板、用紙と24本の行の接触と配置範囲を検査。掲示物の画質は未確認 ／ `Bays.inl`・`TestInterior.cpp` |
 | 140 | 屋外外観 | SOURCE | 病棟外観・窓・通路・外灯の独立プレビュー。本編屋外マップ未追加（部分対応、UE未検証） ／ `FacilityQA.inl` |
 
 ## 照明
@@ -217,15 +217,15 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 |---:|---|---|---|
 | 141 | Lumenまたは照明システム | SOURCE | 既存DX11を維持し照明プリセット追加（Lumen未適用） ／ `Options.inl`・`WardMode.cpp` |
 | 142 | 間接光 | SOURCE | 環境QA専用で床からの反射光を2灯の補助光で近似。DX11維持、実際の間接光は未導入 ／ `VisualQA.inl`・`TestVisualQA.py` |
-| 143 | 顔の影 | SOURCE | 顔の法線と照明プリセット ／ `WardMode.cpp` |
-| 144 | 首元の接触影 | SOURCE | 首のマテリアル・法線 ／ `WardMode.cpp` |
+| 143 | 顔の影 | SOURCE | 顔の法線と照明処理の接続を確認。首の陰影の左右差を計算で照合。顔に落ちる影は実GPU待ち ／ `WardMode.cpp`・`TestRendering.py` |
+| 144 | 首元の接触影 | SOURCE | 襟際の頂点色を6人×51方向で計算。左右対称と肩への減衰を確認。材質の法線入力も検査。接触影は未確認 ／ `WardMode.cpp`・`TestRendering.py` |
 | 145 | 蛍光灯色温度 | SOURCE | 部分対応：照明プリセットの色補間 ／ `Options.inl`・`WardMode.cpp` |
-| 146 | 病室照明 | SOURCE | 照明の強度プリセット ／ `Options.inl`・`WardMode.cpp` |
+| 146 | 病室照明 | SOURCE | 4照明モードの倍率と色を実計算式で確認。品質・演出・雨を含む96通りを模擬機器で検査 ／ `Options.inl`・`WardMode.cpp`・`TestRendering.py` |
 | 147 | 廊下暗部 | SOURCE | 部分対応：暗部の調整候補となる明るいプリセット ／ `Options.inl`・`WardMode.cpp` |
 | 148 | 自然光方向 | SOURCE | 明るい照明設定で窓方向からのみスポット照明（UE未検証） ／ `Options.inl`・`WardMode.cpp` |
 | 149 | 昼間照明 | SOURCE | 部分対応：明るい照明プリセット（太陽光ではない） ／ `Options.inl`・`WardMode.cpp` |
-| 150 | 夜間照明 | SOURCE | 既存夜間照明を選択可能 ／ `Options.inl`・`WardMode.cpp` |
-| 151 | 非常灯 | SOURCE | 点滅なしの非常灯色プリセット ／ `Options.inl`・`WardMode.cpp` |
+| 150 | 夜間照明 | SOURCE | 夜間照明を初期選択に設定。基準強度1倍と昼用光源の非表示を検査。暗部の視認性は保留 ／ `Options.inl`・`WardMode.cpp`・`TestRendering.py` |
+| 151 | 非常灯 | SOURCE | 非常灯の強度倍率0.55と暖色への補間を数値照合。実際の明暗や演出は撮影待ち ／ `WardMode.cpp`・`TestRendering.py` |
 | 152 | 懐中電灯の範囲 | SOURCE | 肩越し視点の任意懐中電灯（距離950cm、コーン設定）（UE未検証） ／ `Options.inl`・`WardMode.cpp` |
 | 153 | 懐中電灯の影 | SOURCE | 懐中電灯の影は中・高品質で有効。ベンチマークの品質確定後に照明に適用 ／ `Options.inl`・`WardMode.cpp` |
 | 154 | 金属反射 | SOURCE | 金属部品の粗さを0.19から0.31に変更。反射の白飛びは照明別の撮影待ち ／ `WardMode.cpp`・`VisualQA.py` |
@@ -252,24 +252,24 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 | 170 | 非常灯切り替え | SOURCE | 設定から非常灯プリセットに切り替え（停電演出ではない） ／ `Options.inl`・`WardMode.cpp` |
 | 171 | 色調補正 | SOURCE | 任意の軽い彩度補正、軽減時はなし（UE未検証） ／ `Options.inl`・`WardMode.cpp` |
 | 172 | 被写界深度 | SOURCE | 診察室の被写界深度オフ/オン比較（プレビュー専用）。実画面待ち（部分対応、UE未検証） ／ `FacilityQA.inl` |
-| 173 | ブルーム | SOURCE | ブルーム強度低減 ／ `Options.inl`・`WardMode.cpp` |
+| 173 | ブルーム | SOURCE | 演出軽減でブルーム強度を0.26から0.08へ下げる設定と上書きの有効化を検査 ／ `Options.inl`・`WardMode.cpp`・`TestRendering.py` |
 | 174 | モーションブラー | SOURCE | カメラ側のモーションブラー量も0に設定。プロジェクト既定オフを静的検査 ／ `WardMode.cpp`・`DefaultEngine.ini`・`TestRendering.py` |
 | 175 | 画面ノイズ | SOURCE | 任意の低強度フィルムグレイン、軽減時なし（UE未検証） ／ `Options.inl`・`WardMode.cpp` |
-| 176 | ビネット | SOURCE | ビネット強度低減 ／ `Options.inl`・`WardMode.cpp` |
-| 177 | カメラ揺れ | SOURCE | 演出軽減で揺れを抑止 ／ `Options.inl`・`WardMode.cpp` |
+| 176 | ビネット | SOURCE | 演出軽減でビネット強度を0.27から0.10へ下げる設定と上書きの有効化を検査 ／ `Options.inl`・`WardMode.cpp`・`TestRendering.py` |
+| 177 | カメラ揺れ | SOURCE | 演出軽減時はカメラの揺れをゼロにする。設定別の計算を検査、実機での操作感は未確認 ／ `WardMode.cpp`・`TestRendering.py` |
 | 178 | カメラ壁貫通 | SOURCE | 32分割のサンプル判定を壁・窓・扉との線分交差に変更。角、開口、30/60/120Hzでの復帰を数値検査 ／ `WardCamera.h`・`TestCamera.cpp` |
 | 179 | 場面転換 | SOURCE | 役選択/対戦移行の0.22秒非点滅フェード（UE未検証） ／ `WardMode.cpp` |
-| 180 | 点滅軽減・演出強度 | SOURCE | 演出軽減設定 ／ `Options.inl`・`WardMode.cpp` |
+| 180 | 点滅軽減・演出強度 | SOURCE | 演出軽減時に雨・埃・粒状感と光量の変動を停止。画面フラッシュ抑制の条件を検査。実画面待ち ／ `Options.inl`・`WardMode.cpp`・`TestRendering.py` |
 
 ## 品質・最適化
 
 | ID | 課題 | 状態 | 根拠・残作業 |
 |---:|---|---|---|
-| 181 | キャラクターポリゴン | SOURCE | Head.binの描画対象の肌・眼球別に三角形を集計。退化・非多様体・首50点を検査。生成物待ち、削減未実施 ／ `MeshAudit.py`・`CheckNeck.py` |
+| 181 | キャラクターポリゴン | SOURCE | 通常と軽量の胴体を数値比較し、三角形を制服別31.8〜41.4%削減。頭部のポリゴンは維持。実Head.binは未取得 ／ `WardTorsoLOD.h`・`TestTorsoLOD.cpp`・`MeshAudit.py` |
 | 182 | Nanite適用可否 | SOURCE | 現状のDX11/SM5ではNaniteを見送り。対象APIの追加・配列の上書きを検出して再評価を促す判定とメッシュ生成箇所の集計を追加。実GPU未確認 ／ `RenderingAudit.py`・`TestRendering.py` |
 | 183 | テクスチャ解像度 | SOURCE | 原画9枚の寸法とUE取込履歴を検査。記録後の原画だけの変更を模擬試験で検出。履歴と照合情報がない既存素材は未確認 ／ `Surfaces.py`・`TestMaterials.py`・`RenderingAudit.py` |
 | 184 | テクスチャストリーミング | SOURCE | 取込時と再利用時にnever_streamと圧縮設定を記録し模擬UEで検査。取得不可はnull。実際のuassetとGPU使用量は未測定 ／ `Surfaces.py`・`TestMaterials.py` |
-| 185 | キャラクターLOD | SOURCE | 距離に応じた表情更新（低品質時30/15/10Hz）をベンチでも適用。幾何LODは未対応 ／ `WardFaceLOD.h`・`WardMode.cpp` |
+| 185 | キャラクターLOD | SOURCE | 低画質で試合開始時のNPCに胴体の軽量版を用意。14.5m以上で切替、12.5m以下で復帰。境界・欠損・三角形を検査。UE性能は未測定 ／ `WardFaceLOD.h`・`WardTorsoLOD.h`・`WardMode.cpp`・`TestTorsoLOD.cpp` |
 | 186 | 背景LOD | SOURCE | 低品質のみ24cm以下の静的装飾に23.5mの距離カリング。壁・人物・カーテンは対象外（部分対応、UE未検証） ／ `WardMode.cpp` |
 | 187 | マテリアル数 | SOURCE | 色と発光量を丸めず素材を共有。環境撮影でPart呼び出し・固有材質・再利用数を記録。模擬値で検査 ／ `WardMode.cpp`・`VisualQA.inl`・`TestVisualQA.py` |
 | 188 | 描画コール | SOURCE | 床728個を2グループ化。複製した材質でインスタンス描画を有効化し、保存状態を検査。実測待ち ／ `WardMode.cpp`・`Atmosphere.py`・`TestMaterials.py` |
@@ -277,11 +277,11 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 | 190 | パーティクル負荷 | SOURCE | 雨・埃をインスタンス化し10Hz更新、既定無描画。材質の使用フラグも検査。実測待ち ／ `WardMode.cpp`・`Atmosphere.py`・`TestMaterials.py` |
 | 191 | GPUメモリ計測 | SOURCE | Windows WDDMプロセス別専用/共有GPUメモリの独立測定コード。未取得はnull、実機計測待ち（部分対応、UE未検証） ／ `MeasureResources.py`・`Benchmark.py` |
 | 192 | CPU・GPU計測 | SOURCE | 部分対応：GPU/フレームタイム計測、別測定のCPU累積秒・プロセスメモリ採取コード（実機未実行） ／ `MeasureResources.py`・`Benchmark.py` |
-| 193 | 品質設定 | SOURCE | 品質設定3段階 ／ `Options.inl`・`WardMode.cpp` |
-| 194 | 低スペック検証 | SOURCE | 部分対応：低・中・高品質と解像度別ベンチマーク。実機未実行（UE未検証） ／ `Benchmark.py`・`TestGraphics.py` |
-| 195 | FPS検証 | SOURCE | FPS集計・不正値検出 ／ `Benchmark.py`・`TestGraphics.py` |
-| 196 | 異なる解像度 | SOURCE | 複数解像度ベンチマーク ／ `Benchmark.py`・`TestGraphics.py` |
+| 193 | 品質設定 | SOURCE | 品質3段階と描画設定5系統を照合。低画質で始めた試合だけ遠距離NPCの胴体を軽量化。操作人物は元の密度 ／ `Options.inl`・`WardMode.cpp`・`TestRendering.py` |
+| 194 | 低スペック検証 | SOURCE | 同じ低画質・髪設定で胴体の通常表示と軽量表示を比較。軽量化の記録がない組を除外する検査に合格。実測待ち ／ `Benchmark.py`・`TestBenchmark.py` |
+| 195 | FPS検証 | SOURCE | 各240フレームで平均FPSと遅い1%を集計。欠損・重複・範囲外の人数・非有限値を模擬試験で拒否。実測待ち ／ `Benchmark.py`・`TestBenchmark.py` |
+| 196 | 異なる解像度 | SOURCE | 指定した幅・高さとベンチマークの全フレームの寸法を照合。模擬データで不一致を拒否。実解像度での撮影待ち ／ `Benchmark.py`・`TestBenchmark.py` |
 | 197 | メッシュ貫通総点検 | SOURCE | 実メッシュ首接合、四肢回帰、姿勢90画面の検査コード（UE未検証） ／ `QA.inl`・`VisualQA.inl` |
 | 198 | 全マップ不具合 | SOURCE | 既存1ステージのゲーム画面検査を全20ファイルに拡張（実行待ち） ／ `Release.py`・`QA.inl` |
-| 199 | 修正前後比較 | SOURCE | 投球を含む9群685枚を前回と照合。旧版613枚・343枚の不足群を報告。合成画像で再圧縮や画像差し替えを検出。新規撮影待ち ／ `GraphicsBuildLoop.py`・`VisualQA.py`・`TestVisualQA.py` |
-| 200 | 最終ビルド品質検証 | SOURCE | Shipping、首の実データ監査、通常ゲーム20枚、既定343枚、追加試作216枚・引き戸54枚・投球72枚、ZIPの検査処理。実ビルド待ち ／ `Release.py`・`TestRelease.py` |
+| 199 | 修正前後比較 | SOURCE | 10群865枚の比較を用意。通常と軽量の180組を同一ビルドで照合し、旧版685・613・343枚の不足群を記録。模擬検査のみ ／ `GraphicsBuildLoop.py`・`VisualQA.py`・`TestVisualQA.py` |
+| 200 | 最終ビルド品質検証 | SOURCE | Shipping、実データ監査、ゲーム回帰20枚、通常343枚、試作216枚・引き戸54枚・投球72枚・軽量180枚、ZIP検査を実装。実ビルド待ち ／ `Release.py`・`TestRelease.py` |

@@ -187,6 +187,17 @@ class Graphics(unittest.TestCase):
             with self.assertRaises(ValueError):read_head(path)
             path.write_bytes(data[:-1])
             with self.assertRaises(ValueError):read_head(path)
+    def test_low_torso_native(self):
+        self.native("TestTorsoLOD")
+        self.assertLess(CPP.index("WardTorsoLOD::Build("),CPP.index("WardFabric::Fit("))
+        self.assertLess(CPP.index("F.SelectTorso(Options[15])"),CPP.index("float FacePeriod="))
+        self.assertIn("I!=0 && Mode==1 && Options[15]==0",CPP)
+        self.assertIn('TEXT("WardFullTorso")',CPP)
+        self.assertIn('Width,Height,ReducedTorsos',CPP)
+        qa=(SOURCE/"VisualQA.inl").read_text(encoding="utf8")
+        self.assertIn("P.ReducedTorso ? 1 : 0",qa)
+        self.assertIn("P.TorsoPreview!=P.ReducedTorso",qa)
+        self.assertIn("MaxUVPixels,ReducedTorso",qa)
     def test_temporal_lod_and_hand_preview_are_separate(self):
         self.assertIn("WardFaceLOD::Period(F.FaceDetailBand)",CPP)
         self.assertIn("UseDistanceLOD && Mode && I!=0 && Cam",CPP)

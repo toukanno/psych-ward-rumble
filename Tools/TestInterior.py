@@ -54,14 +54,21 @@ class Interior(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("c++"), "C++ compiler unavailable")
     def test_stage_layout(self):
-        # 描画・文字・照明の UE API 部分を除外し、実配置コードのまま六室を生成する。
+        # UEの親コンポーネント参照だけを所有者IDに置換し、番号・看板の文字や座標は実式を使う。
+        windows = section(MODE, "for (int S : {-1, 1})\n    {\n        double Y = S * 1310.", "Ceiling = Root();")
+        windows = windows[:windows.index("auto Ray =")] + windows.split("DayRays.Add(Ray);", 1)[1]
         generation = "\n".join((
+            section(MODE, "auto Sign = [&]", "B({WardInterior::FloorCenter"),
             section(MODE, "B({WardInterior::FloorCenter", "// Cook the instanced"),
             section(MODE, "B({0, 0, 1185}", "// Glazed nurses"),
+            windows,
             section(MODE, "Part(Ceiling, {-250, 0,", "for (int J = -2; J <= 2; J++)"),
+            section(MODE, "// Wall-mounted signage", "for (int X = -1; X <= 1; X++)"),
             section(BAYS, "for (int i = 0; i < 6;", "if (WearMaterial)"),
-            section(BAYS, "for (int J : {-1, 1})\n            Box(J * WardInterior::PostCenter", "// Linen surface"),
+            section(BAYS, "Box(0, -18, 267,", "// Linen surface"),
         ))
+        for owner in ("Room", "Dividers"):
+            generation = generation.replace(owner+"->GetRootComponent()", owner)
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
             doors = section(BAYS, "constexpr double Threshold", "int Bay(") + section(BAYS, "V Door(", "V ViaDoor(")

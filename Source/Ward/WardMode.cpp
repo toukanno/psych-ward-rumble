@@ -4,12 +4,14 @@
 #include "WardCamera.h"
 #include "WardScalp.h"
 #include "WardApparel.h"
+#include "WardBadge.h"
 #include "WardFabric.h"
 #include "WardShoulder.h"
 #include "WardExpression.h"
 #include "WardInterior.h"
 #include "WardScan.h"
 #include "WardFaceLOD.h"
+#include "WardTorsoLOD.h"
 #include "WardHandData.h"
 #include "WardBodyData.h"
 #include "Camera/CameraActor.h"
@@ -87,7 +89,7 @@ struct FWardSurface
         for (int X = N - Width; X < N - 1; X++)
             Indices.Append({X - Width, X - Width + 1, X, X, X - Width + 1, X + 1});
     }
-    UProceduralMeshComponent *Finish(AActor *Owner, USceneComponent *Parent, int Job)
+    UProceduralMeshComponent *Finish(AActor *Owner, USceneComponent *Parent, int Job, const FWardSurface *FarPanel=nullptr)
     {
         auto Mesh = NewObject<UProceduralMeshComponent>(Owner);
         Mesh->SetupAttachment(Parent);
@@ -98,6 +100,14 @@ struct FWardSurface
             0, LoadObject<UMaterialInterface>(
                    nullptr, *(Tint.Num() ? FString::Printf(TEXT("/Game/Real/M_Neck%d.M_Neck%d"), Job, Job)
                                          : FString::Printf(TEXT("/Game/Real/M_Scan%d.M_Scan%d"), Job, Job))));
+        if (FarPanel)
+        {
+            // 同じマテリアルを使用し、登録前に非表示にして2面の重なりを防ぐ。
+            Mesh->CreateMeshSection_LinearColor(1,FarPanel->Vertices,FarPanel->Indices,FarPanel->Normals,
+                                                FarPanel->UV,FarPanel->Tint,TArray<FProcMeshTangent>(),false,false);
+            Mesh->SetMaterial(1,Mesh->GetMaterial(0));
+            Mesh->SetMeshSectionVisible(1,false);
+        }
         Mesh->RegisterComponent();
         return Mesh;
     }
@@ -310,10 +320,13 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                 ++Rigged->SockHalves;
             }
         }
+        FWardSurface FarPanel;
+        const bool Compact=Rigged && Rigged->PrepareLowTorso && Section==0 && Lo==200 &&
+                           WardTorsoLOD::Build(Surface,Rows,FarPanel);
         // 傷んだ頭部データの一体型フォールバックには、従来の形状を使う。
         if (Job==0 && Section==0 && !Back && Lo==200)
             WardFabric::Fit(Surface,Scale);
-        auto Mesh = Surface.Finish(Owner, Parent, Job);
+        auto Mesh = Surface.Finish(Owner, Parent, Job, Compact ? &FarPanel : nullptr);
         if (Rigged && !Section)
         {
             if (Lo == 200)
@@ -900,6 +913,21 @@ void AWardHUD::Build()
     KeyMap(true);
 }
 #include "WardSecondary.inl"
+void FContender::SelectTorso(int Quality)
+{
+    const bool Reduced=WardTorsoLOD::UseReduced(Quality,FaceDetailBand,PrepareLowTorso,TorsoPreview);
+    if (Reduced==ReducedTorso || TorsoRimMeshes.Num()!=2)return;
+    // 両側の準備が整ってからまとめて切り替える。不完全な場合は従来の両面を維持。
+    for (auto Panel:TorsoRimMeshes)
+        if (!Panel || !Panel->GetProcMeshSection(0) || !Panel->GetProcMeshSection(1))return;
+    for (auto Panel:TorsoRimMeshes)
+    {
+        Panel->SetMeshSectionVisible(0,!Reduced);
+        Panel->SetMeshSectionVisible(1,Reduced);
+    }
+    ReducedTorso=Reduced;
+}
+
 void FContender::SkinArms(double Dt, double Speed)
 {
     if (Secondary)
@@ -1344,6 +1372,7 @@ void AWardHUD::AnimateFace(int I)
     const bool UseDistanceLOD=!Test || FParse::Param(FCommandLine::Get(),TEXT("WardBench"));
     F.FaceDetailBand=(UseDistanceLOD && Mode && I!=0 && Cam) ?
         WardFaceLOD::Band(V::Dist(Cam->GetActorLocation(),F.Body->GetActorLocation()),F.FaceDetailBand,Options[15]):0;
+    F.SelectTorso(Options[15]);
     float FacePeriod=WardFaceLOD::Period(F.FaceDetailBand);
     if ((Time>=F.LastFace && Time-F.LastFace+1.e-5f < FacePeriod) || (!Test && F.Body->IsHidden()))
         return;
@@ -1500,12 +1529,26 @@ void AWardHUD::Make(int I, int Job, int PortraitOverride)
         FParse::Param(FCommandLine::Get(),TEXT("WardSecondaryMotion")))
         F.Secondary=MakeShared<FWardSecondary>();
     bool Ready = FitFace(F, Scale);
+    // 試合開始時にNPCだけを対象とする。中・高画質や選択画面のメモリは増やさない。
+    F.TorsoPreview=FParse::Param(FCommandLine::Get(),TEXT("WardVisualQA")) &&
+                   FParse::Param(FCommandLine::Get(),TEXT("WardTorsoPreview"));
+    F.PrepareLowTorso=Ready && (F.TorsoPreview ||
+        (I!=0 && Mode==1 && Options[15]==0 && (!Test || FParse::Param(FCommandLine::Get(),TEXT("WardBench"))) &&
+         !FParse::Param(FCommandLine::Get(),TEXT("WardFullTorso"))));
     AnatomySection(A, BodyRoot, Job, F.Portrait, 0, Ready ? 200 : 0, 800, V::ZeroVector, Scale, &F);
+    if (F.TorsoPreview)F.SelectTorso(Options[15]);
     if (Job)
     {
         const double BadgeScale = Scale / .145;
-        Part(A, V(79, -48, 905) * Scale, V(1.2, 6.2, 3.4) * BadgeScale, 0xe8ece8);
-        Part(A, V(84, -48, 911) * Scale, V(.5, 4.8, .6) * BadgeScale, 0x446d73);
+        const auto Mount=WardBadge::Fit(Job,F.Portrait);
+        const R BadgeRot(0.,Mount.Yaw,0.);
+        const V Contact=V(Mount.X,Mount.Y,905)*Scale;
+        const V Out=BadgeRot.RotateVector(V(1,0,0))*BadgeScale;
+        // 名札の裏面は留め具の位置で布にわずかに接し、帯は表面に載せる。
+        Part(A,Contact+Out*WardBadge::Lift,V(WardBadge::Thickness,6.2,3.4)*BadgeScale,
+             0xe8ece8,0,0.f,nullptr,BadgeRot);
+        Part(A,Contact+Out*WardBadge::StripeLift+V(0,0,6)*Scale,V(WardBadge::StripeThickness,4.8,.6)*BadgeScale,
+             0x446d73,0,0.f,nullptr,BadgeRot);
     }
     double Breadth=WardBody::Select(WardBody::Breadths,F.Portrait);
     for (int K = 0; K < 2; K++)
@@ -2220,6 +2263,8 @@ void AWardHUD::Show()
             }
             Label(Value, .637, Y, .82, MenuIndex == i ? Amber : Snow);
         }
+        if (MenuIndex==15 && Options[15]==0 && !People[1].PrepareLowTorso)
+            Label(TEXT("遠くの人物の軽量表示は次の試合から適用"),.5,.792,.69,Amber);
         Label(Pad ? TEXT("十字キー  設定    START  再開    B  役変更")
                   : TEXT("↑ ↓  項目     ← →  変更     P  再開     B  役変更     ESC  終了"),
               .5, .844, .8, Amber);
@@ -2299,7 +2344,7 @@ void AWardHUD::DrawHUD()
     if (Benchmark)
     {
         static int Step = 0;
-        static FString Metrics = TEXT("Frame,FrameMs,GpuMs,Width,Height\n");
+        static FString Metrics = TEXT("Frame,FrameMs,GpuMs,Width,Height,ReducedTorsos\n");
         static double Tick = FPlatformTime::Seconds();
         double Now = FPlatformTime::Seconds();
         if (Step == 0)
@@ -2310,9 +2355,17 @@ void AWardHUD::DrawHUD()
             NextCall = -1;
         }
         if (Step >= 45)
+        {
+            int ReducedTorsos=0;
+            for (int Index=1;Index<6;++Index)
+            {
+                const auto &NPC=People[Index];
+                if(NPC.ReducedTorso && NPC.Body && !NPC.Body->IsHidden())++ReducedTorsos;
+            }
             Metrics +=
-                FString::Printf(TEXT("%d,%.5f,%.5f,%d,%d\n"), Step, (Now - Tick) * 1000.,
-                                FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()), Canvas->SizeX, Canvas->SizeY);
+                FString::Printf(TEXT("%d,%.5f,%.5f,%d,%d,%d\n"), Step, (Now - Tick) * 1000.,
+                                FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()), Canvas->SizeX, Canvas->SizeY, ReducedTorsos);
+        }
         Tick = Now;
         Dt = 1.f / 60;
         if (++Step == 285)

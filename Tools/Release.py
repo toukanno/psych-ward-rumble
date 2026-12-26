@@ -139,7 +139,7 @@ def release(args):
     stage = Path(tempfile.mkdtemp(prefix=name+'-', dir=LOGS))
     run('Package Shipping', ['cmd.exe','/d','/c','Package.cmd'], {'WARD_ARCHIVE': str(stage)})
     from VisualQA import capture, capture_environment, capture_pose, capture_facility, capture_hand
-    capture(stage/'Windows/Ward.exe',stage/'VisualQA')
+    reference=capture(stage/'Windows/Ward.exe',stage/'VisualQA')
     capture_environment(stage/'Windows/Ward.exe',stage/'EnvironmentQA')
     capture_pose(stage/'Windows/Ward.exe',stage/'PoseQA')
     capture_facility(stage/'Windows/Ward.exe',stage/'FacilityQA')
@@ -149,12 +149,27 @@ def release(args):
         capture_door(stage/'Windows/Ward.exe',stage/'DoorQA')
         status('Throw QA - shoulders and neck')
         capture(stage/'Windows/Ward.exe',stage/'ThrowQA',throws=True)
+        preview_torso(stage,reference)
         preview_changes(stage)
     verify_and_archive(stage, name, strict)
     if args.stage_receipt:
         # 同時実行時も自分が検査したビルドだけを呼び出し元に知らせる。
         with args.stage_receipt.open('x',encoding='utf8') as receipt:
             receipt.write(str(stage.resolve()))
+
+
+def preview_torso(stage,reference):
+    """同一の実行ファイルで通常撮影済みの180構図を使い、胴体だけを切り替える。"""
+    from VisualQA import capture, compare, verify_manifest, verify_torso_report
+    before,after=stage/'VisualQA',stage/'TorsoQA'
+    status('Torso QA - full vs reduced')
+    reduced=capture(stage/'Windows/Ward.exe',after,torso_preview=True)
+    report=compare(before/'Saved',after/'Saved',torso_preview=True)
+    (stage/'TorsoComparison.json').write_text(json.dumps(report,indent=2),encoding='utf8')
+    # 単独でのリリース時にも、アーカイブを公開する前に証跡を照合する。
+    verify_manifest(before,reference,{'torsoPreview':False})
+    verify_manifest(after,reduced,{'torsoPreview':True})
+    verify_torso_report(stage,{'VisualQA':reference,'TorsoQA':reduced})
 
 
 def preview_changes(stage):
@@ -197,6 +212,8 @@ def verify_and_archive(stage, name, strict):
         'cloudRequired':strict,'visualReviewRequired':True,
         'doorPreview':str(stage/'DoorQA/manifest.json') if (stage/'DoorQA/manifest.json').is_file() else None,
         'throwQA':str(stage/'ThrowQA/manifest.json') if (stage/'ThrowQA/manifest.json').is_file() else None,
+        'torsoQA':str(stage/'TorsoQA/manifest.json') if (stage/'TorsoQA/manifest.json').is_file() else None,
+        'torsoComparison':str(stage/'TorsoComparison.json') if (stage/'TorsoComparison.json').is_file() else None,
         'detailComparison':str(stage/'DetailComparison.json') if (stage/'DetailComparison.json').is_file() else None,
         'visualQA':str(stage/'VisualQA/manifest.json'), 'environmentQA':str(stage/'EnvironmentQA/manifest.json'), 'poseQA':str(stage/'PoseQA/manifest.json'), 'facilityQA':str(stage/'FacilityQA/manifest.json'), 'handQA':str(stage/'HandQA/manifest.json'), 'finished':datetime.datetime.now().isoformat()}, indent=2))
     temp.replace(DIST / temp.name)
@@ -213,7 +230,7 @@ if __name__ == '__main__':
     mode.add_argument('--local', action='store_true')
     mode.add_argument('--test-local', action='store_true')
     parser.add_argument('--graphics-preview', action='store_true',
-                        help='Add 54 door shots, 72 throw close-ups and 108 matched detail pairs')
+                        help='Add 54 door shots, 72 throw close-ups, 180 torso comparisons and 108 detail pairs')
     parser.add_argument('--stage-receipt',type=Path,help=argparse.SUPPRESS)
     args = parser.parse_args()
     with (LOGS / 'build.lock').open('a+b') as lock:

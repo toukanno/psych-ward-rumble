@@ -42,6 +42,8 @@ struct FContender
     int SockHalves=0;
     bool SeamReady=false, FittedGroom=false;
     TArray<UProceduralMeshComponent*> TorsoRimMeshes;
+    bool PrepareLowTorso=false, ReducedTorso=false, TorsoPreview=false;
+    void SelectTorso(int Quality);
     double FaceScale = 1, BodyScale = .145;
     TArray<FVector2D> FaceUV, CollarUV, Pores;
     TArray<FLinearColor> Complexion;

@@ -20,7 +20,7 @@ LOG=ROOT/"Saved/GraphicsOffline"
 TESTS=("TestGraphics.py","TestVisualQA.py","TestRelease.py","TestFaceTrack.py",
        "TestOfflineLoop.py","TestMaterials.py","TestScanAudit.py",
        "TestApparelScans.py","TestInterior.py","TestRendering.py","TestBindAudit.py","TestFaceLandmarks.py",
-       "TestExpressions.py","TestBodyProportions.py")
+       "TestExpressions.py","TestBodyProportions.py","TestBenchmark.py")
 STATES=("SOURCE","BASE","WAIT","OPEN","DONE")
 COUNTS=("ran","passed","skipped","failures","errors","expected_failures","unexpected_successes")
 
@@ -59,7 +59,14 @@ def ledger(root):
         if n in parsed:raise RuntimeError(f"Duplicate graphics task {n:03d}")
         parsed[n]=(match[3],match[4].strip())
     if set(parsed)!=set(range(1,201)):raise RuntimeError("Graphics ledger must contain all 200 unique tasks")
+    known={path.name for path in source_paths(root) if path.is_file()}
     for n,(state,note) in parsed.items():
+        # 台帳で示した変更箇所が改名・削除されたままなら、検証完了と扱わない。
+        if state in ("SOURCE","BASE"):
+            files=re.findall(r"`([\w.-]+\.(?:cpp|inl|h|ini|cs|py|cmd|cjs|uproject))`",note)
+            if not files:raise RuntimeError(f"Task {n:03d} has no source reference")
+            missing=set(files)-known
+            if missing:raise RuntimeError(f"Task {n:03d} refers to missing sources: {sorted(missing)}")
         if state=="DONE" and not re.search(r"(?:Saved/|Dist/|https://).+",note):
             raise RuntimeError(f"Task {n:03d} lacks visual evidence")
     counts={state:sum(row[0]==state for row in parsed.values()) for state in STATES}

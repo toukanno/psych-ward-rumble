@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import BodyProportions as app
 import CheckNeck
+import MeshAudit
 
 
 def fixture():
@@ -30,6 +31,78 @@ def fixture():
 
 
 class ProportionTests(unittest.TestCase):
+    def test_first_vertex_defines_shell_even_for_mixed_index_triangles(self):
+        points,faces,rim=fixture()
+        # 座標・巻き順を維持して非輪郭点だけを別番号に移動する。
+        points.extend([(0.,0.,0.)]*(6001-len(points)))
+        points[6000]=points[51]
+        mixed=[]
+        for t in faces:
+            t=tuple(6000 if i==51 else i for i in t)
+            mixed.append(t[1:]+t[:1] if t[0]==6000 else t)
+        self.assertTrue(MeshAudit.audit(points,mixed,rim)['seamMatches'])
+        self.assertTrue(app.measure(points,mixed,rim)['available'])
+        # 先頭番号が5999以上の面と、切断面にかかる面は採用しない。
+        points[102]=(0.,0.,145.5)
+        probe=[(0,1,6000),(6000,0,1),(0,1,102)]
+        self.assertEqual(MeshAudit.skin_triangles(points,probe),probe[:1])
+        self.assertIn('coverageComplete',CheckNeck.measure(points,probe))
+
+    def test_other_openings_do_not_change_the_fifty_edges(self):
+        points,faces,rim=fixture()
+        for i in (50,51):points[i]=(*points[i][:2],150.4)
+        # 切断面の高さ以外では、輪郭の全頂点を単純なZ閾値で捨てない。
+        points[49]=(*points[49][:2],151.01)
+        faces.remove((50,51,101))
+        report=MeshAudit.audit(points,faces,rim)
+        self.assertTrue(report['seamMatches'])
+        self.assertEqual(report['seamEdges'],50)
+        self.assertEqual(report['otherOpenSkinEdges'],3)
+        self.assertIn('Open skin edges',report['warnings'][0])
+        self.assertFalse(app.measure(points,faces,rim)['available'])
+
+    def test_missing_repeated_or_wrongly_ordered_ring_edges(self):
+        points,faces,rim=fixture()
+        swapped=rim.copy()
+        swapped[1],swapped[3]=swapped[3],swapped[1]
+        for triangles,order in ((faces[1:],rim),(faces+faces[:1],rim),(faces,swapped)):
+            report=MeshAudit.audit(points,triangles,order)
+            self.assertFalse(report['boundaryComplete'])
+            self.assertFalse(report['seamMatches'])
+            self.assertLess(report['seamEdges'],50)
+            self.assertTrue(report['invalidRimEdgeUses'])
+            with self.assertRaisesRegex(ValueError,'neck seam'):app.measure(points,triangles,order)
+        # 無向辺だけでは区別できない全周の反転・半周の位相違いは要確認。
+        for order in (rim[::-1],rim[25:]+rim[:25]):
+            report=MeshAudit.audit(points,faces,order)
+            self.assertTrue(report['boundaryComplete'])
+            self.assertIn('orientation',report['warnings'][0])
+        flipped=[(a,c,b) for a,b,c in faces]
+        self.assertTrue(MeshAudit.audit(points,flipped,rim)['seamMatches'])
+
+    def test_broken_adjacent_faces_cannot_hide_behind_complete_boundary(self):
+        points,faces,rim=fixture()
+        for triangles in (faces[:1]+faces[2:],faces+[faces[1]]):
+            report=MeshAudit.audit(points,triangles,rim)
+            self.assertTrue(report['boundaryComplete'])
+            self.assertTrue(report['brokenEdgesAtRim'])
+            self.assertFalse(report['seamMatches'])
+        flat=points.copy()
+        flat[50]=points[0]
+        report=MeshAudit.audit(flat,faces,rim)
+        self.assertTrue(report['boundaryComplete'])
+        self.assertGreater(report['collapsedFacesAtRim'],0)
+        self.assertFalse(report['seamMatches'])
+        # 閉じた四面体が1頂点でだけ接していても、辺はすべて2回ずつ使用される。
+        a=len(points)
+        points.extend([(1.,0.,147.),(1.,1.,147.),(0.,0.,150.)])
+        faces.extend([(0,a,a+1),(0,a+1,a+2),(0,a+2,a),(a,a+2,a+1)])
+        report=MeshAudit.audit(points,faces,rim)
+        self.assertTrue(report['boundaryComplete'])
+        self.assertFalse(report['brokenEdgesAtRim'])
+        self.assertEqual(report['disconnectedRimVertices'],[0])
+        self.assertFalse(report['seamMatches'])
+
     def test_surface_and_all_uniforms(self):
         points,faces,rim=fixture()
         data=app.measure(points,faces,rim)
@@ -92,7 +165,35 @@ class ProportionTests(unittest.TestCase):
             with patch.object(CheckNeck,'ROOT',Path(folder)):
                 CheckNeck.verify_topology(src)
             report=json.loads((Path(folder)/'Saved/Release/MeshAudit.json').read_text(encoding='utf8'))
+            self.assertTrue(report["checkPassed"])
             self.assertEqual(report['bodyProportions'],json.loads(json.dumps(data)))
+
+    def test_failed_run_replaces_stale_success_with_diagnosis(self):
+        src='int Rim[] = {'+','.join(str(i) for i in range(50))+'};'
+        pts,faces,_=fixture()
+        with tempfile.TemporaryDirectory() as folder,patch.object(CheckNeck,'ROOT',Path(folder)):
+            path=Path(folder)/'Saved/Release/MeshAudit.json'
+            path.parent.mkdir(parents=True)
+            path.write_text('{"checkPassed":true}',encoding='utf8')
+            def failed(stage):
+                data=json.loads(path.read_text(encoding='utf8'))
+                self.assertFalse(data['checkPassed'])
+                self.assertEqual(data['failureStage'],stage)
+                self.assertTrue(data['visualReviewRequired'])
+                self.assertEqual(list(path.parent.iterdir()),[path])
+                return data
+            with self.assertRaises(FileNotFoundError):CheckNeck.verify_topology(src)
+            failed('Head.bin')
+            with patch.object(CheckNeck,'read_head',return_value=(pts,faces[1:])):
+                with self.assertRaisesRegex(RuntimeError,'neck-ring'):CheckNeck.verify_topology(src)
+            broken=failed('neck')
+            self.assertFalse(broken['seamMatches'])
+            self.assertLess(broken['seamEdges'],50)
+            with patch.object(CheckNeck,'read_head',return_value=(pts,faces)):
+                with self.assertRaises(FileNotFoundError):CheckNeck.verify_topology(src)
+            bind=failed('Bind.bin')
+            self.assertTrue(bind['seamMatches'])
+            self.assertNotIn('bind',bind)
 
     def test_native_shape_scale_and_shoulders(self):
         compiler=shutil.which('c++')

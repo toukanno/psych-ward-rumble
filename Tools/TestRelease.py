@@ -62,32 +62,63 @@ class Gates(unittest.TestCase):
                 Release.preview_changes(self.root)
         self.assertTrue((self.root/'DetailComparison.json').is_file())
 
-    def test_throw_capture_is_preview_only_and_reported(self):
+    def test_torso_uses_existing_reference(self):
+        before,after=self.root/'VisualQA',self.root/'TorsoQA'
+        reference={'torsoPreview':False}
+        reduced={'torsoPreview':True}
+        report={'mode':'full-vs-reduced-torso','count':180}
+        with patch('VisualQA.capture',return_value=reduced) as capture, \
+             patch('VisualQA.compare',return_value=report) as compare, \
+             patch('VisualQA.verify_manifest') as manifests,patch('VisualQA.verify_torso_report') as verify:
+            Release.preview_torso(self.root,reference)
+            capture.assert_called_once_with(self.win/'Ward.exe',after,torso_preview=True)
+            compare.assert_called_once_with(before/'Saved',after/'Saved',torso_preview=True)
+            self.assertEqual(manifests.call_args_list,[call(before,reference,{'torsoPreview':False}),
+                                                       call(after,reduced,{'torsoPreview':True})])
+            verify.assert_called_once_with(self.root,{'VisualQA':reference,'TorsoQA':reduced})
+            self.assertEqual(json.loads((self.root/'TorsoComparison.json').read_text(encoding='utf8')),report)
+            verify.side_effect=RuntimeError('Torso comparison mismatch')
+            with self.assertRaisesRegex(RuntimeError,'Torso comparison mismatch'):
+                Release.preview_torso(self.root,reference)
+
+    def test_throw_and_torso_capture_are_preview_only_and_reported(self):
         from types import SimpleNamespace
         target=self.root/'dist'
         target.mkdir()
         with patch.object(Release,'find_engine',return_value=self.root), patch.object(Release,'UE'), \
              patch.object(Release,'preflight'), patch.object(Release,'run'), patch.object(Release,'test',return_value=[]), \
              patch.object(Release,'DIST',target), patch.object(Release.tempfile,'mkdtemp',return_value=str(self.root)), \
-             patch.object(Release,'preview_changes') as preview, patch('VisualQA.capture') as capture, \
+             patch.object(Release,'preview_changes') as preview, patch.object(Release,'preview_torso') as torso, \
+             patch('VisualQA.capture') as capture, \
              patch('VisualQA.capture_environment'), patch('VisualQA.capture_pose'), patch('VisualQA.capture_door'), \
              patch('VisualQA.capture_facility'), patch('VisualQA.capture_hand'):
             args=SimpleNamespace(cloud=False,verify_cloud=False,test_local=True,graphics_preview=False,stage_receipt=None)
             Release.release(args)
             capture.assert_called_once_with(self.win/'Ward.exe',self.root/'VisualQA')
             preview.assert_not_called()
+            torso.assert_not_called()
             summary=target/'Ward03-Local.json'
             self.assertIsNone(json.loads(summary.read_text()).get('throwQA'))
+            self.assertIsNone(json.loads(summary.read_text())['torsoQA'])
+            self.assertIsNone(json.loads(summary.read_text())['torsoComparison'])
             capture.reset_mock()
             manifest=self.root/'ThrowQA/manifest.json'
             manifest.parent.mkdir()
             manifest.write_text('{}')
+            torso_manifest=self.root/'TorsoQA/manifest.json'
+            torso_manifest.parent.mkdir()
+            torso_manifest.write_text('{}')
+            comparison=self.root/'TorsoComparison.json'
+            comparison.write_text('{}')
             args.graphics_preview=True
             Release.release(args)
             self.assertEqual(capture.call_args_list,[call(self.win/'Ward.exe',self.root/'VisualQA'),
                                                      call(self.win/'Ward.exe',self.root/'ThrowQA',throws=True)])
             preview.assert_called_once_with(self.root)
+            torso.assert_called_once_with(self.root,capture.return_value)
             self.assertEqual(json.loads(summary.read_text())['throwQA'],str(manifest))
+            self.assertEqual(json.loads(summary.read_text())['torsoQA'],str(torso_manifest))
+            self.assertEqual(json.loads(summary.read_text())['torsoComparison'],str(comparison))
 
     def test_distinct_assets(self):
         with patch.object(Release, 'HEADS', self.assets):

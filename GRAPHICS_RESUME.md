@@ -10,7 +10,7 @@ Python 3.10、Pillow、C++17が使える `c++` と、リポジトリの Art/Scan
 python -B Tools/OfflineGraphicsLoop.py
 ```
 
-- `Saved/GraphicsOffline/last.json` に集計、実行別のフォルダに各ログを出力。14スイートで頭身・肩幅・袖の計算、撮影結果の判定、配布手順、表情入力、反復処理、材質、UV、服、設備、描画設定、首の骨格、顔形状と表情補正の監査を検査する。UE依存部分には模擬データを使用。スキップ、タイムアウト、検査中の変更は合格に含めない。
+- `Saved/GraphicsOffline/last.json` に集計、実行別のフォルダに各ログを出力。15スイートで頭身・肩幅・袖・名札・遠景の三角形とベンチマークの比較処理、撮影結果の判定、配布手順、表情入力、反復処理、材質、UV、服、設備、描画設定、首の骨格、顔形状と表情補正の監査を検査する。UE依存部分には模擬データを使用。スキップ、タイムアウト、検査中の変更は合格に含めない。
 - `--watch` を付けると変更のたびに再検査し、台帳の全200件がDONEかつ全検査合格で終了する。Ctrl+Cでも終了できる。監視は起動したプロセスの存続中のみ。ソースの自動書き換えや実画面の目視判定は行わない。
 - `python -B Tools/CheckNeck.py --analytic` は6人×3制服×7動作×61フレーム×50点の計384,300サンプルを照合する。今回の理論上の最大位置差は約2.91×10⁻¹⁴ cm。結果は `Saved/GraphicsOffline/NeckAnalytic.csv`。実メッシュは別検査。
 - `python -B Tools/ScanAudit.py --original` は白衣の裾5断面を取り除いた現行形状に対してUV端25か所の補正だけを無効化する。補正前は補間行8件、隣接行を含む検査で33件の背景色候補があり、終了コード1を返す。`python -B Tools/ScanAudit.py` で両方0件。
@@ -30,9 +30,9 @@ py -3.10 -B Tools/GraphicsBuildLoop.py --watch
 
 1. `Tools/Release.py --local --graphics-preview` が Build.cmd と表情生成、Head.bin の実際の首輪郭、Shippingパッケージ、撮影、通常ゲーム回帰20枚とケース検証、ZIP検証を実行。配布物は Dist、撮影と実行ファイルは `Saved/Release/Ward03-Local-*` に分けて残す。試作を省く単発ビルドは `py -3.10 Tools/Release.py --local`。
 2. 既定の撮影は人物180枚、環境21枚、姿勢90枚、施設16枚、手36枚の計343枚。各群の manifest.json と Saved/Screenshots/Windows を確認する。人物は6人×3制服×10視点で、正面・左・背面・右・上・下・待機・歩行・走行・被弾。実装した姿勢、施設、手のうち独立プレビューは本編の動作やマップに未統合。
-3. 首は物理輪郭50点の左右端を表裏で別に扱い、各画面で52サンプル照合。位置差0.05cm以内、法線内積0.995以上、UV差0.01画素以内、頂点色一致が必要。旧版の VisualSeam.csv はUV列がないため新しい形式で撮り直す。数値を満たしても、色の段差・照明・衣服との干渉・顎下の影を実画像で確認する。
-4. 引き戸の動作を6人×3制服×3段階の54枚で撮影し、DoorQAに保存する。本編でのFノックはそのまま。ThrowQAには投球姿勢72枚を保存する。さらに同一ビルドで試作を無効・有効を各108枚撮影。DetailBefore と DetailAfter に原寸画像、DetailComparison.json に差分を出力。眉、被弾時の口、走行時の髪・衣服、足首の正面・背面を比較。全画像で差がなければ比較不成立とする。口内・前歯・舌と眉、減衰する袖・ズボン・補助毛束、靴下の縁はQA限定。全身の布・髪の衝突や靴下全体は未実装。
-5. 2回目以降は、直前に成功した拡張ビルドと今回の全9群685枚を同じ構図で照合する。旧拡張版なら共通の613枚、旧通常ビルドなら共通の343枚を比較し、足りない群を missingFromBaseline に記録する。別枠の通常ゲーム回帰20枚はこの比較に含まない。`Saved/GraphicsBuilds/run-*/` の report.json、build.log、comparison.json に記録。旧版にはEnvironmentMaterials.csvがないため、今回以降のビルドを基準にする。初回から比較する場合は `--baseline "Saved/Release/Ward03-Local-前回の識別子"` を追加する。検証失敗時、またはビルド・比較中に入力変更が起きた場合は比較元を更新しない。失敗後も新しい変更を待つ。出力は自動削除しないため空き容量に注意。
+3. 首は物理輪郭50点の左右端を表裏で別に扱い、各画面で52サンプル照合。位置差0.05cm以内、法線内積0.995以上、UV差0.01画素以内、頂点色一致が必要。UV列のない旧版は再撮影する。ReducedTorso 列だけがない場合は旧通常版として読み込める。数値を満たしても、色の段差・照明・衣服との干渉・顎下の影を実画像で確認する。
+4. 引き戸の動作を6人×3制服×3段階の54枚で撮影し、DoorQAに保存する。本編でのFノックはそのまま。ThrowQAには投球姿勢72枚を保存する。さらに同一ビルドで試作を無効・有効を各108枚撮影。DetailBefore と DetailAfter に原寸画像、DetailComparison.json に差分を出力。眉、被弾時の口、走行時の髪・衣服、足首の正面・背面を比較。全画像で差がなければ比較不成立とする。口内・前歯・舌と眉、減衰する袖・ズボン・補助毛束、靴下の縁はQA限定。全身の布・髪の衝突や靴下全体は未実装。さらに同じビルドの通常人物180枚に対し、胴体を軽量化した TorsoQA の180枚を比較し TorsoComparison.json に出力する。切替は画像の違いだけでは判断できないので、両条件の全行に ReducedTorso の記録を要求する。
+5. 2回目以降は、直前に成功した拡張ビルドと今回の全10群865枚を同じ構図で照合する。旧拡張版なら共通の685枚か613枚、旧通常ビルドなら共通の343枚を比較し、足りない群を missingFromBaseline に記録する。別枠の通常ゲーム回帰20枚はこの比較に含まない。`Saved/GraphicsBuilds/run-*/` の report.json、build.log、comparison.json に記録。旧版にはEnvironmentMaterials.csvがないため、今回以降のビルドを基準にする。初回から比較する場合は `--baseline "Saved/Release/Ward03-Local-前回の識別子"` を追加する。検証失敗時、またはビルド・比較中に入力変更が起きた場合は比較元を更新しない。失敗後も新しい変更を待つ。出力は自動削除しないため空き容量に注意。
 6. 画像を確認して必要な修正を行い、再撮影後に該当IDの判定・根拠を記録する。ファイルの存在、差分値、テスト合格だけでは DONE にしない。監視の終了は Ctrl+C。
 
 ## 個別の撮影・計測
@@ -45,6 +45,7 @@ py -3.10 Tools/VisualQA.py $exe Saved/DetailBefore --detail-shots
 py -3.10 Tools/VisualQA.py $exe Saved/DetailAfter --detail-shots --face-details --secondary-motion --socks --baseline Saved/DetailBefore/Saved
 py -3.10 Tools/VisualQA.py $exe Saved/SidePart --side-part --detail-shots --baseline Saved/DetailBefore/Saved
 py -3.10 Tools/VisualQA.py $exe Saved/BeforeGround
+py -3.10 Tools/VisualQA.py $exe Saved/TorsoPreview --torso-preview --baseline Saved/BeforeGround/Saved
 py -3.10 Tools/VisualQA.py $exe Saved/AfterGround --ground-preview --baseline Saved/BeforeGround/Saved
 py -3.10 Tools/VisualQA.py $exe Saved/LightBefore --environment
 py -3.10 Tools/VisualQA.py $exe Saved/LightAfter --environment --light-preview --baseline Saved/LightBefore/Saved
@@ -53,12 +54,20 @@ py -3.10 Tools/VisualQA.py $exe Saved/FacilityQA --facility
 py -3.10 Tools/VisualQA.py $exe Saved/HandQA --hand
 py -3.10 Tools/MeasureResources.py $exe Saved/ResourceQA --resolution 1920x1080 --quality 2
 py -3.10 Tools/Benchmark.py $exe --resolution 1280x720 --resolution 1920x1080 --quality low --quality medium --quality high
+py -3.10 Tools/Benchmark.py $exe --compare-torso --resolution 1280x720 --resolution 1920x1080 --runs 3
 ```
 
 - `Tools/MeshAudit.py` は生成済みHead.binの肌と眼球の描画三角形、首50点と隣接範囲を集計。結果は Saved/Release/MeshAudit.json。ポリゴンは削除しない。
 - SSSは別試験。通常素材を生成後、UE Editor-Cmdでプロジェクトを指定して `-run=pythonscript -script=Tools/SkinPreview.py -nullrhi -unattended` を実行し、再パッケージする。`Tools/VisualQA.py` の `--skin-preview` と通常人物180枚の `--baseline` を使用。通常素材は上書きしない。
 - 低品質では遠距離NPCの顔更新を10Hzまで抑え、24cm以下の静的装飾だけ影無効・23.5m距離カリング。中・高品質は近接30Hz、遠距離15Hz。表情の飛び、背景の突然の消失を確認する。
 - WDDMのプロセス別GPUメモリは推定値で、取得不能はnull。CPU累積秒、ワーキングセット、プライベートメモリは別実行で採取し、FPSはBenchmark.pyで独立に計測する。
+
+## 遠景の胴体と首の確認
+
+- 低画質で開始した試合では、NPCがカメラから14.5m以上離れると軽量版を選択し、12.5m以下に近づくと通常版に戻す。中・高画質で開始して低画質に変更した場合、胴体の軽量版は次の試合から利用できる。操作人物と一体型の予備モデルでは使わない。首から肩と名札までの断面は両版で共通。
+- `--torso-preview` は同じカメラで比較できるよう人物撮影だけで軽量版を強制する。表示中の面で左右端を含めて52点を計測する。通常は ReducedTorso=0、軽量版は1。首の境界、肩、名札、ボタンや脇のしわを確認する。患者衣の局所的な凹凸は遠景で省く。
+- `--compare-torso` は低画質で髪の有無ごとに、通常固定と距離切替を交互に実行する。Bench.csv の45〜284番を比較し、通常固定が全行0、距離切替が1回以上正数であることを確認する。ReducedTorsos は非表示にされていないNPCの切替状態の数。画面内に描かれた数を保証しない。両方で取得できたフレームだけGPU時間を集計する。`Dist/TorsoBenchmark.csv` と実行別フォルダに保存する。差分列は距離切替から通常固定を引いた値。
+- 生成済みの頭部は `CheckNeck.py` の `Saved/Release/MeshAudit.json` で確認する。失敗時は checkPassed=false と failureStage を記録する。首50辺の破損に加え、輪郭に接する異常な辺や分離した面を不合格とする。離れた開口や元座標とスロットの向きの不一致は warnings を読み、実モデルを調べる。骨格がないまま数値試験だけで合格にはしない。
 
 ## 取り込み履歴と衣服の再検査
 

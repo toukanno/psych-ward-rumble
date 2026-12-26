@@ -1,12 +1,11 @@
 """Measure unposed WARD body proportions from the rendered outer head, excluding hair."""
 import argparse
-from collections import Counter
 import json
 import math
 from pathlib import Path
 import re
 
-from MeshAudit import read_head
+from MeshAudit import read_head, skin_triangles, neck_topology
 
 ROOT=Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'Source/Ward'
@@ -42,10 +41,9 @@ def dimensions():
 
 def measure(points,faces,rim):
     # 対象は顔の外皮だけ。未使用頂点、眼球、口内、首より下の面を除外。
-    shell=[t for t in faces if max(t)<5999 and min(points[i][2] for i in t)>145.5]
-    edges=Counter(tuple(sorted((a,b))) for t in shell for a,b in zip(t,t[1:]+t[:1]))
-    if len(rim)!=50 or len(set(rim))!=50 or any(edges[tuple(sorted((rim[i-1],v)))]!=1
-                                                for i,v in enumerate(rim)):
+    shell=skin_triangles(points,faces)
+    edges,seam=neck_topology(points,shell,rim)
+    if len(rim)!=50 or not seam['seamMatches']:
         raise ValueError('Missing or invalid 50-vertex neck seam')
     neighbors={}
     opened=set()

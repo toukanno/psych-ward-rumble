@@ -60,8 +60,8 @@ class OfflineLoop(unittest.TestCase):
     def test_build_uses_exact_stage_and_previous_neck_images(self):
         ref=self.root/'before'
         with patch.object(builds,'ROOT',self.root),patch.object(builds.subprocess,'run',side_effect=self.fake_release), \
-             patch.object(builds,'compare_stages',return_value={'count':343,'captureCount':685,
-                          'missingFromBaseline':['DetailAfter','DetailBefore','DoorQA','ThrowQA']}) as compare:
+             patch.object(builds,'compare_stages',return_value={'count':343,'captureCount':865,
+                          'missingFromBaseline':['DetailAfter','DetailBefore','DoorQA','ThrowQA','TorsoQA']}) as compare:
             current=builds.run_build(ref)
         self.assertEqual(current,self.root/'Saved/Release/Ward03-Local-TEST')
         compare.assert_called_once_with(ref,current)
@@ -69,9 +69,10 @@ class OfflineLoop(unittest.TestCase):
         self.assertEqual(json.loads((run/'comparison.json').read_text(encoding='utf8'))['count'],343)
         report=json.loads((run/'report.json').read_text(encoding='utf8'))
         self.assertTrue(report['visualReviewRequired'])
-        self.assertEqual((report['captureCount'],report['comparisonCount']),(685,343))
+        self.assertEqual((report['captureCount'],report['comparisonCount']),(865,343))
         self.assertIn('DoorQA',report['missingFromBaseline'])
         self.assertIn('ThrowQA',report['missingFromBaseline'])
+        self.assertIn('TorsoQA',report['missingFromBaseline'])
 
     def test_markers_alone_never_establish_baseline(self):
         with patch.object(builds,'ROOT',self.root),patch.object(builds.subprocess,'run',side_effect=self.fake_release):
@@ -92,7 +93,7 @@ class OfflineLoop(unittest.TestCase):
     def test_edit_during_comparison_does_not_replace_baseline(self):
         with patch.object(builds,'ROOT',self.root),patch.object(builds.subprocess,'run',side_effect=self.fake_release), \
              patch.object(builds,'fingerprint',side_effect=['A','A','B']), \
-             patch.object(builds,'compare_stages',return_value={'count':685,'captureCount':685,'missingFromBaseline':[]}):
+             patch.object(builds,'compare_stages',return_value={'count':865,'captureCount':865,'missingFromBaseline':[]}):
             self.assertIsNone(builds.run_build(self.root/'before'))
         log=next((self.root/'Saved/GraphicsBuilds').glob('*/report.json'))
         self.assertIn('during image comparison',json.loads(log.read_text(encoding='utf8'))['failure'])
@@ -166,6 +167,15 @@ class OfflineLoop(unittest.TestCase):
         self.assertEqual(report["test_counts"]["skipped"],1)
         self.assertEqual(report["test_counts"]["passed"],1)
         self.assertEqual(report["test_counts"]["incomplete_suites"],1)
+
+    def test_sources_for_ledger_entries(self):
+        draft=sample_ledger().replace('SOURCE=0','SOURCE=1').replace('OPEN=200','OPEN=199')
+        draft=draft.replace('OPEN | review required','SOURCE | 頭部形状の検査 ／ `TestFixture.py`・`Build.cmd`',1)
+        self.ledger.write_text(draft,encoding='utf8')
+        self.assertEqual(loop.ledger(self.root)['SOURCE'],1)
+        for bad in (draft.replace('TestFixture.py','Missing.py'),draft.replace('`','')):
+            self.ledger.write_text(bad,encoding='utf8')
+            with self.assertRaisesRegex(RuntimeError,'Task 001'):loop.ledger(self.root)
 
     def test_header_must_match_rows(self):
         for text in (sample_ledger().replace("OPEN=200","OPEN=199"),

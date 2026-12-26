@@ -50,15 +50,22 @@ def expected(details=False,*,throws=False):
     return [(p,j,v,f"Neck_P{p:02d}_J{j}_V{v:02d}.png")
             for p in range(6) for j in range(3) for v in range(start,start+count)]
 
-def seam_metrics(saved,details=False,*,throws=False):
+def seam_metrics(saved,details=False,*,throws=False,torso_preview=False,require_torso_column=False):
     with (Path(saved)/"VisualSeam.csv").open(encoding="utf-8-sig",newline="") as f:
-        rows=list(csv.DictReader(f))
+        reader=csv.DictReader(f)
+        columns=(reader.fieldnames or []).count("ReducedTorso")
+        if columns>1 or ((torso_preview or require_torso_column) and columns!=1):
+            raise RuntimeError("Expected one ReducedTorso column. Recapture with the current QA build.")
+        rows=list(reader)
     required={(p,j,v) for p,j,v,_ in expected(details,throws=throws)}
     observed=set()
     for row in rows:
         key=tuple(int(row[x]) for x in ("Portrait","Uniform","View"))
         if key in observed or key not in required:raise RuntimeError(f"Unexpected seam metrics: {key}")
         observed.add(key)
+        # 旧版の通常撮影だけ列の欠如を許可。途中で通常メッシュへ戻った試着は失敗とする。
+        if None in row or row.get("ReducedTorso","0")!=("1" if torso_preview else "0"):
+            raise RuntimeError(f"Unexpected ReducedTorso at {key}: {row.get('ReducedTorso')!r}")
         gap,dot=float(row["MaxGapCm"]),float(row["MinNormalDot"])
         if "MaxUVPixels" not in row:
             raise RuntimeError("Missing UV metrics. Recapture with the current QA build.")
@@ -71,7 +78,7 @@ def seam_metrics(saved,details=False,*,throws=False):
             "maxUVPixels":max(float(r["MaxUVPixels"]) for r in rows),
             "minNormalDot":min(float(r["MinNormalDot"]) for r in rows)}
 
-def validate(saved,details=False,*,throws=False):
+def validate(saved,details=False,*,throws=False,torso_preview=False):
     saved=Path(saved)
     cases=expected(details,throws=throws)
     check_marker(saved,"VisualQA",len(cases))
@@ -83,13 +90,19 @@ def validate(saved,details=False,*,throws=False):
              entry["uniform"] if closeup else None) for entry in entries})!=len(entries):
         raise RuntimeError("Duplicate frames in visual QA")
     # File integrity, not evidence of correct anatomy or visual quality.
-    return {"count":len(entries),"captureValidated":True,"seam":seam_metrics(saved,details,throws=throws),
+    return {"count":len(entries),"captureValidated":True,"torsoPreview":torso_preview,
+            "seam":seam_metrics(saved,details,throws=throws,torso_preview=torso_preview),
             "visualReviewRequired":True,"screenshots":entries}
 
-def compare(before_saved, after_saved, details=False,*,throws=False):
+def compare(before_saved, after_saved, details=False,*,throws=False,torso_preview=False):
     """Pixel differences for matched rendered views; never a subjective pass/fail."""
-    before,after=validate(before_saved,details,throws=throws),validate(after_saved,details,throws=throws)
-    return compare_views(before_saved,after_saved,before,after)
+    # 比較元の通常描画と、同じ構図の軽量描画を別々の条件で検査する。
+    before=validate(before_saved,details,throws=throws)
+    after=validate(after_saved,details,throws=throws,torso_preview=torso_preview)
+    report=compare_views(before_saved,after_saved,before,after)
+    if torso_preview:
+        report["mode"]="full-vs-reduced-torso"
+    return report
 
 def compare_views(before_saved,after_saved,before,after):
     def read_verified(saved,entry):
@@ -279,25 +292,38 @@ def verify_manifest(folder,result,flags):
             raise RuntimeError(f"Capture manifest mismatch: {folder.name}/{actual['file']}")
 
 
-def verify_detail_report(stage,groups):
-    # 単なる JSON の存在では、別の実行や全画像同一の失敗結果を見分けられない。
-    report=json.loads((stage/"DetailComparison.json").read_text(encoding="utf8"))
-    before=groups["DetailBefore"]["screenshots"]
-    after=groups["DetailAfter"]["screenshots"]
-    if (not isinstance(report,dict) or report.get("mode")!="preview-flags-same-build" or
+def verify_pair_report(stage,groups,label,source,target,mode):
+    # 同じ構図でも、別の実行や別の試着条件の比較結果は採用しない。
+    report=json.loads((stage/f"{label}Comparison.json").read_text(encoding="utf8"))
+    before=groups[source]["screenshots"]
+    after=groups[target]["screenshots"]
+    if (not isinstance(report,dict) or report.get("mode")!=mode or
+            report.get("visualReviewRequired") is not True or len(before)!=len(after) or
             report.get("count")!=len(before) or not isinstance(report.get("comparison"),list) or
             len(report["comparison"])!=len(before)):
-        raise RuntimeError("Incomplete detail comparison")
+        raise RuntimeError(f"Incomplete {label.lower()} comparison")
     changed=False
     for row,a,b in zip(report["comparison"],before,after,strict=True):
         same=a["rgbSha256"]==b["rgbSha256"]
         if (not isinstance(row,dict) or row.get("file")!=a["file"] or a["file"]!=b["file"] or
                 row.get("beforeSha256")!=a["sha256"] or row.get("afterSha256")!=b["sha256"] or
                 row.get("identical") is not same):
-            raise RuntimeError(f"Detail comparison mismatch: {a['file']}")
+            raise RuntimeError(f"{label} comparison mismatch: {a['file']}")
         changed |= not same
-    if not changed:
+    return changed
+
+
+def verify_detail_report(stage,groups):
+    if not verify_pair_report(stage,groups,"Detail","DetailBefore","DetailAfter","preview-flags-same-build"):
         raise RuntimeError("No pixel change in any of the detail QA pairs")
+
+
+def verify_torso_report(stage,groups):
+    # 同じ実行ファイルが通常側で0、軽量側で1を出力したことを確認する。
+    # 軽量化後も画素が一致する場合があるため、変化量自体は合否に使わない。
+    seam_metrics(stage/"VisualQA/Saved",require_torso_column=True)
+    seam_metrics(stage/"TorsoQA/Saved",torso_preview=True)
+    verify_pair_report(stage,groups,"Torso","VisualQA","TorsoQA","full-vs-reduced-torso")
 
 
 def stage_captures(stage,*,baseline=False):
@@ -309,6 +335,8 @@ def stage_captures(stage,*,baseline=False):
         validators["DoorQA"]=validate_door
     if not baseline or (stage/"ThrowQA").exists():
         validators["ThrowQA"]=lambda saved:validate(saved,throws=True)
+    if not baseline or (stage/"TorsoQA").exists() or (stage/"TorsoComparison.json").exists():
+        validators["TorsoQA"]=lambda saved:validate(saved,torso_preview=True)
     if not baseline or any((stage/name).exists() for name in ("DetailBefore","DetailAfter","DetailComparison.json")):
         validators["DetailBefore"]=validators["DetailAfter"]=lambda saved:validate(saved,True)
     groups={}
@@ -316,17 +344,19 @@ def stage_captures(stage,*,baseline=False):
         folder=stage/name
         result=validator(folder/"Saved")
         flags={}
-        if name in ("VisualQA","ThrowQA","DetailBefore","DetailAfter"):
+        if name in ("VisualQA","ThrowQA","TorsoQA","DetailBefore","DetailAfter"):
             preview=name=="DetailAfter"
             flags=dict(detailShots=name.startswith("Detail"),throwShots=name=="ThrowQA",
                        faceDetails=preview,secondaryMotion=preview,socks=preview,
-                       skinPreview=False,sidePart=False,groundPreview=False)
+                       skinPreview=False,sidePart=False,groundPreview=False,torsoPreview=name=="TorsoQA")
         elif name=="EnvironmentQA":
             flags["lightPreview"]=False
         verify_manifest(folder,result,flags)
         groups[name]=result
     if not baseline:
         verify_detail_report(stage,groups)
+    if "TorsoQA" in groups:
+        verify_torso_report(stage,groups)
     return groups
 
 
@@ -345,7 +375,7 @@ def compare_stages(previous, current):
             "missingFromBaseline":sorted(set(new)-set(old)),
             "captureCount":sum(g["count"] for g in new.values())}
 
-def capture(exe, output, skin_preview=False, *, details=False, throws=False, face_details=False, secondary=False, socks=False, side_part=False, ground=False):
+def capture(exe, output, skin_preview=False, *, details=False, throws=False, face_details=False, secondary=False, socks=False, side_part=False, ground=False, torso_preview=False):
     if details and throws:
         raise ValueError("Detail and throw shots are different capture modes")
     if side_part and secondary:
@@ -366,15 +396,17 @@ def capture(exe, output, skin_preview=False, *, details=False, throws=False, fac
         if socks:cmd.append("-WardSockPreview")
         if side_part:cmd.append("-WardSidePart")
         if ground:cmd.append("-WardGroundPreview")
+        if torso_preview:cmd.append("-WardTorsoPreview")
         subprocess.run(cmd,check=True,timeout=900,stdout=log,stderr=subprocess.STDOUT)
-    manifest=validate(output/"Saved",details,throws=throws)
+    manifest=validate(output/"Saved",details,throws=throws,torso_preview=torso_preview)
     manifest.update(detailShots=details,faceDetails=face_details,secondaryMotion=secondary,socks=socks,sidePart=side_part,groundPreview=ground)
     manifest["skinPreview"]=skin_preview
+    manifest["torsoPreview"]=torso_preview
     if throws:manifest["throwShots"]=True
     (output/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf8")
     return manifest
 
-if __name__=="__main__":
+def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("exe",type=Path)
     parser.add_argument("output",type=Path)
@@ -394,23 +426,28 @@ if __name__=="__main__":
     parser.add_argument("--side-part",action="store_true",help="Alternate fitted groom for portrait 0")
     parser.add_argument("--light-preview",action="store_true",help="Bounded exposure and fill lights in environment QA only")
     parser.add_argument("--ground-preview",action="store_true",help="Test dynamic foot grounding")
+    parser.add_argument("--torso-preview",action="store_true",help="Compare reduced torsos with a full-detail --baseline")
     args=parser.parse_args()
     alternate=next((fn for enabled,fn in [(args.environment,capture_environment),(args.pose,capture_pose),
                     (args.facility,capture_facility),(args.hand,capture_hand),(args.door,capture_door)] if enabled),None)
     if args.light_preview and not args.environment:
         parser.error("--light-preview requires --environment")
     if alternate:
-        if (args.baseline and not args.environment) or args.skin_preview or args.detail_shots or args.face_details or args.secondary_motion or args.socks or args.side_part or args.ground_preview:
+        if (args.baseline and not args.environment) or args.skin_preview or args.detail_shots or args.face_details or args.secondary_motion or args.socks or args.side_part or args.ground_preview or args.torso_preview:
             parser.error("Incompatible QA suite or baseline")
         result=alternate(args.exe,args.output,light_preview=args.light_preview) if args.environment else alternate(args.exe,args.output)
     else:
         result=capture(args.exe,args.output,args.skin_preview,details=args.detail_shots,throws=args.throw_shots,
                        face_details=args.face_details,secondary=args.secondary_motion,socks=args.socks,
-                       side_part=args.side_part,ground=args.ground_preview)
+                       side_part=args.side_part,ground=args.ground_preview,torso_preview=args.torso_preview)
     print(json.dumps(result,ensure_ascii=False))
     if args.baseline:
         if args.environment:
             report=compare_views(args.baseline,args.output/"Saved",validate_environment(args.baseline),result)
         else:
-            report=compare(args.baseline,args.output/"Saved",args.detail_shots,throws=args.throw_shots)
+            report=compare(args.baseline,args.output/"Saved",args.detail_shots,throws=args.throw_shots,
+                           torso_preview=args.torso_preview)
         (args.output/"comparison.json").write_text(json.dumps(report,indent=2),encoding="utf8")
+
+if __name__=="__main__":
+    main()

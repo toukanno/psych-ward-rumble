@@ -9,7 +9,7 @@ from bisect import bisect_left, bisect_right
 import json
 from pathlib import Path
 
-from MeshAudit import read_head
+from MeshAudit import read_head, skin_triangles
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -95,7 +95,7 @@ def lip_section(x, heights, line):
 
 def measure(points, faces):
     # 顔本体の範囲だけを使用し、眼球と別パーツを除外する。
-    triangles = [t for t in faces if max(t) < 5999 and min(points[i][2] for i in t) > 145.5]
+    triangles = skin_triangles(points, faces)
     if not triangles:
         raise ValueError("No usable Ward head triangles")
     nx = [i/10 for i in range(-24, 25)]

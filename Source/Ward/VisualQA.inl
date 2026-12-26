@@ -19,8 +19,12 @@ bool MeasureRenderedSeam(const FContender &P, double &MaxGap, double &MinDot, in
         const int Col=WardSeam::Column(Slot,Half!=0);
         if (Half>1 || Col<0) return false;
         auto Mesh=P.TorsoRimMeshes[Half];
-        auto Torso=Mesh ? Mesh->GetProcMeshSection(0) : nullptr;
-        if (!Torso || Torso->ProcVertexBuffer.Num()<26) return false;
+        const int Panel=P.ReducedTorso ? 1 : 0;
+        auto Torso=Mesh ? Mesh->GetProcMeshSection(Panel) : nullptr;
+        if (P.TorsoPreview!=P.ReducedTorso || !Torso || !Torso->bSectionVisible)return false;
+        if (auto Other=Mesh->GetProcMeshSection(1-Panel))
+            if (Other->bSectionVisible)return false;
+        if (Torso->ProcVertexBuffer.Num()<26) return false;
         const auto &F=Face->ProcVertexBuffer[I];
         const auto &B=Torso->ProcVertexBuffer[Col];
         V FacePos=P.Skin->GetComponentTransform().TransformPosition(F.Position);
@@ -50,7 +54,7 @@ void AWardHUD::DrawVisualQA()
     static_assert(UE_ARRAY_COUNT(ThrowPose)==35,"Check shoulder camera poses against the new throw motion");
     const int Views=Throwing?4:Details?6:10, FramesPerView=(Throwing || Details)?24:12, Total=6*3*Views;
     static int Frame = 0;
-    static FString SeamReport=TEXT("Portrait,Uniform,View,MaxGapCm,MinNormalDot,Samples,Valid,MaxUVPixels\n");
+    static FString SeamReport=TEXT("Portrait,Uniform,View,MaxGapCm,MinNormalDot,Samples,Valid,MaxUVPixels,ReducedTorso\n");
     int Case = Frame / FramesPerView, Within = Frame % FramesPerView;
     if (Case >= Total)
     {
@@ -191,7 +195,7 @@ void AWardHUD::DrawVisualQA()
             const V Goal=V(Expected[0],Expected[1],Expected[2]).GetSafeNormal();
             Valid=Valid && P.Sleeves.Num()==4 && !Actual.ContainsNaN() && V::DotProduct(Actual,Goal)>.9999;
         }
-        SeamReport+=FString::Printf(TEXT("%d,%d,%d,%.8f,%.8f,%d,%d,%.8f\n"),Portrait,Job,Shot,Gap,Dot,Samples,int(Valid),UVPixels);
+        SeamReport+=FString::Printf(TEXT("%d,%d,%d,%.8f,%.8f,%d,%d,%.8f,%d\n"),Portrait,Job,Shot,Gap,Dot,Samples,int(Valid),UVPixels,int(P.ReducedTorso));
         FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Neck_P%02d_J%d_V%02d.png"), Portrait, Job, Shot), false, false);
     }
     ++Frame;
