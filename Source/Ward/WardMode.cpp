@@ -8,6 +8,7 @@
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -83,6 +84,16 @@ struct FWardSurface
         return Mesh;
     }
 };
+// Share collar shading between the torso and face rim.
+FLinearColor WardCollarTint(int Portrait, double Y, double S)
+{
+    double Shade = 1. - FMath::SmoothStep(190., 232., Y);
+    double CenterSkin = 1. - FMath::SmoothStep(.35, .91, FMath::Abs(S));
+    double Chest = (1. - FMath::SmoothStep(221., 290., Y)) * CenterSkin;
+    double Dark = Portrait == 3 ? .37 : Portrait == 4 ? .20 : .10;
+    float Gain = (1. - Shade * .31) * (1. - Dark * FMath::Max(Shade, Chest));
+    return FLinearColor(Gain, Gain * (1. - .06 * Shade), Gain * (1. - .05 * Shade), 1);
+}
 void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrait, int Section, int Lo, int Hi, V Pivot,
                     double Scale, FContender *Rigged = nullptr, V Elbow = V::ZeroVector)
 {
@@ -153,12 +164,7 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                 Surface.Vertices.Add(Position - Pivot);
                 if (!Section)
                 {
-                    double Shade = 1. - FMath::SmoothStep(190., 232., Y);
-                    double CenterSkin = 1. - FMath::SmoothStep(.35, .91, FMath::Abs(S));
-                    double Chest = (1. - FMath::SmoothStep(221., 290., Y)) * CenterSkin;
-                    double Dark = Portrait == 3 ? .37 : Portrait == 4 ? .20 : .10;
-                    float Gain = (1. - Shade * .31) * (1. - Dark * FMath::Max(Shade, Chest));
-                    Surface.Tint.Add(FLinearColor(Gain, Gain * (1. - .06 * Shade), Gain * (1. - .05 * Shade), 1));
+                    Surface.Tint.Add(WardCollarTint(Portrait, Y, S));
                 }
                 double Up = !Section && Y < 78 ? (78 - Y) / 47. : 0.;
                 Surface.Normals.Add(V(C, S * Depth / FMath::Max(1., Width), Up).GetSafeNormal());
@@ -641,13 +647,7 @@ bool FitFace(FContender &F, double Scale)
             double L = Collar[Back ? 5 : 3], H = Collar[Back ? 6 : 4];
             double Mix = Locked ? 1. : 1. - FMath::SmoothStep(147.7, 151.4, Z);
             Mix *= Locked ? 1. : 1. - FMath::SmoothStep(5.8, 9.8, Q.Y);
-            double Shade = 1. - FMath::SmoothStep(190., 232., 200.);
-            double Gain =
-                (1. - .31 * Shade) * (1. - (ID == 3   ? .37
-                                            : ID == 4 ? .2
-                                                      : .10) *
-                                               FMath::Max(Shade, 1. - FMath::SmoothStep(.35, .91, FMath::Abs(S))));
-            double SampleWidth = (H - L) * .5 - 6.;
+            double SampleWidth = (H - L) * .5 - FMath::Min(6., (H - L) * .32);
             F.CollarUV.Add(
                 {((H + L) * .5 + (Back ? S : -S) * SampleWidth * FMath::Lerp(.5, 1., double(Locked))) / 1254.,
                  200.5 / 1254.});
@@ -658,7 +658,9 @@ bool FitFace(FContender &F, double Scale)
                 P.X = FMath::Lerp(P.X, 4.1 * C - .96, Taper);
             }
             F.Pores.Add({.5 + Side * .055, (Z - 145.) * .043});
-            F.Complexion.Add(FLinearColor(Gain, Gain * .95, Gain * .96, Mix));
+            FLinearColor CollarTint = WardCollarTint(ID, 200., S);
+            CollarTint.A = Mix;
+            F.Complexion.Add(CollarTint);
             P *= Scale / .145;
             const int *Row = Portraits[ID][FMath::Clamp(FMath::RoundToInt((171.8 - Z) * 5.), 0, 129)];
             double Left = Row[Back ? 3 : 1], Right = Row[Back ? 4 : 2];
@@ -703,10 +705,25 @@ bool FitFace(FContender &F, double Scale)
     }
     F.Skin->CreateMeshSection_LinearColor(0, F.Neutral, Indices, F.Normal, F.FaceUV, F.CollarUV, F.Pores, {},
                                           F.Complexion, TArray<FProcMeshTangent>(), false);
-    F.Skin->SetMaterial(
-        0, LoadObject<UMaterialInterface>(
-               nullptr, *(ID == 1 || ID == 5 ? FString::Printf(TEXT("/Game/Real/M_Portrait%d.M_Portrait%d"), ID, ID)
-                                             : FString::Printf(TEXT("/Game/Real/M_Dermis%d.M_Dermis%d"), ID, ID))));
+    // The portrait defines the face; the actual job defines the torso scan.
+    auto SeamMaterial = LoadObject<UMaterialInterface>(
+        nullptr, *FString::Printf(TEXT("/Game/Real/M_WardFaceSeamV1_%d.M_WardFaceSeamV1_%d"), ID, ID));
+    auto CollarScan = LoadObject<UTexture2D>(
+        nullptr, *FString::Printf(TEXT("/Game/Real/Scan%d.Scan%d"), F.Job, F.Job));
+    if (SeamMaterial && CollarScan)
+    {
+        auto FaceMaterial = UMaterialInstanceDynamic::Create(SeamMaterial, F.Skin);
+        FaceMaterial->SetTextureParameterValue(TEXT("WardCollarTexture"), CollarScan);
+        F.Skin->SetMaterial(0, FaceMaterial);
+    }
+    else
+    {
+        // Keep compatibility until Build.cmd regenerates the materials.
+        F.Skin->SetMaterial(
+            0, LoadObject<UMaterialInterface>(
+                   nullptr, *(ID == 1 || ID == 5 ? FString::Printf(TEXT("/Game/Real/M_Portrait%d.M_Portrait%d"), ID, ID)
+                                                 : FString::Printf(TEXT("/Game/Real/M_Dermis%d.M_Dermis%d"), ID, ID))));
+    }
     TArray<V> Globes;
     for (auto N : F.EyeIndices)
         Globes.Add(F.Neutral[N]);
