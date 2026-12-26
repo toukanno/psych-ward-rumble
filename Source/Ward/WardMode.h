@@ -8,6 +8,7 @@
 #include "WardQuilt.h"
 #include "WardPatrol.h"
 #include "WardMoment.h"
+#include "WardHandheld.h"
 #include "WardMode.generated.h"
 
 class UPointLightComponent;
@@ -228,6 +229,8 @@ class AWardHUD : public AHUD
     TArray<USpotLightComponent*> DayRays;
     int LastDrawnMode = -1;
     float TransitionFade = 0.f;
+    bool bHandheld = false;
+    WardHandheld::Meter HandheldMeter;
     void BeginRound(int K);
     void AdvanceMatch(float Elapsed);
     void Play(float Dt);

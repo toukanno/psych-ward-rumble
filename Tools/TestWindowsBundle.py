@@ -62,6 +62,7 @@ class Delivery(unittest.TestCase):
             self.assertIn("1234", instructions)
             self.assertIn(self.report["sourceCommit"], instructions)
             self.assertIn("ゲームパッド", instructions)
+            self.assertIn(r".\Ward.exe -WardHandheld", instructions)
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         self.assertEqual(result["sha256"], digest)
         self.assertEqual((archive.parent/(archive.name+".sha256")).read_text().split(), [digest, archive.name])
