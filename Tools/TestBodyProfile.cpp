@@ -44,6 +44,22 @@ void TestNeck(int portrait)
     }
 }
 
+// 6人×3制服の関節間隔を同一単位で比較する。年齢そのものは推定しない。
+void TestBuild(int portrait, int job)
+{
+    const double scale=BodyScale(portrait);
+    const double shoulders=std::abs(FitLimb(Anatomy,job,1,portrait).Root-
+                                    FitLimb(Anatomy,job,2,portrait).Root)*scale;
+    const double neck=2.*(portrait==3?32.:28.)*scale;
+    const double height=(BaseRow-18.)*scale;
+    const double shoulderRatio=shoulders/height;
+    assert(shoulders>29. && shoulders<43. && neck>7. && neck<10.);
+    assert(shoulderRatio>.17 && shoulderRatio<.24);
+    std::cout<<"portrait="<<portrait<<" uniform="<<job<<" height_cm="<<height
+             <<" shoulders_cm="<<shoulders<<" collar_cm="<<neck
+             <<" shoulder_height_ratio="<<shoulderRatio<<"\n";
+}
+
 void TestProfiles(int job)
 {
     double lastFront = 0., lastBack = 0.;
@@ -143,6 +159,7 @@ int main()
     for(int p=0;p<6;++p)
     {
         TestNeck(p);
+        for(int job=0;job<3;++job) TestBuild(p,job);
         for(int job=0;job<3;++job)
             for(int section=1;section<=4;++section)
                 TestLimb(job,section,p);

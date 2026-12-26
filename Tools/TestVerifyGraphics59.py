@@ -39,11 +39,10 @@ class Runner(unittest.TestCase):
         mock(verify.sys, "platform", new="win32")
         mock(verify.Release, "find_engine", return_value=self.engine)
         self.version = mock(verify.Release, "read_engine_version", return_value=(5, 9, 1))
-        self.preflight = mock(verify.Release, "preflight")
+        self.preflight = mock(verify.Release, "preflight", return_value={"level0RGBA8Bytes": 1024})
         self.release = mock(verify.Release, "release", side_effect=self.build)
         self.simulate = mock(verify.Release, "release_suite", return_value=({}, {"0": {"matches": 90}}))
         self.run_tool = mock(verify.Release, "run", side_effect=self.measure)
-        mock(verify.AssetAudit, "scans", return_value={"level0RGBA8Bytes": 1024})
         mock(verify.AssetAudit, "render_info", return_value={"r.Nanite": None})
         self.frames = mock(verify.GraphicsReview, "export_frames", return_value=self.logs / "Ward03-Review.zip")
         self.review = mock(verify.GraphicsReview, "generate", return_value=self.stage / "GraphicsReview.html")
@@ -175,10 +174,27 @@ class Runner(unittest.TestCase):
         self.assertFalse(self.verify()["refreshGeneratedAssets"])
         self.scan.unlink()
         self.assertTrue(self.verify()["refreshGeneratedAssets"])
-        for path in ("Tools/Portrait.py", "Art/Scan1.png", "Art/WardWomenV1.png", "Source/WardHair.inl", "Engine/Build/Build.version"):
+        for path in ("Tools/Portrait.py", "Tools/Women.py", "Art/Scan1.png", "Art/WardWomenV1.png",
+                     "Source/WardHair.inl", "Engine/Build/Build.version"):
             (self.root / path).write_text("updated")
             self.assertTrue(self.verify()["refreshGeneratedAssets"], path)
-        self.assertEqual(self.release.call_count, 9)
+        (self.root/"Content/Real/M_WardWomenBodyV1_2.uasset").unlink()
+        self.assertTrue(self.verify()["refreshGeneratedAssets"])
+        self.assertEqual(self.release.call_count, 11)
+
+    def test_failed_refresh_restores_profiles_faces_and_fallbacks(self):
+        files=[self.root/"Content/Real"/(n+".uasset") for n in
+               verify.PROFILES+verify.AssetAudit.FACE_MATERIALS+verify.AssetAudit.FALLBACK_MATERIALS]
+        for path in files:
+            path.write_bytes(b"old")
+        with self.assertRaisesRegex(RuntimeError,"failed"):
+            with verify.refresh_assets(self.root,self.logs/"backup"):
+                for path in files:
+                    self.assertFalse(path.exists())
+                    path.write_bytes(b"partial")
+                raise RuntimeError("failed")
+        for path in files:
+            self.assertEqual(path.read_bytes(),b"old")
 
     def test_missing_profile_stops_before_build(self):
         (self.root / "Art/WardMenV2.png").unlink()

@@ -15,6 +15,7 @@ import re
 from contextlib import contextmanager
 import zipfile
 from PIL import Image,ImageStat
+import AssetAudit
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / 'Dist'
@@ -213,6 +214,7 @@ def preflight(cloud):
                     if not any(x.is_file() and x.stat().st_size for x in (data/name).rglob({'Body':'*.dna','TextureSynthesis':'*.ar'}.get(name,'*.uasset')))]
         if incomplete:
             raise RuntimeError('Epic Launcherで MetaHuman Creator Core Data を確認してください。不足分 '+', '.join(incomplete))
+    return AssetAudit.scans(ROOT)
 
 def hash_file(path):
     digest=hashlib.sha256()
@@ -325,6 +327,8 @@ def release(args, *, on_stage=None):
              '-run=pythonscript', f'-script={ROOT / "Tools/BakeFaces.py"}',
              '-nullrhi', '-unattended', '-nosplash', '-nop4', '-stdout'])
         run('Resample expressions',[sys.executable,ROOT / 'Tools/Expressions.py'])
+    # Build.cmd を省略する --test-local / --verify-cloud でもV4顔と予備モデルを照合する。
+    AssetAudit.profile_packages(ROOT)
     run('CheckNeck geometry', [sys.executable, ROOT / 'Tools/CheckNeck.py'])
     name = archive_name(engine_version, strict)
     stage = Path(tempfile.mkdtemp(prefix=name+'-', dir=LOGS))

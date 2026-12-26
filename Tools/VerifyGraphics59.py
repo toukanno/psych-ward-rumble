@@ -26,8 +26,8 @@ REAL = (SCANS + ["M_" + name for name in SCANS] + PROFILES +
          "T_Iris001_01_D", "T_EyeSclera_D"] +
         ["M_WardInstancedV1", "M_WardGlassV1", "M_WardDropletV2", "M_WardCurtainV1", "M_WardWearV1"] +
         [f"M_Neck{i}" for i in range(3)] + [f"Hair{i}_V2" for i in range(5)] +
-        [f"M_Fibre{i}_V2" for i in range(6)] + [f"M_WardFaceSeamV4_{i}" for i in range(6)])
-GENERATORS = {"Surfaces.py", "Head.py", "Portrait.py", "Atmosphere.py", "WearTexture.py",
+        [f"M_Fibre{i}_V2" for i in range(6)] + AssetAudit.FACE_MATERIALS + AssetAudit.FALLBACK_MATERIALS)
+GENERATORS = {"Surfaces.py", "Head.py", "Portrait.py", "Women.py", "Atmosphere.py", "WearTexture.py",
               "BakeFaces.py", "Expressions.py", "WardHair.inl", "WardHairProfile.h", "WardGroomBinding.h",
               "WardMode.cpp", "WardMode.h",
               "MorphBake.inl", "Build.cmd", "Ward.uproject"}
@@ -194,11 +194,10 @@ def verify_once(root, baseline=None):
         version = Release.read_engine_version(engine)
         if version[:2] != (5, 9):
             raise RuntimeError("UE 5.9 is required")
-        Release.preflight(False)
         for name in SCANS + PROFILES:
             if not (root / "Art" / (name + ".png")).is_file():
                 raise RuntimeError(f"Missing source image Art/{name}.png")
-        report["assets"]=AssetAudit.scans(root)
+        report["assets"]=Release.preflight(False)
         if baseline:
             VisualQA.validate(baseline, baseline=True)
         before, deps, outputs = fingerprints(root, baseline, engine)

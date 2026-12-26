@@ -7,8 +7,33 @@ bool MeasureRenderedSeam(const FContender &P, double &MaxGap, double &MinDot, in
     if (!P.Skin || P.TorsoRimMeshes.Num()!=2)
         return false;
     auto Face=P.Skin->GetProcMeshSection(0);
-    if (!Face || Face->ProcVertexBuffer.Num()!=P.FaceRimSlots.Num())
+    if (!Face || !Face->bSectionVisible || !P.Skin->GetMaterial(0) ||
+        Face->ProcVertexBuffer.Num()!=P.FaceRimSlots.Num())
         return false;
+    // 通常の撮影では表情更新後も横顔・襟・歯の情報が残っていることを検査。
+    // 眼球は別セクションで、顔の三角形から参照されない頂点は検査対象外。
+    if (P.ProfileUV)
+    {
+        const int32 Count=Face->ProcVertexBuffer.Num();
+        if (P.CollarUV.Num()!=Count || P.DetailUV.Num()!=Count || P.FaceMasks.Num()!=Count)
+            return false;
+        bool SawProfile=false, SawCenter=false;
+        for (uint32 Index : Face->ProcIndexBuffer)
+        {
+            if (Index>=uint32(Count))return false;
+            const auto &Point=Face->ProcVertexBuffer[Index];
+            const auto &Side=Point.UV2;
+            if (Point.UV1.ContainsNaN() || Side.ContainsNaN() || Point.UV3.ContainsNaN() ||
+                (Point.UV1-P.CollarUV[Index]).Size()>.00001 ||
+                (Side-P.DetailUV[Index]).Size()>.00001 ||
+                (Point.UV3-P.FaceMasks[Index]).Size()>.00001 ||
+                Point.UV3.Y<0. || Point.UV3.Y>1. || Side.X<.60 || Side.X>.85 || Side.Y<0. || Side.Y>1.)
+                return false;
+            SawProfile|=Point.UV3.Y>.9;
+            SawCenter|=Point.UV3.Y<.1;
+        }
+        if (!SawProfile || !SawCenter)return false;
+    }
     TSet<int> Seen;
     for (int I=0; I<Face->ProcVertexBuffer.Num(); ++I)
     {
@@ -18,7 +43,7 @@ bool MeasureRenderedSeam(const FContender &P, double &MaxGap, double &MinDot, in
         int Half=Slot/25, Col=Slot%25;
         auto Mesh=P.TorsoRimMeshes[Half];
         auto Torso=Mesh ? Mesh->GetProcMeshSection(0) : nullptr;
-        if (!Torso || Torso->ProcVertexBuffer.Num()<26) return false;
+        if (!Torso || !Torso->bSectionVisible || !Mesh->GetMaterial(0) || Torso->ProcVertexBuffer.Num()<26) return false;
         const auto &F=Face->ProcVertexBuffer[I];
         const auto &B=Torso->ProcVertexBuffer[Col];
         V FacePos=P.Skin->GetComponentTransform().TransformPosition(F.Position);
@@ -90,6 +115,14 @@ void AWardHUD::DrawVisualQA()
         if (FParse::Param(FCommandLine::Get(),TEXT("WardFaceStudy")) && !P.StudyReady)
         {
             FFileHelper::SaveStringToFile(TEXT("No usable brow or mouth study region"),*(FPaths::ProjectSavedDir()/TEXT("VisualQAError.txt")));
+            FPlatformMisc::RequestExit(false);
+            return;
+        }
+        if (!P.ProfileUV)
+        {
+            const FString Error=FString::Printf(
+                TEXT("Missing three-view portrait or material: portrait=%d uniform=%d"),Portrait,Job);
+            FFileHelper::SaveStringToFile(Error,*(FPaths::ProjectSavedDir()/TEXT("VisualQAError.txt")));
             FPlatformMisc::RequestExit(false);
             return;
         }
