@@ -110,8 +110,8 @@ class Captures(unittest.TestCase):
             VisualQA.validate_facility(self.saved)
     def test_cli_registers_all_modes_before_parsing(self):
         result=subprocess.run([sys.executable,str(Path(VisualQA.__file__)),"--help"],capture_output=True,text=True,check=True)
-        for flag in ("--facility","--hand","--skin-preview","--face-study"):self.assertIn(flag,result.stdout)
-        for flag in ("--facility","--hand","--skin-preview","--face-study"):
+        for flag in ("--facility","--hand","--skin-preview","--face-study","--side-part"):self.assertIn(flag,result.stdout)
+        for flag in ("--facility","--hand","--skin-preview","--face-study","--side-part"):
             result=subprocess.run([sys.executable,str(Path(VisualQA.__file__)),str(self.saved/"absent.exe"),str(self.saved/"output"),flag],capture_output=True,text=True)
             self.assertIn("FileNotFoundError",result.stderr)
             self.assertNotIn("unrecognized arguments",result.stderr)

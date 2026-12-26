@@ -11,6 +11,13 @@ from PIL import Image, ImageDraw
 
 
 class Gates(unittest.TestCase):
+    def test_redirected_windows_console(self):
+        with io.TextIOWrapper(io.BytesIO(), encoding="cp1252") as output:
+            with patch("sys.stdout", output):
+                Release.status("UE 5.9 の事前確認")
+            self.assertIn(b"UE 5.9", output.buffer.getvalue())
+        self.assertIn("の事前確認", Release.STATUS.read_text(encoding="utf-8"))
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

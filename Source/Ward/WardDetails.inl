@@ -1,22 +1,59 @@
 // FWardSurface 定義の直後に読み込む。手足は既存の描画セクションに収める。
 #include "WardDetailsData.h"
+#include "WardClothing.h"
 
 void WardDetailProfile(int Section, double Y, double &Width, double &Depth)
 {
     WardDetail::Profile(Section, Y, Width, Depth);
 }
 
-void WardFinishDetails(FWardSurface &Surface, int Section, int Back, int Cols, double Scale, V Pivot)
+void WardFinishDetails(FWardSurface &Surface, int Section, int Back, int Cols, double Scale, V Pivot, int Job)
 {
-    if (!Section || Cols < 2 || Scale <= 0.) return;
-    Surface.Tint.Init(FLinearColor::White, Surface.Vertices.Num());
+    if (Cols < 2 || Scale <= 0.) return;
     const int Ring = Cols + 1;
+    auto Shade = [&](int Index, const WardClothing::Finish &Detail)
+    {
+        auto &Tint = Surface.Tint[Index];
+        const float Gain = float(1. - Detail.Shade);
+        Tint.R *= Gain;
+        Tint.G *= Gain;
+        Tint.B *= Gain;
+        if (Detail.Tilt != 0.)
+        {
+            auto &Normal = Surface.Normals[Index];
+            Normal.Z += Detail.Tilt;
+            Normal = Normal.GetSafeNormal();
+        }
+    };
+    if (!Section)
+    {
+        // 胴体は首の有無でキャップ数が異なる。完全な断面だけを走査し首の色を保持。
+        for (int Row = 0; Row + Ring <= Surface.Vertices.Num(); Row += Ring)
+        {
+            const double Y = Surface.UV[Row].Y * 1254. - .5;
+            if (Y <= 280.) continue;
+            for (int Col = 1; Col < Cols; ++Col)
+                Shade(Row + Col, WardClothing::Torso(Job, Back != 0, Surface.UV[Row + Col].X * 1254.,
+                                                     Y, 2. * Col / Cols - 1.));
+        }
+        return;
+    }
+    Surface.Tint.Init(FLinearColor::White, Surface.Vertices.Num());
     // 先端・基部のキャップ中心2頂点を除いた、元の断面だけを扱う。
     const int Last = Surface.Vertices.Num() - 2 - Ring;
     if (Section >= 3)
     {
         for (int Row = 0; Row <= Last; Row += Ring)
         {
+            const double ScanY = Surface.UV[Row].Y * 1254. - .5;
+            if (ScanY > 1170.)
+            {
+                for (int Col = 0; Col <= Cols; ++Col)
+                    Shade(Row + Col, WardClothing::Shoe(Job, Back != 0, ScanY, 2. * Col / Cols - 1.));
+                if (Row == Last)
+                    Shade(Surface.Vertices.Num() - 1, WardClothing::Shoe(Job, Back != 0, ScanY, 1.));
+                continue;
+            }
             const double Y = 1231. - (Surface.Vertices[Row].Z + Pivot.Z) / Scale;
             const double Band = WardDetail::SockBand(Y);
             if (Band <= 0.) continue;

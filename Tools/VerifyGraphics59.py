@@ -10,22 +10,24 @@ import subprocess
 import sys
 import time
 
+import AssetAudit
 import GraphicsReview
 import Release
 import VisualQA
 from ReleaseEvidence import rows, integer, number
 
 ROOT = Release.ROOT
-SCANS = [f"Scan{i}" for i in (0, 1, 2, 3, 4, 5, 6, 8, 9)]
+SCANS = list(AssetAudit.DIMENSIONS)
 # 自動生成が確実なパスだけを列挙。個別の WardCast*_Head や手作り素材は対象外。
 REAL = (SCANS + ["M_" + name for name in SCANS] +
-        ["WardDNA", "M_Cornea", "MisakiBob", "WardWear", "T_SkinMicroNormal",
+        ["WardDNA", "M_Cornea_V2", "MisakiBob_V2", "Hair6_V2", "WardWear", "T_SkinMicroNormal",
          "T_Iris001_01_D", "T_EyeSclera_D"] +
         [f"M_Ward{name}V1" for name in ("Glass", "Droplet", "Curtain", "Wear")] +
-        [f"M_Neck{i}" for i in range(3)] + [f"Hair{i}" for i in range(5)] +
-        [f"M_Fibre{i}" for i in range(6)] + [f"M_WardFaceSeamV1_{i}" for i in range(6)])
+        [f"M_Neck{i}" for i in range(3)] + [f"Hair{i}_V2" for i in range(5)] +
+        [f"M_Fibre{i}_V2" for i in range(6)] + [f"M_WardFaceSeamV2_{i}" for i in range(6)])
 GENERATORS = {"Surfaces.py", "Head.py", "Portrait.py", "Atmosphere.py", "WearTexture.py",
-              "BakeFaces.py", "Expressions.py", "WardHair.inl", "WardHairProfile.h", "WardMode.cpp", "WardMode.h",
+              "BakeFaces.py", "Expressions.py", "WardHair.inl", "WardHairProfile.h", "WardGroomBinding.h",
+              "WardMode.cpp", "WardMode.h",
               "MorphBake.inl", "Build.cmd", "Ward.uproject"}
 RESOLUTIONS = ((1280, 720), (1920, 1080))
 QUALITIES = ("low", "medium", "high")
@@ -172,6 +174,7 @@ def verify_once(root, baseline=None):
         for name in SCANS:
             if not (root / "Art" / (name + ".png")).is_file():
                 raise RuntimeError(f"Missing source image Art/{name}.png")
+        report["assets"]=AssetAudit.scans(root)
         if baseline:
             VisualQA.validate(baseline)
         before, deps, outputs = fingerprints(root, baseline, engine)
@@ -200,9 +203,10 @@ def verify_once(root, baseline=None):
             if fingerprints(root, baseline, engine) != (before, deps, generated):
                 raise RuntimeError("Inputs changed during packaging. Rebuild required.")
             write_json(stamp, {"dependencies": deps, "outputs": generated})
+        report["renderer"]=AssetAudit.render_info(stage / "Test/Saved/GraphicsCVars.csv")
         counts = {}
         for name, expected in {"VisualQA": 180, "EnvironmentQA": 28, "PoseQA": 90,
-                               "FacilityQA": 16, "HandQA": 36}.items():
+                               "FacilityQA": 16, "HandQA": 36, "Test": 20}.items():
             manifest = json.loads((stage / name / "manifest.json").read_text(encoding="utf-8"))
             if (manifest["count"] != expected or len(manifest["screenshots"]) != expected
                     or manifest["captureValidated"] is not True):

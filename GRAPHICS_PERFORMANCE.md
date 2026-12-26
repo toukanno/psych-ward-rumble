@@ -25,3 +25,9 @@
 - 画質別の切替距離は8、10.5、13.5m。戻りはそれぞれ1.6m手前。表情更新は遠距離で約15Hz、低品質かつ14.5m以上で約10Hz。プレイヤーと撮影用ポーズは常に近距離扱い。
 - `GraphicsBenchmark.csv` は720pと1080p × 3画質 × Groom有無。各条件の240フレームを検査する。NVIDIAデバイス全体の使用量は `GraphicsBenchmark-DeviceMemory.csv` に分け、非対応環境は欠測として扱う。
 - Windowsでプロセス別に調べる場合は `py -3.10 Tools\MeasureResources.py "実行先\Windows\Ward.exe" "Saved\Resources-01"` を別途実行する。監視処理自体の負荷があるため通常のFPS測定とは区別する。
+
+## 素材と端末の記録
+
+`python -B Tools/AssetAudit.py` がPNG9枚の形式、サイズ、破損を確認する。元画像をすべてRGBA8に展開した場合は合計56,627,024バイト。UEでのミップ・圧縮・常駐メモリは含めていない。既存の原画はUVの整合性を保つためサイズを維持する。
+
+実行後の `Test/Saved/GraphicsCVars.csv` に Nanite、ストリーミング、モーションブラー、露出の設定値を記録する。未登録値は `unavailable` として残す。設定が有効でも、そのメッシュが実際にNaniteを使用した証明にはならない。`-WardAdaptExposure` はプリセットと懐中電灯に連動した緩やかな露出補正、`-WardMotionBlur` は映画風・高品質時限定の弱いブラー。両方とも比較時のみ明示的に指定し、演出軽減時は無効にする。

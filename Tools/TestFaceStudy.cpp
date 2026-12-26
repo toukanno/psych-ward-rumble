@@ -15,6 +15,9 @@ int main()
             assert(Brow(id,x/10.,9,147.)==0.);
         }
     }
+    assert(Enamel(5998,1.)==0. && Enamel(7799,1.)==0.);
+    assert(Enamel(6000,.9)==0. && Enamel(6000,1.)==1.);
+    assert(Enamel(6000,1.2)==0. && Enamel(6000,.95)>.5);
     assert(Mouth(5998,0.,7.,153.)==0.);
     assert(Mouth(7799,0.,7.,153.)==0.);
     assert(Mouth(6200,0.,7.,147.)==0.);

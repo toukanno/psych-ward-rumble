@@ -9,8 +9,9 @@ def scalar(v,prop,y):
 def save():
     lib.recompile_material(mat)
     u.EditorAssetLibrary.save_loaded_asset(mat)
+# 既存の5.8素材はそのまま残し、欠けている新版だけを追加する。
 for i in range(6):
-    name='M_Fibre'+str(i)
+    name=f'M_Fibre{i}_V2'
     if not u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+name):
         mat=tools.create_asset(name,'/Game/Real',u.Material,u.MaterialFactoryNew())
         mat.set_editor_property('shading_model',u.MaterialShadingModel.MSM_HAIR)
@@ -21,8 +22,14 @@ for i in range(6):
         lib.connect_material_property(c,'',u.MaterialProperty.MP_BASE_COLOR)
         scalar([.47,.49,.52,.54,.44,.46][i],u.MaterialProperty.MP_ROUGHNESS,240)
         save()
-    if not u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+('MisakiBob' if i==5 else 'Hair'+str(i))):
-        assert u.WardMode.build_ward_groom(i,u.load_asset('/Game/Real/'+name))
+    groom='MisakiBob_V2' if i==5 else f'Hair{i}_V2'
+    if not u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+groom):
+        if not u.WardMode.build_ward_groom(i,u.load_asset('/Game/Real/'+name)):
+            raise RuntimeError(f"Cannot build {groom}")
+# 七三分けは悠と同じ髪色を使い、既存の6種類は上書きしない。
+if not u.EditorAssetLibrary.does_asset_exist('/Game/Real/Hair6_V2'):
+    if not u.WardMode.build_ward_groom(6,u.load_asset('/Game/Real/M_Fibre0_V2')):
+        raise RuntimeError("Cannot build side part for the first portrait")
 def sample(texture,x,y):
     t=node(u.MaterialExpressionTextureSample,x,y)
     if texture.startswith('/MetaHumanCharacter/'):
@@ -51,7 +58,7 @@ def surface(name):
 def exists(name):return u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+name)
 for i in range(6):
     # Versioned assets force regeneration without deleting older materials.
-    name='M_WardFaceSeamV1_'+str(i)
+    name='M_WardFaceSeamV2_'+str(i)
     if exists(name):continue
     mat=surface(name)
     face=sample('/Game/Real/Scan'+str({1:8,5:9}.get(i,i if i<3 else i+2)),1050,-250)
@@ -68,10 +75,22 @@ for i in range(6):
     connect(face,'RGB',mix,'A')
     connect(tint,'',mix,'B')
     connect(vertex,'A',mix,'Alpha')
-    lib.connect_material_property(mix,'',u.MaterialProperty.MP_BASE_COLOR)
+    # UV3 は歯のボーンに強く結び付いた頂点だけ1。肌と襟は常に0。
+    mask=node(u.MaterialExpressionComponentMask,830,-580)
+    for channel in "rgba":
+        mask.set_editor_property(channel,channel=="r")
+    connect(coord(3,1.,1070,-580),'',mask,'')
+    ivory=node(u.MaterialExpressionConstant3Vector,740,-800)
+    ivory.set_editor_property("constant",u.LinearColor(.62,.56,.47,1.))
+    enamel=node(u.MaterialExpressionLinearInterpolate,230,-280)
+    connect(mix,'',enamel,'A')
+    connect(ivory,'',enamel,'B')
+    connect(mask,'',enamel,'Alpha')
+    if not lib.connect_material_property(enamel,'',u.MaterialProperty.MP_BASE_COLOR):
+        raise RuntimeError("Cannot connect facial base color")
     emit=node(u.MaterialExpressionMultiply,235,300)
     emit.set_editor_property('const_b',.17)
-    connect(mix,'',emit,'A')
+    connect(enamel,'',emit,'A')
     lib.connect_material_property(emit,'',u.MaterialProperty.MP_EMISSIVE_COLOR)
     n=sample('/MetaHumanCharacter/Lookdev_UHM/Skin/Textures/T_SkinMicroNormal',830,730)
     n.set_editor_property('sampler_type',u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
@@ -98,8 +117,8 @@ for i in range(6):
         connect(vertex,'A',transition,'Alpha')
         lib.connect_material_property(transition,'',prop)
     save()
-if not exists('M_Cornea'):
-    mat=surface('M_Cornea')
+if not exists('M_Cornea_V2'):
+    mat=surface('M_Cornea_V2')
     iris=sample('/MetaHumanCharacter/Lookdev_UHM/Eye/Textures/T_Iris001_01_D',1050,0)
     sclera=sample('/MetaHumanCharacter/Lookdev_UHM/Eye/Textures/T_EyeSclera_D',1050,330)
     connect(coord(1,1,1320,330),'',sclera,'UVs')

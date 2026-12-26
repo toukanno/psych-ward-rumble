@@ -47,6 +47,9 @@ void AWardHUD::Preferences(bool Write){
     {
         auto &Post = Cam->GetCameraComponent()->PostProcessSettings;
         Post.BloomIntensity=Reduced ? .08f : .26f;
+        Post.bOverride_MotionBlurAmount=true;
+        Post.MotionBlurAmount=WardLens::Blur(FParse::Param(FCommandLine::Get(),TEXT("WardMotionBlur")),
+                                              Cinematic,Reduced,Options[18]);
         Post.VignetteIntensity=Reduced ? .10f : .27f;
         Post.bOverride_ColorSaturation=true;
         Post.ColorSaturation=FVector4(Cinematic ? .94 : 1., Cinematic ? .96 : 1., 1., 1.);

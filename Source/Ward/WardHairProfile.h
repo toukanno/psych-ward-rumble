@@ -2,6 +2,15 @@
 #include <cmath>
 namespace WardHairProfile
 {
+// 悠用の七三分け。つむじから毛先に向けて流し、根元の座標は変えない。
+inline double Parting(double side)
+{
+    return std::tanh((side+1.55)*1.7);
+}
+inline double Fringe(double top)
+{
+    return top<=161. ? 0. : top>=166. ? 1. : (top-161.)/5.;
+}
 // 生え際の最初の約1cmだけ短く、細くする。乱数の消費順は変えない。
 inline double Edge(double z, double line)
 {

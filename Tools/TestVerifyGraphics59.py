@@ -43,6 +43,8 @@ class Runner(unittest.TestCase):
         self.release = mock(verify.Release, "release", side_effect=self.build)
         self.simulate = mock(verify.Release, "release_suite", return_value=({}, {"0": {"matches": 90}}))
         self.run_tool = mock(verify.Release, "run", side_effect=self.measure)
+        mock(verify.AssetAudit, "scans", return_value={"level0RGBA8Bytes": 1024})
+        mock(verify.AssetAudit, "render_info", return_value={"r.Nanite": None})
         self.review = mock(verify.GraphicsReview, "generate", return_value=self.stage / "GraphicsReview.html")
         self.validate = mock(verify.VisualQA, "validate")
         self.compare = mock(verify.VisualQA, "compare", return_value={"count": 180, "visualReviewRequired": True})
@@ -58,7 +60,7 @@ class Runner(unittest.TestCase):
             (self.root / "Content/WardData" / name).write_bytes(b"generated")
         on_stage(self.stage)
         for suite, count in (("VisualQA", 180), ("EnvironmentQA", 28), ("PoseQA", 90),
-                             ("FacilityQA", 16), ("HandQA", 36)):
+                             ("FacilityQA", 16), ("HandQA", 36), ("Test", 20)):
             folder = self.stage / suite
             folder.mkdir(parents=True, exist_ok=True)
             (folder / "manifest.json").write_text(json.dumps({
@@ -87,7 +89,7 @@ class Runner(unittest.TestCase):
     def test_local_release_and_evidence(self):
         result = self.verify()
         self.assertEqual(result["state"], "passed_pending_visual_review", result)
-        self.assertEqual(sum(result["screenshots"].values()), 350)
+        self.assertEqual(sum(result["screenshots"].values()), 370)
         self.assertEqual(result["seriesMatches"] + result["matrixMatches"], 180)
         self.assertEqual(result["benchmark"]["runs"], 12)
         self.assertFalse(result["benchmark"]["deviceWideSamplesAvailable"])

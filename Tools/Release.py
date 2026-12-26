@@ -31,7 +31,11 @@ HEADS = [ROOT / 'Content' / 'Real' / f'WardCast{i}_Head.uasset' for i in range(6
 
 
 def status(msg):
-    print(msg, flush=True)
+    # 英語版Windowsのリダイレクト先に日本語を出せない場合も、進捗ファイルには原文を残す。
+    try:
+        print(msg, flush=True)
+    except UnicodeEncodeError:
+        print(ascii(str(msg)), flush=True)
     temp = STATUS.with_suffix('.tmp')
     temp.write_text(f'{datetime.datetime.now():%Y-%m-%d %H:%M:%S}  {msg}\n', encoding='utf-8')
     temp.replace(STATUS)
@@ -129,16 +133,28 @@ def test(build, require_cloud, rhi=None):
                                     not 0 < float(stats['MorphCm']) < 10))):
             raise RuntimeError(f'Invalid rig {i}: {data}')
         reports.append(stats)
+    manifest = gameplay_manifest(saved)
+    check_neck_motion(saved,require_cloud)
+    (user/"manifest.json").write_text(json.dumps(manifest,indent=2), encoding="utf-8")
+    return reports
+
+
+def gameplay_manifest(saved):
+    # 通常プレイのスクリーンショットも比較時に撮影条件と内容を再照合する。
+    _, _, rhi = (saved/"Runtime.txt").read_text(encoding="utf-8-sig").strip().partition(" ")
+    rows = []
     for t in (*[f'Ward{n}' for n in (1,3,4,6,7,8,9,12,13,14,15,16,19,22,24,25,42)], 'Curtain','Settings','Keys'):
         shot = saved / 'Screenshots' / 'Windows' / f'{t}.png'
         if not shot.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
             raise RuntimeError(f'Bad screenshot {t}')
         with Image.open(shot) as decoded:
+            size = decoded.size
             decoded.verify()
         if t in ('Ward1','Ward3','Ward6','Ward19','Ward42'):
             check_view(shot)
-    check_neck_motion(saved,require_cloud)
-    return reports
+        rows.append(dict(file=shot.relative_to(saved).as_posix(), sha256=hash_file(shot), mode=t,
+                         width=size[0], height=size[1], rhi=rhi.lower()))
+    return dict(count=len(rows), screenshots=rows, captureValidated=True, visualReviewRequired=True)
 
 
 def check_neck_motion(saved,require_cloud):

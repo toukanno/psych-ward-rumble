@@ -10,6 +10,7 @@ struct FWardRig
     {
         int Parent = -1, Joint = -1;
         FTransform Local, World, Inverse;
+        bool Teeth = false;
     };
     struct FLink
     {
@@ -22,6 +23,7 @@ struct FWardRig
     TArray<TArray<FLink>> Weights;
     TMap<FString, int> Controls;
     FString Input;
+    bool SpeechPreview = false;
     int Mapped = 0;
     int Style = 0;
     // Warp the rest pose and bind points together, then recover parent-local offsets.
@@ -71,6 +73,7 @@ struct FWardRig
     explicit FWardRig(int32 Portrait)
     {
         FParse::Value(FCommandLine::Get(), TEXT("WardFace="), Input);
+        SpeechPreview = FParse::Param(FCommandLine::Get(), TEXT("WardSpeechPreview"));
         auto Path = FString::Printf(TEXT("/Game/Real/WardCast%d_Head.WardCast%d_Head"), Portrait, Portrait);
         auto DNA = LoadObject<UDNA>(nullptr, *Path, nullptr, LOAD_NoWarn);
         const bool CustomDNA = DNA != nullptr;
@@ -112,6 +115,9 @@ struct FWardRig
             B.Local = FTransform(FQuat(T[3], T[4], T[5], T[6]).GetNormalized(), FVector(T[0], T[1], T[2]));
             B.World = B.Parent < 0 ? B.Local : B.Local * Bones[B.Parent].World;
             B.Inverse = B.World.Inverse();
+            const FString BoneLabel(UTF8_TO_TCHAR(Name));
+            B.Teeth = BoneLabel.EndsWith(TEXT("TeethUpper")) || BoneLabel.EndsWith(TEXT("TeethLower")) ||
+                      BoneLabel.EndsWith(TEXT("UpperTeeth")) || BoneLabel.EndsWith(TEXT("LowerTeeth"));
             if (auto J = Names.Find(FName(UTF8_TO_TCHAR(Name))))
             {
                 B.Joint = *J;
@@ -158,6 +164,14 @@ struct FWardRig
         Instance->SetLOD(0);
         if(Individual)LoadCorrections();
     }
+    double EnamelWeight(int Index) const
+    {
+        if (!Instance || !Weights.IsValidIndex(Index)) return 0.;
+        double Weight=0.;
+        for(const auto &Link : Weights[Index])
+            if(Bones[Link.Bone].Teeth) Weight+=Link.Weight;
+        return WardFaceStudy::Enamel(Index,Weight);
+    }
     bool Solve(FContender &F, TArray<FVector> &Pose, float Blink, float Brow, float Smile, float Jaw, float Hurt,
                bool Player, bool ApplyMorph=true)
     {
@@ -182,15 +196,26 @@ struct FWardRig
         if (Player && !Input.IsEmpty())
         {
             TArray<uint8> Buf;
-            if (WardRigValidation::FreshCapture((FDateTime::UtcNow()-IFileManager::Get().GetTimeStamp(*Input)).GetTotalSeconds()) && FFileHelper::LoadFileToArray(Buf, *Input) && Buf.Num() == sizeof(Values))
+            const int32 Bytes = SpeechPreview ? sizeof(float) : sizeof(Values);
+            if (WardRigValidation::FreshCapture((FDateTime::UtcNow()-IFileManager::Get().GetTimeStamp(*Input)).GetTotalSeconds()) &&
+                IFileManager::Get().FileSize(*Input) == Bytes && FFileHelper::LoadFileToArray(Buf, *Input) && Buf.Num() == Bytes)
             {
-                Captured = true;
-                for (int i = 0; i < 21; i++)
+                if (SpeechPreview)
                 {
-                    float A;
-                    FMemory::Memcpy(&A, Buf.GetData() + 4 * i, 4);
-                    if (FMath::IsFinite(A))
-                        Values[i] = FMath::Clamp(A, 0.f, 1.f);
+                    float Open;
+                    FMemory::Memcpy(&Open, Buf.GetData(), sizeof(Open));
+                    Captured = WardRigValidation::ApplySpeech(Values, Open);
+                }
+                else
+                {
+                    Captured = true;
+                    for (int i = 0; i < 21; i++)
+                    {
+                        float A;
+                        FMemory::Memcpy(&A, Buf.GetData() + 4 * i, 4);
+                        if (FMath::IsFinite(A))
+                            Values[i] = FMath::Clamp(A, 0.f, 1.f);
+                    }
                 }
             }
         }

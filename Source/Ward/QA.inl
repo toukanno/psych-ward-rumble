@@ -3,6 +3,16 @@ void AWardHUD::RecordQA(){
     const FString Runtime=FString::Printf(TEXT("%d.%d.%d %s"),ENGINE_MAJOR_VERSION,ENGINE_MINOR_VERSION,
         ENGINE_PATCH_VERSION,GDynamicRHI?GDynamicRHI->GetName():TEXT("None"));
     FFileHelper::SaveStringToFile(Runtime,*(FPaths::ProjectSavedDir()/TEXT("Runtime.txt")));
+    // 実際のRHIと設定を保存。未登録の項目と無効な設定(0)を区別する。
+    FString GraphicsCVars = TEXT("Setting,Value\n");
+    for (const TCHAR *Setting : {TEXT("r.Nanite"),TEXT("r.Nanite.ProjectEnabled"),TEXT("r.TextureStreaming"),
+             TEXT("r.Streaming.PoolSize"),TEXT("r.MotionBlurQuality"),TEXT("r.EyeAdaptationQuality")})
+    {
+        auto *ConsoleSetting=IConsoleManager::Get().FindConsoleVariable(Setting);
+        GraphicsCVars+=FString(Setting)+TEXT(",")+
+            (ConsoleSetting ? FString::FromInt(ConsoleSetting->GetInt()) : FString(TEXT("unavailable")))+TEXT("\n");
+    }
+    FFileHelper::SaveStringToFile(GraphicsCVars,*(FPaths::ProjectSavedDir()/TEXT("GraphicsCVars.csv")));
     FString Result;
     auto Check=[&](const TCHAR* Key,bool Pass){Result+=FString::Printf(TEXT("%s=%d\n"),Key,int(Pass));};
     auto Fresh=[&](int SlotRole){
