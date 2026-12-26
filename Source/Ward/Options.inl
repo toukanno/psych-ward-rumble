@@ -1,10 +1,11 @@
-// Store a compact, versioned list in Saved. Never persist test fixtures.
+// Store a compact, append-only list in Saved. Never persist test fixtures.
+#include "SettingsRules.h"
 namespace {
 const TCHAR* WardNames[]={TEXT("悠"),TEXT("看護師"),TEXT("医師"),TEXT("誠"),TEXT("蓮"),TEXT("美咲")};
 const TCHAR* OptionNames[]={TEXT("画面の揺れ"),TEXT("肩越しの画角"),TEXT("俯瞰の距離"),TEXT("肩の位置"),TEXT("自動旋回"),TEXT("効果音"),TEXT("文字サイズ"),TEXT("陣営の色"),TEXT("密会イベント"),TEXT("連射方式"),TEXT("練習モード"),TEXT("スティックの遊び"),TEXT("開始時の視点"),TEXT("上下反転"),TEXT("カメラ設定を初期化"),TEXT("CPU難易度")};
 constexpr int NumOptions=UE_ARRAY_COUNT(OptionNames);
-constexpr int OptionMax[]={4,6,4,1,4,5,3,1,1,1,1,5,1,1,0,2};
-constexpr int WardDefaults[]={4,3,2,1,3,5,1,0,1,0,0,2,0,0,0,1};
+constexpr auto &OptionMax=WardSettings::Limits;
+constexpr auto &WardDefaults=WardSettings::Defaults;
 static_assert(NumOptions == UE_ARRAY_COUNT(OptionMax) && NumOptions == UE_ARRAY_COUNT(WardDefaults));
 static float WardVolume=1;
 }
@@ -12,11 +13,9 @@ void AWardHUD::Preferences(bool Write){
     static_assert(UE_ARRAY_COUNT(Options) == NumOptions);
     FString Path=FPaths::ProjectSavedDir()/TEXT("NightShift-v1.ini");
     if(!Write){
-        FString Data;TArray<FString> Items;
+        FString Data;
         if(!Test)FFileHelper::LoadFileToString(Data,*Path);
-        Data.ParseIntoArray(Items,TEXT(","),false);
-        for(int j=0;j<NumOptions;j++)
-            Options[j]=(Items.IsValidIndex(j)&&Items[j].IsNumeric())?FMath::Clamp(FCString::Atoi(*Items[j]),0,OptionMax[j]):WardDefaults[j];
+        WardSettings::ReadOptions(TCHAR_TO_UTF8(*Data), Options);
     } else if(!Test){
         FString Data;
         for(int j=0;j<NumOptions;j++)Data+=FString::FromInt(Options[j])+TEXT(",");

@@ -1,5 +1,6 @@
 """Offline release gates. No Unreal processes, sign-in or cloud traffic."""
 import tempfile
+import json
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -135,8 +136,20 @@ class Gates(unittest.TestCase):
         target=self.root/'dist';target.mkdir()
         old=target/'game.zip';old.write_bytes(b'previous')
         with patch.object(Release,'DIST',target),patch.object(Release.zipfile.ZipFile,'write',side_effect=OSError('full')):
-            with self.assertRaises(OSError):Release.verify_and_archive(self.root,'game',True)
+            with self.assertRaises(OSError):Release.verify_and_archive(self.root,'game',True,(5,9,0))
         self.assertEqual(old.read_bytes(),b'previous')
+
+    @patch.object(Release,'test',return_value=[])
+    def test_ue59_archive_keeps_ue58_and_records_engine(self,runner):
+        target=self.root/'dist';target.mkdir()
+        old=target/'Ward03-Local.zip';old.write_bytes(b'previous 5.8')
+        self.assertEqual(Release.archive_name((5,8,3),False),'Ward03-Local')
+        name=Release.archive_name((5,9,1),False)
+        with patch.object(Release,'DIST',target):
+            Release.verify_and_archive(self.root,name,False,(5,9,1))
+        self.assertEqual(old.read_bytes(),b'previous 5.8')
+        self.assertTrue((target/(name+'.zip')).is_file())
+        self.assertEqual(json.loads((target/(name+'.json')).read_text())['engineVersion'],'5.9.1')
 
 if __name__ == '__main__':
     unittest.main()
