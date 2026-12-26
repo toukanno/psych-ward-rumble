@@ -8,7 +8,8 @@ void AWardHUD::SeriesStep(){
     }
     int Seed=Run/3,Variant=Run%3;
     Test=true;Series=true;IdleTrial=Variant==2;NoCall=Variant==1;
-    MatchRandom.Initialize(51833+Seed);
+    MatchCode=51833+Seed;
+    MatchRandom.Initialize(MatchCode);
     Time=Seed*.541f; Lead=Seed%4;
     BeginRound(Seed%3);
     int First=-1,Peak=0,Calls=0;
