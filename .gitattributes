@@ -1,0 +1,28 @@
+# Unreal Engine assets are binary; never apply text conversion or diffing.
+*.uasset binary
+*.umap binary
+*.ubulk binary
+*.uexp binary
+*.uptnl binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.wav binary
+*.mp3 binary
+*.ogg binary
+*.bin binary
+
+# Windows batch scripts must keep CRLF so cmd.exe parses labels reliably.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Source and docs use LF everywhere.
+*.cpp text eol=lf
+*.h text eol=lf
+*.inl text eol=lf
+*.cs text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.ini text eol=lf
+*.uproject text eol=lf
+*.uplugin text eol=lf
