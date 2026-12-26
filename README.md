@@ -100,7 +100,7 @@ The data used in this project was obtained from mocap.cs.cmu.edu. The database w
 
 ## グラフィックQA（改善ブランチ）
 
-Windows と UE 5.8 がある環境では `py -3.10 -B Tools/GraphicsBuildLoop.py --watch` でローカルビルド・撮影・比較を開始します。変更時に再実行し、前回成功したビルドの343枚と比較します。追加で口内・眉・衣服・髪・靴下のQA試作を有効・無効の各108枚で確認する処理があります。ソース修正や画質の承認は自動化していません。以下の `$exe` は該当の `Saved/Release/Ward03-Local-*/Windows/Ward.exe` を指します。
+Windows と UE 5.8 がある環境では `py -3.10 -B Tools/GraphicsBuildLoop.py --watch` でローカルビルド・撮影・比較を開始します。変更時に再実行し、前回成功したビルドの343枚と比較します。引き戸の試作54枚に加え、口内・眉・衣服・髪・靴下のQA試作を有効・無効の各108枚で確認する処理があります。ソース修正や画質の承認は自動化していません。以下の `$exe` は該当の `Saved/Release/Ward03-Local-*/Windows/Ward.exe` を指します。
 
 
 - `GRAPHICS_TASKS.md` に200項目の対応状態、`GRAPHICS_RESUME.md` に再開・実機検証手順を記録しています。
@@ -117,3 +117,6 @@ Windows と UE 5.8 がある環境では `py -3.10 -B Tools/GraphicsBuildLoop.py
 
 - 指の長さ・関節・爪は独立した手プレビューで、ゲーム内の手には未適用です。遠距離NPCの顔更新は低品質時に10Hzまで抑え、首リングの形状は維持します。
 - `Tools/SkinPreview.py` はUE Editorで任意実行するSSS試作素材生成です。通常素材を上書きせず、VisualQAの `--skin-preview` でのみ比較できます。
+
+- `Tools/CheckNeck.py --analytic` は首の位置を6人物×3制服×7動作で数値検査します。通常のビルドでは生成したHead.binとBind.binの検査も必須です。
+- `--ground-preview` の動的な接地補正、`--side-part` の七三分け、`--environment --light-preview` の補助光・自動露出は独立したQA比較用です。既存のFノックと通常の固定露出は維持します。台詞WAVを使った顎の動きの追加設定も [検証ガイド](GRAPHICS_RESUME.md) に記載しました。

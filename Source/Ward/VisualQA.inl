@@ -92,6 +92,8 @@ void AWardHUD::DrawVisualQA()
             return;
         }
         const TCHAR *Problem=nullptr;
+        if(!P.FittedGroom && !FParse::Param(FCommandLine::Get(),TEXT("WardNoHair")))
+            Problem=TEXT("Missing fitted groom asset. Rebuild character materials.");
         if(FParse::Param(FCommandLine::Get(),TEXT("WardFaceDetails")) && !P.FaceDetails.IsValid())
             Problem=TEXT("Face detail anchors could not be fitted");
         if(FParse::Param(FCommandLine::Get(),TEXT("WardSecondaryMotion")) &&
@@ -178,11 +180,36 @@ void AWardHUD::DrawEnvironmentQA()
     int Case=Frame/FramesPerCase, Within=Frame%FramesPerCase;
     if (Case>=Variants*Views)
     {
+        // Part()で共有している素材のみを集計する。全シーンの描画コール数とは別。
+        const FString Stats=FString::Printf(TEXT("Requests,Distinct\n%d,%d\n"),PaintRequests,Paints.Num());
+        FFileHelper::SaveStringToFile(Stats,*(FPaths::ProjectSavedDir()/TEXT("EnvironmentMaterials.csv")));
         FFileHelper::SaveStringToFile(TEXT("21\n"),*(FPaths::ProjectSavedDir()/TEXT("EnvironmentQAComplete.txt")));
         PlayerOwner->ConsoleCommand(TEXT("quit"));
         return;
     }
     int Variant=Case/Views, View=Case%Views;
+    // 任意の比較撮影。実際の間接照明ではなく床からの拡散光を補助光で近似する。
+    const bool Study=FParse::Param(FCommandLine::Get(),TEXT("WardLightPreview"));
+    if(Frame==0 && Study)
+    {
+        for(int Side : {-1,1})
+        {
+            auto Fill=NewObject<UPointLightComponent>(Room);
+            Fill->SetupAttachment(Room->GetRootComponent());
+            Fill->SetRelativeLocation(V(185,Side*355.,58));
+            Fill->SetAttenuationRadius(640.f);
+            Fill->SetCastShadows(false);
+            Fill->RegisterComponent();
+            WardLights.Add({Fill,FLinearColor(.77f,.83f,.74f),195.f});
+        }
+        auto &Post=Cam->GetCameraComponent()->PostProcessSettings;
+        Post.bOverride_AutoExposureMethod=true;
+        Post.AutoExposureMethod=AEM_Histogram;
+        Post.bOverride_AutoExposureMinBrightness=true;
+        Post.bOverride_AutoExposureMaxBrightness=true;
+        Post.AutoExposureMinBrightness=-.3f;
+        Post.AutoExposureMaxBrightness=.3f;
+    }
     Test=true; CaptureOff=true; Mode=1; ShoulderView=true;
     if (Within==0)
     {

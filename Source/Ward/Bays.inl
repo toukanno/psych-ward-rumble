@@ -95,12 +95,19 @@ void AWardHUD::BuildBays()
         Box(265, 303, 157, {16, 608, 314}, 0xe5e3da);
         for (int J : {-1, 1})
         {
-            Box(J * 187, 0, 156, {155, 18, 312}, 0xeee9da);
-            Box(J * 187, -10, 56, {155, 4, 112}, 0x9cad9f);
-            Box(J * 187, -15, 109, {156, 6, 7}, 0x966c44);
-            Box(J * 111, 0, 119, {9, 26, 238}, Color);
-            Box(J * 187, -11, 8, {154, 5, 16}, Steel);
-            Box(J * 253, 309, 98, {6, 580, 8}, 0xb18e63);
+            // 通行判定と同じ 220 cm の有効開口に揃える。
+            const double Center = J * WardInterior::PanelCenter;
+            Box(Center, 0, 156, {WardInterior::PanelWidth, 18, 312}, 0xeee9da);
+            Box(Center, -10, 56, {WardInterior::PanelWidth, 4, 112}, 0x9cad9f);
+            Box(Center, -15, 109, {WardInterior::PanelWidth, 6, 7}, 0x966c44);
+            Box(J * WardInterior::PostCenter, 0, 119, {9, 26, 238}, Color);
+            Box(Center, -11, 8, {WardInterior::PanelWidth, 5, 16}, Steel);
+            // 腰壁を間仕切りに密着させ、巾木と手すりの浮きをなくす。
+            Box(J * (WardInterior::LinerFace + 1), 304, 44, {2, 606, 88}, 0xb2bfb4);
+            Box(J * (WardInterior::LinerFace - 2), 302, 5, {4, 573, 10}, 0x858e85);
+            Box(J * WardInterior::RailCenter, 309, 98, {4, 580, 8}, 0xb18e63);
+            for (double Mount : {25., 309., 593.})
+                Box(J * WardInterior::LinerFace, Mount, 97, {5, 6, 4}, Steel);
         }
         Box(0, 0, 274, {238, 20, 78}, 0xe8e4d8);
         Box(0, -12, 251, {228, 6, 11}, Color);
@@ -133,16 +140,13 @@ void AWardHUD::BuildBays()
         Number->SetText(FText::AsNumber(301+i));
         Number->RegisterComponent();
         for (int J : {-1, 1})
-        {
-            Box(J * 108, -12, 230, {5, 6, 18}, Steel);
-            Box(J * 240, 302, 5, {6, 573, 10}, 0x858e85);
-        }
+            Box(J * WardInterior::PostCenter, -12, 230, {5, 6, 18}, Steel);
         // Bedside cabinet, slippers and folded linens.
         double X = D.X - 163, Y = D.Y + S * 496;
         // A matching bedside light, book stack and blanket make each bay easy to identify.
         const int Palette[]={0x4e9491,0xe59955,0x697dbc,0xd2ac53,0xaf6991,0x5b9074};
         int Accent=Palette[i];
-        Part(Room,{D.X,S*1150.,94},{107,55,4},Accent);
+        Part(Room,{D.X,S*1150.,94},{WardInterior::MattressWidth,55,4},Accent);
         // Bed linen seams and rounded pillow edges; visual-only details.
         for (int k : {-1, 1})
         {
@@ -150,25 +154,32 @@ void AWardHUD::BuildBays()
             Part(Room, {D.X + k * 38, S * 1255., 86}, {11, 43, 13}, Snow, 1);
         }
         Part(Room, {D.X, S * 1124., 96}, {98, 2, 1}, 0xd2dcda);
-        Box(242, 180, 200, {4, 45, 62}, 0xd6d7ce);
-        Box(239, 180, 212, {2, 35, 37}, Snow);
+        Box(255, 180, 200, {4, 45, 62}, 0xd6d7ce);
+        Box(252, 180, 212, {2, 35, 37}, Snow);
         for (int k=0;k<4;++k)
-            Box(237,180,204+k*5,{1,26,1},0x8e9b97);
-        for(int n=0;n<=i;n++)Part(Room,{X+16,Y,97.+n*3},{29,22,3},n%2?Snow:Accent);
-        Part(Room,{X-18,Y,112},{4,4,40},Steel,2);
-        Part(Room,{X-18,Y,132},{25,25,21},Accent,2,.32f);
-        for(int k:{-1,1}){
-            Part(Room,{D.X+k*54,S*1185.,86},{5,167,4},Steel);
-            for(int j:{-1,1})Part(Room,{D.X+k*54,S*1185.+j*72,92},{7,7,21},Steel,2);
+            Box(250.5,180,204+k*5,{1,26,1},0x8e9b97);
+        // 天板を各小物の基準面にする。本とカップは奥行き方向に離す。
+        const V BookBase(X + WardInterior::BookX, Y + S * WardInterior::BookY, WardInterior::CabinetTop);
+        for (int n = 0; n <= i; n++)
+            Part(Room, BookBase + V(0, 0, 1.5 + n * 3), {29, 22, 3}, n % 2 ? Snow : Accent);
+        const V LampBase(X + WardInterior::LampX, Y + S * WardInterior::BookY, WardInterior::CabinetTop);
+        Part(Room, LampBase + V(0, 0, 20), {4, 4, 40}, Steel, 2);
+        Part(Room, LampBase + V(0, 0, 38), {25, 25, 21}, Accent, 2, .32f);
+        // 柵を寝具の外側に逃がし、支柱はフレームまで下ろす。
+        for (int k : {-1, 1})
+        {
+            Part(Room, {D.X + k * 56, S * 1185., 86}, {5, 167, 4}, Steel);
+            for (int j : {-1, 1})
+                Part(Room, {D.X + k * 56, S * 1185. + j * 72, 82}, {6, 6, 42}, Steel, 2);
         }
         Part(Room, {X, Y, 44}, {88, 62, 88}, 0xb08765);
-        Part(Room, {X, Y, 91}, {93, 66, 6}, Snow);
+        Part(Room, {X, Y, WardInterior::CabinetTop - 3}, {93, 66, 6}, Snow);
         for (int j = 0; j < 3; j++)
         {
             Part(Room, {X, Y - S * 32, 17. + j * 27}, {84, 3, 24}, 0xd6b18a);
             Part(Room, {X, Y - S * 35, 19. + j * 27}, {22, 6, 4}, Steel);
         }
-        Part(Room, {X, Y, 104}, {14, 14, 21}, Color, 2);
+        Part(Room, {X, Y + S * WardInterior::CupY, WardInterior::CabinetTop + 10.5}, {14, 14, 21}, Color, 2);
         for (int j : {-1, 1})
             Part(Room, {D.X + 130 + j * 14, D.Y + S * 333, 5}, {19, 39, 10}, Color, 1);
         Part(Room, D + V(0, -S * 46, 1), {204, 55, 1}, Color);

@@ -9,20 +9,7 @@ def scalar(v,prop,y):
 def save():
     lib.recompile_material(mat)
     u.EditorAssetLibrary.save_loaded_asset(mat)
-for i in range(6):
-    name='M_Fibre'+str(i)
-    if not u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+name):
-        mat=tools.create_asset(name,'/Game/Real',u.Material,u.MaterialFactoryNew())
-        mat.set_editor_property('shading_model',u.MaterialShadingModel.MSM_HAIR)
-        lib.set_material_usage(mat,u.MaterialUsage.MATUSAGE_HAIR_STRANDS)
-        c=node(u.MaterialExpressionConstant3Vector,350,0)
-        v=[.022,.012,.083,.135,.017,.058][i]
-        c.set_editor_property('constant',u.LinearColor(v,v*.81,v*.72,1))
-        lib.connect_material_property(c,'',u.MaterialProperty.MP_BASE_COLOR)
-        scalar(.44,u.MaterialProperty.MP_ROUGHNESS,240)
-        save()
-    if not u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+('MisakiBob' if i==5 else 'Hair'+str(i))):
-        assert u.WardMode.build_ward_groom(i,u.load_asset('/Game/Real/'+name))
+exec(open(os.path.join(u.Paths.project_dir(),'Tools','Groom.py'),encoding='utf8').read())
 def sample(texture,x,y):
     t=node(u.MaterialExpressionTextureSample,x,y)
     if texture.startswith('/MetaHumanCharacter/'):

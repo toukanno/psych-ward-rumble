@@ -170,16 +170,13 @@ struct FWardRig
         if (Player && !Input.IsEmpty())
         {
             TArray<uint8> Buf;
-            if ((FDateTime::UtcNow()-IFileManager::Get().GetTimeStamp(*Input)).GetTotalSeconds()<.75 && FFileHelper::LoadFileToArray(Buf, *Input) && Buf.Num() == sizeof(Values))
+            const double Age=(FDateTime::UtcNow()-IFileManager::Get().GetTimeStamp(*Input)).GetTotalSeconds();
+            if (Age>=-.05 && Age<.75 && FFileHelper::LoadFileToArray(Buf,*Input) && Buf.Num()==int32(sizeof(Values)))
             {
-                Captured = true;
-                for (int i = 0; i < 21; i++)
-                {
-                    float A;
-                    FMemory::Memcpy(&A, Buf.GetData() + 4 * i, 4);
-                    if (FMath::IsFinite(A))
-                        Values[i] = FMath::Clamp(A, 0.f, 1.f);
-                }
+                // 片側だけ壊れた入力を採用せず、フレーム全体を既定の表情へ戻す。
+                float Raw[21];
+                FMemory::Memcpy(Raw,Buf.GetData(),sizeof(Raw));
+                Captured=WardExpression::CaptureFrame(Raw,Values);
             }
         }
         auto Set = [&](const FString &Key, float A) {

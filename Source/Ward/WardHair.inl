@@ -9,30 +9,22 @@
 bool AWardMode::BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial)
 {
 #if WITH_EDITOR
-    if (Style < 0 || Style > 5 || !HairMaterial)
+    if (Style < 0 || Style > 6 || !HairMaterial)
         return false;
-    FString Name = Style==5 ? TEXT("MisakiBob") : FString::Printf(TEXT("Hair%d"), Style);
+    // 既存のGroomは保持。追加の七三分けは人物0の比較用のみ。
+    const bool SidePart = Style==6;
+    FString Name = FString::Printf(TEXT("WardGroomV2_%d"), Style);
+    if(SidePart)Style=0;
     FString Path = TEXT("/Game/Real/") + Name;
     UPackage *Package = CreatePackage(*Path);
     auto Groom = NewObject<UGroomAsset>(Package, *Name, RF_Public | RF_Standalone);
     FHairDescription Desc;
     FRandomStream Rng(4815 + Style);
     FHeadSource Head;
-    auto Shape = [&](FVector Q) {
-        double H = FMath::Clamp((Q.Z - 158.) / 7., 0., 1.);
-        double Loft = Style == 3 ? .2 : Style == 4 ? 1.48 : .84;
-        double W = Style == 3 ? 1.11 : (Style == 1 || Style == 5) ? .96 : 1.02;
-        double S = FMath::Clamp(Q.X, -6.2, 6.2);
-        return FVector((Q.Y - 2.7) * (1 + H * .07), (S + .63 * (Q.X - S)) * W * (1 + H * Loft * .09) * .97,
-                       (Q.Z - 147) * (Style == 3   ? .98
-                                      : Style == 4 ? 1.065
-                                                   : 1.) +
-                           H * Loft + .63);
-    };
     int32 Count = 0;
     for (auto T : Head.Faces)
     {
-        if (T.X >= 5999)
+        if (T.X >= 5999 || T.Y >= 5999 || T.Z >= 5999)
             continue;
         auto A = Head.Positions[T.X], B = Head.Positions[T.Y], C = Head.Positions[T.Z];
         if (FMath::Max3(A.Z, B.Z, C.Z) < 155)
@@ -47,17 +39,15 @@ bool AWardMode::BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial)
                 Vv = 1 - Vv;
             }
             auto Q = A + (B - A) * U + (C - A) * Vv;
-            double Line = 155. + 11.8 * FMath::SmoothStep(-3., 7.4, Q.Y);
+            const double Line = WardScalp::Line(Q.Y,Style);
             if (Style == 3)
             {
                 if (Q.Z > 166.8 || Q.Y > 2.5)
                     continue;
             }
-            if (Style == 2)
-                Line += 1.1;
             if (Q.Z < Line + Rng.FRandRange(-.35f, .35f) || Q.Y > 10. || (Q.Z < 161.8 && Q.Y > 0))
                 continue;
-            auto Root = Shape(Q);
+            const auto Root = WardScalp::Root(A,B,C,U,Vv,Style);
             auto N = FVector(Root.X + 2.2, Root.Y * 1.38, (Root.Z - 13.) * .86).GetSafeNormal();
             auto Dir = FVector(-.8, Root.Y > .5 ? 1. : -1., -1.4);
             if (Style == 1)
@@ -65,9 +55,18 @@ bool AWardMode::BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial)
             if(Style==5) Dir=FVector(-.58, Root.Y > -1.3 ? 1. : -1., -2.7);
             if (Style == 4)
                 Dir.X = .1;
+            const double Crown=FMath::SmoothStep(160.,167.,Q.Z);
+            if(SidePart)
+                Dir=FVector(-1.4,Root.Y > -2. ? 1.8 : -1.2,-1.9 + 1.4*Crown);
             auto D = FVector::VectorPlaneProject(Dir, N).GetSafeNormal();
+            if(N.IsNearlyZero() || D.IsNearlyZero())continue;
             double L = Rng.FRandRange(.68f, 1.16f) * (Style == 3 ? 1.4 : Style == 4 ? 3.8 : 3.);
             double Loft = Rng.FRandRange(.18f, .65f) * (Style == 3 ? .43 : Style == 4 ? 1.28 : .83);
+            if(SidePart)
+            {
+                L*=.56+.69*Crown;
+                Loft*=.65+.45*Crown;
+            }
             double Wave = Rng.FRandRange(-.12, .12);
             auto Id = Desc.AddStrand();
             SetHairStrandAttribute(Desc, Id, HairAttribute::Strand::VertexCount, 8);
@@ -83,7 +82,7 @@ bool AWardMode::BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial)
                 }
                 auto Vid = Desc.AddVertex();
                 SetHairVertexAttribute(Desc, Vid, HairAttribute::Vertex::Position, FVector3f(P));
-                SetHairVertexAttribute(Desc, Vid, HairAttribute::Vertex::Width, float(.012 * (1 - .91 * t * t)));
+                SetHairVertexAttribute(Desc, Vid, HairAttribute::Vertex::Width, float(WardScalp::Fibre(Q.Z-Line,t)));
             }
             Count++;
         }

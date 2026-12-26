@@ -40,7 +40,7 @@ struct FContender
     TSharedPtr<struct FWardFaceDetails> FaceDetails;
     TSharedPtr<struct FWardSecondary> Secondary;
     int SockHalves=0;
-    bool SeamReady=false;
+    bool SeamReady=false, FittedGroom=false;
     TArray<UProceduralMeshComponent*> TorsoRimMeshes;
     double FaceScale = 1, BodyScale = .145;
     TArray<FVector2D> FaceUV, CollarUV, Pores;
@@ -95,6 +95,7 @@ class AWardHUD : public AHUD
     class ACameraActor *Cam = nullptr;
     UPROPERTY() TObjectPtr<UMaterialInterface> Base;
     UPROPERTY() TMap<uint64, UMaterialInstanceDynamic *> Paints;
+    int32 PaintRequests=0;
     FContender People[6];
     TSharedPtr<struct FWardRig> Rigs[6];
     TArray<FPropShot> Shots;
@@ -151,6 +152,7 @@ class AWardHUD : public AHUD
     void DrawVisualQA();
     void DrawEnvironmentQA();
     void DrawPoseQA();
+    void DrawDoorQA();
     void DrawFacilityQA();
     void DrawHandQA();
     void ApplyLighting();
@@ -167,6 +169,7 @@ class AWardHUD : public AHUD
     float LastAtmosphereUpdate = -1.f;
     struct FWardLight { UPointLightComponent *Component; FLinearColor Color; float Intensity; };
     TArray<FWardLight> WardLights;
+    int32 DriftLight=-1;
     TArray<USpotLightComponent*> DayRays;
     int LastDrawnMode = -1;
     float TransitionFade = 0.f;

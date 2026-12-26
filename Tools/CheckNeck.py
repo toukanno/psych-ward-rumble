@@ -7,6 +7,8 @@ import math
 from pathlib import Path
 import re
 from MeshAudit import read_head, audit
+from BindAudit import audit_bind
+from FaceLandmarks import measure
 
 ROOT=Path(__file__).resolve().parents[1]
 MOTIONS={'turn':(60,0,0),'lookUp':(0,28,0),'nod':(0,-34,0),'run':(8,6,5),
@@ -22,6 +24,8 @@ def verify_topology(src):
     report=audit(xyz,faces,rim)
     if len(rim)!=50 or not report["seamMatches"] or border!={tuple(sorted((rim[k-1],rim[k])))for k in range(len(rim))}:
         raise RuntimeError("Head.bin neck-ring topology changed")
+    report['faceLandmarks']=measure(xyz,faces)
+    report['bind']=audit_bind(ROOT/'Content/WardData/Bind.bin',xyz,rim)
     path=ROOT/'Saved/Release/MeshAudit.json'
     path.parent.mkdir(parents=True,exist_ok=True)
     path.write_text(json.dumps(report,indent=2),encoding='utf8')

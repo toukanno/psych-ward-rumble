@@ -1,0 +1,62 @@
+"""実際のステージ生成式を最小限の記録用 Part に通す。UE の描画判定は行わない。"""
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+TOOLS = Path(__file__).resolve().parent
+SOURCE = TOOLS.parent / "Source" / "Ward"
+MODE = (SOURCE / "WardMode.cpp").read_text(encoding="utf8")
+BAYS = (SOURCE / "Bays.inl").read_text(encoding="utf8")
+
+
+def section(code, begin, end):
+    start = code.index(begin)
+    return code[start:code.index(end, start)]
+
+
+class Interior(unittest.TestCase):
+    def test_collision_and_cutaway(self):
+        self.assertIn('#include "WardInterior.h"', MODE)
+        self.assertNotIn('WardInterior::', BAYS.split('void AWardHUD::BuildBays()')[0])
+        self.assertIn('X > 110 - Margin', BAYS)
+        self.assertIn('X > 255 - Margin', BAYS)
+        self.assertIn('Ceiling->SetActorHiddenInGame(!Mode || !ShoulderView)', MODE)
+        self.assertIn('C->SetCollisionEnabled(ECollisionEnabled::NoCollision)', MODE)
+
+    def test_floor_batches(self):
+        block = section(MODE, "for (int Checker = 0;", "B({0, 0, 1185}")
+        self.assertIn("X = -16; X < 10;", block)
+        self.assertIn("Y = -14; Y < 14;", block)
+        self.assertIn("WardInterior::Guides", block)
+        self.assertIn("S * WardInterior::GuideY", block)
+        self.assertIn("(Span.Right - Span.Left) * .01", block)
+        for mesh in ("Tiles", "LaneTrim"):
+            self.assertIn(f"{mesh}->SetCollisionEnabled(ECollisionEnabled::NoCollision)", block)
+            self.assertIn(f"{mesh}->SetCastShadow(false)", block)
+            self.assertEqual(block.count(f"{mesh}->AddInstance("), 1)
+
+    @unittest.skipUnless(shutil.which("c++"), "C++ compiler unavailable")
+    def test_stage_layout(self):
+        # 描画・文字・照明の UE API 部分を除外し、実配置コードのまま六室を生成する。
+        generation = "\n".join((
+            section(MODE, "B({WardInterior::FloorCenter", "// Cook the instanced"),
+            section(MODE, "B({0, 0, 1185}", "// Glazed nurses"),
+            section(MODE, "Part(Ceiling, {-250, 0,", "for (int J = -2; J <= 2; J++)"),
+            section(BAYS, "for (int i = 0; i < 6;", "if (WearMaterial)"),
+            section(BAYS, "for (int J : {-1, 1})\n            Box(J * WardInterior::PostCenter", "UMaterialInstanceDynamic *Fabric"),
+        ))
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            doors = section(BAYS, "constexpr double Threshold", "int Bay(") + section(BAYS, "V Door(", "V ViaDoor(")
+            (folder / "StageDoors.inl").write_text(doors, encoding="utf8")
+            (folder / "StageGeometry.inl").write_text(generation, encoding="utf8")
+            exe = folder / "TestInterior.exe"
+            subprocess.run([shutil.which("c++"), "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                            "-I", temp, str(TOOLS / "TestInterior.cpp"), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

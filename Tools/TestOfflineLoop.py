@@ -89,9 +89,9 @@ class OfflineLoop(unittest.TestCase):
         initial=loop.fingerprint(self.root)
         art=self.root/"Art"
         art.mkdir()
-        (art/"Scan3.png").write_bytes(b"unrelated")
+        (art/"Scan7.png").write_bytes(b"unrelated")
         self.assertEqual(loop.fingerprint(self.root),initial)
-        for i in range(3):
+        for i in (0,1,2,3,4,5,6,8,9):
             previous=loop.fingerprint(self.root)
             path=art/f"Scan{i}.png"
             path.write_bytes(b"test fixture")

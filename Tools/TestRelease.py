@@ -149,8 +149,13 @@ class Gates(unittest.TestCase):
         from types import SimpleNamespace
         with patch.object(Release.shutil,'disk_usage',return_value=SimpleNamespace(free=10)):
             with self.assertRaisesRegex(RuntimeError,'GiB'):Release.preflight(False)
-        with patch.object(Release,'UE',self.root):
+        # 空き容量とCore Dataの判定を分離。テスト用の小さな一時ボリュームでも再現可能にする。
+        with patch.object(Release,'UE',self.root), patch.object(
+                Release.shutil,'disk_usage',return_value=SimpleNamespace(free=5*1024**3)):
+            Release.preflight(False)
             with self.assertRaisesRegex(RuntimeError,'Core Data'):Release.preflight(True)
+            (self.root/'Plugins/MetaHuman/MetaHumanCharacter/Content/Optional').mkdir(parents=True)
+            Release.preflight(True)
 
     @patch.object(Release,'test',return_value=[])
     def test_archive_interrupted(self,runner):

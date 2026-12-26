@@ -97,6 +97,7 @@ class Captures(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             VisualQA.validate(self.saved)
     def test_environment_review_is_pending(self):
+        (self.saved/'EnvironmentMaterials.csv').write_text('Requests,Distinct\n120,4\n')
         (self.saved/'EnvironmentQAComplete.txt').write_text('21\n')
         for i in range(7):
             for j in range(3):
@@ -105,10 +106,58 @@ class Captures(unittest.TestCase):
                 image.save(self.shots/f'Env_M{i}_V{j}.png')
         result=VisualQA.validate_environment(self.saved)
         self.assertEqual(result['count'],21)
+        self.assertEqual(result['materialCache']['reuses'],116)
+        self.assertGreater(result['screenshots'][0]['exposure']['nearBlackPct'],0)
         self.assertTrue(all(x['review']=='PENDING' for x in result['screenshots']))
         (self.shots/'Env_M6_V2.png').unlink()
         with self.assertRaises(FileNotFoundError):
             VisualQA.validate_environment(self.saved)
+    def test_exposure_and_material_limits(self):
+        img=Image.new('L',(5,1))
+        img.putdata([4,5,102,250,251])
+        self.assertEqual(VisualQA.exposure(img),{'nearWhitePct':20.,'nearBlackPct':20.,'p01':4,'p50':102,'p99':251})
+        for row in ('1,2','2,0','0,0','2,2\n3,1'):
+            (self.saved/'EnvironmentMaterials.csv').write_text('Requests,Distinct\n'+row)
+            with self.assertRaises(RuntimeError):VisualQA.material_stats(self.saved)
+
+    def test_flags_are_isolated(self):
+        exe=self.saved/'Ward.exe'
+        exe.touch()
+        with patch.object(VisualQA.subprocess,'run') as run,patch.object(VisualQA,'validate',return_value={}):
+            with self.assertRaises(ValueError):
+                VisualQA.capture(exe,self.saved/'invalid',side_part=True,secondary=True)
+            VisualQA.capture(exe,self.saved/'side',side_part=True,ground=True)
+            self.assertIn('-WardSidePart',run.call_args.args[0])
+            self.assertIn('-WardGroundPreview',run.call_args.args[0])
+        with patch.object(VisualQA.subprocess,'run') as run,patch.object(VisualQA,'validate_environment',return_value={}):
+            VisualQA.capture_environment(exe,self.saved/'light',light_preview=True)
+            self.assertIn('-WardLightPreview',run.call_args.args[0])
+            self.assertNotIn('-WardSidePart',run.call_args.args[0])
+
+    def test_door_frames_and_failures(self):
+        (self.saved/'DoorQAComplete.txt').write_text('54')
+        for p in range(6):
+            for j in range(3):
+                for phase in range(3):
+                    frame=self.shots/f'Door_P{p}_J{j}_T{phase}.png'
+                    frame.write_bytes((self.shots/VisualQA.expected()[phase][-1]).read_bytes())
+        report=VisualQA.validate_door(self.saved)
+        self.assertTrue(report['previewOnly'])
+        self.assertTrue(report['visualReviewRequired'])
+        self.assertEqual(report['count'],54)
+        exe=self.saved/'Ward.exe'
+        exe.touch()
+        with patch.object(VisualQA.subprocess,'run') as run,patch.object(VisualQA,'validate_door',return_value={}):
+            VisualQA.capture_door(exe,self.saved/'door')
+            for opt in ('-WardDoorShots','-WardPoseQA'):
+                self.assertIn(opt,run.call_args.args[0])
+        (self.shots/'Door_P1_J1_T2.png').write_bytes((self.shots/'Door_P1_J1_T1.png').read_bytes())
+        with self.assertRaisesRegex(RuntimeError,'Duplicate'):
+            VisualQA.validate_door(self.saved)
+        (self.saved/'DoorQAError.txt').write_text('Missing mesh')
+        with self.assertRaisesRegex(RuntimeError,'Missing mesh'):
+            VisualQA.validate_door(self.saved)
+
     def test_pose_review_is_pending(self):
         (self.saved/'PoseQAComplete.txt').write_text('90\n')
         for p in range(6):

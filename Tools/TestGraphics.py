@@ -104,6 +104,16 @@ class Graphics(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             metrics([dict(r,FrameMs='nan') for r in rows],1280,720)
 
+    def test_door_native(self):
+        self.native("TestDoor")
+    def test_camera_native(self):
+        self.native("TestCamera")
+    def test_scalp_native(self):
+        self.native("TestScalp")
+    def test_expression_native(self):
+        self.native("TestExpression")
+    def test_apparel_native(self):
+        self.native("TestApparel")
     def test_seam_native(self):
         self.native("TestSeam")
     def test_secondary_native(self):

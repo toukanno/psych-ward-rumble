@@ -144,6 +144,8 @@ def release(args):
     capture_facility(stage/'Windows/Ward.exe',stage/'FacilityQA')
     capture_hand(stage/'Windows/Ward.exe',stage/'HandQA')
     if args.graphics_preview:
+        from VisualQA import capture_door
+        capture_door(stage/'Windows/Ward.exe',stage/'DoorQA')
         preview_changes(stage)
     verify_and_archive(stage, name, strict)
     if args.stage_receipt:
@@ -189,6 +191,7 @@ def verify_and_archive(stage, name, strict):
     report.write_text(json.dumps({'sha256':sha.hexdigest(), 'rigs':reports,
         'cases':(stage/'Test/Saved/Cases.txt').read_text(encoding='utf-8-sig').splitlines(),
         'cloudRequired':strict,'visualReviewRequired':True,
+        'doorPreview':str(stage/'DoorQA/manifest.json') if (stage/'DoorQA/manifest.json').is_file() else None,
         'detailComparison':str(stage/'DetailComparison.json') if (stage/'DetailComparison.json').is_file() else None,
         'visualQA':str(stage/'VisualQA/manifest.json'), 'environmentQA':str(stage/'EnvironmentQA/manifest.json'), 'poseQA':str(stage/'PoseQA/manifest.json'), 'facilityQA':str(stage/'FacilityQA/manifest.json'), 'handQA':str(stage/'HandQA/manifest.json'), 'finished':datetime.datetime.now().isoformat()}, indent=2))
     temp.replace(DIST / temp.name)

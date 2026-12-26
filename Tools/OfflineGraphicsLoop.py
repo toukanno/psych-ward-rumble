@@ -18,7 +18,8 @@ from time import sleep
 ROOT=Path(__file__).resolve().parents[1]
 LOG=ROOT/"Saved/GraphicsOffline"
 TESTS=("TestGraphics.py","TestVisualQA.py","TestRelease.py","TestFaceTrack.py",
-       "TestOfflineLoop.py","TestMaterials.py","TestScanAudit.py")
+       "TestOfflineLoop.py","TestMaterials.py","TestScanAudit.py",
+       "TestApparelScans.py","TestInterior.py","TestRendering.py","TestBindAudit.py","TestFaceLandmarks.py")
 STATES=("SOURCE","BASE","WAIT","OPEN","DONE")
 COUNTS=("ran","passed","skipped","failures","errors","expected_failures","unexpected_successes")
 
@@ -27,7 +28,7 @@ def source_paths(root):
         for path in sorted((root/folder).rglob("*")):
             if path.is_file() and path.suffix in (".cpp",".h",".inl",".py",".ini",".cs",".cmd",".cjs"):
                 yield path
-    for scan in sorted((root/"Art").glob("Scan[0125689].png")):
+    for scan in sorted((root/"Art").glob("Scan[0-689].png")):
         if scan.is_file():yield scan
     for name in ("Build.cmd","Play.cmd","Package.cmd","Ward.uproject","GRAPHICS_TASKS.md"):
         yield root/name

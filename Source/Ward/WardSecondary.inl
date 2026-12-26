@@ -20,9 +20,6 @@ struct FWardSecondary
         if(Style<0 || Style>=6)return;
         TArray<int32> Indices;
         FRandomStream Rand(13270+Style);
-        const double Width=Style==3?1.11:(Style==1||Style==5)?.96:1.02;
-        const double Height=Style==3?.98:Style==4?1.065:1.;
-        const double Lift=Style==3?.2:Style==4?1.48:.84;
         constexpr int Sides=4, Segments=7, MaxStrands=96;
         int Strands=0;
         // WardHair.inl と同じ頭部変換。側面と後頭部だけに生成し、顔・眉を避ける。
@@ -36,12 +33,9 @@ struct FWardSecondary
             if(U+W>1.){U=1.-U;W=1.-W;}
             const FVector Q=A+(B-A)*U+(C-A)*W;
             if(Q.Y>1.8 || Q.Z<157. || (Style==3 && Q.Z>166.8))continue;
-            const double Line=155.+11.8*FMath::SmoothStep(-3.,7.4,Q.Y)+(Style==2?1.1:0.);
+            const double Line=WardScalp::Line(Q.Y,Style);
             if(Q.Z<Line+.55 || (Q.Z<161.8 && Q.Y>0.))continue;
-            const double H=FMath::Clamp((Q.Z-158.)/7.,0.,1.);
-            const double S=FMath::Clamp(Q.X,-6.2,6.2);
-            const FVector Root((Q.Y-2.7)*(1.+H*.07),(S+.63*(Q.X-S))*Width*(1.+H*Lift*.09)*.97,
-                               (Q.Z-147.)*Height+H*Lift+.63);
+            const FVector Root=WardScalp::Root(A,B,C,U,W,Style);
             const FVector N=FVector(Root.X+2.2,Root.Y*1.38,(Root.Z-13.)*.86).GetSafeNormal();
             FVector Dir(-.8,Root.Y>.5?1.:-1.,-1.4);
             if(Style==1) Dir=FVector(-2.,-Root.Y*.12,-.6);
