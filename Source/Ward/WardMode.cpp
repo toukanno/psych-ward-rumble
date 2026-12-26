@@ -150,10 +150,25 @@ UTexture2D *WardBackTexture(int ID)
 }
 FVector2D WardBackUV(int ID,double Row,double Side)
 {
-    const auto &Strip=Portraits[ID][FMath::Clamp(int(Row+.5),3,129)];
     const bool Square=ID==0 || ID==2;
-    const double U=.5*(Strip[3]+Strip[4])+.5*FMath::Clamp(Side,-.965,.965)*(Strip[4]-Strip[3]);
-    return {U/(Square?1254.:1774.),(Strip[0]+.5)/(Square?1254.:887.)};
+    const double Column=WardPortrait::Limit(Row,3.,129.);
+    const int Index=FMath::Clamp(int(Column),3,128);
+    // 耳の終端でスキャン幅が急変しても、うなじの髪が段違いにならないようにする。
+    auto Sample=[&](int I)
+    {
+        const auto &Strip=Portraits[ID][I];
+        double Center=.5*(Strip[3]+Strip[4]);
+        double Radius=.5*(Strip[4]-Strip[3]);
+        if (ID==1)
+        {
+            const double Fade=WardPortrait::Ease(38.,63.,I);
+            Center+=(1320.-Center)*Fade;
+            Radius+=(164.-38.*WardPortrait::Ease(63.,97.,I)-Radius)*Fade;
+        }
+        const double U=Center+FMath::Clamp(Side,-.965,.965)*Radius;
+        return FVector2D(U/(Square?1254.:1774.),(Strip[0]+.5)/(Square?1254.:887.));
+    };
+    return Sample(Index)*(1.-(Column-Index))+Sample(Index+1)*(Column-Index);
 }
 // Share collar shading between the torso and face rim.
 FLinearColor WardCollarTint(int Portrait, double Y, double S)
@@ -322,8 +337,22 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                                                   FVector2D(Photo.FrontU,Photo.FrontV));
                         Surface.SideUV.Add({Photo.SideU,Photo.SideV});
                         // UV2の左右で正面と後頭部、Gで横顔、Bで頭と制服を選択。Rは襟の陰影。
+                        // 首の前面で服用の暗さが顎の影と重ならないようにする。
+                        if (Y>170. && Y<221.)
+                        {
+                            const double Bare=WardPortrait::Ease(-.32,.42,C)*(1.-WardPortrait::Ease(185.,221.,Y));
+                            BaseTint.R+=float((1.-BaseTint.R)*(WardPortrait::Female(Portrait)?.48:.32)*Bare);
+                        }
                         BaseTint.G=float(Photo.Side);
                         BaseTint.B=float(Photo.Head);
+                        // 原画の服には別人の顎も写る。襟が始まる手前まで本人の首を使う。
+                        {
+                            const double CenterWeight=WardPortrait::Ease(Job==1?.16:.37,.83,C);
+                            const double End=Job==1?222.:Job==0?216.:212.;
+                            const double Start=Job==2?193.:190.;
+                            const double Keep=1.-WardPortrait::Ease(Start,End,Y);
+                            BaseTint.B=float(Photo.Head+(Keep-Photo.Head)*CenterWeight);
+                        }
                     }
                     Surface.Tint.Add(BaseTint);
                 }

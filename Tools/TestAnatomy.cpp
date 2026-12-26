@@ -198,9 +198,16 @@ void run(int job,int profile)
             const auto original=WardCollarTint(profile,row,side);
             const auto t=all.Tint[i];
             if(row<=166.)assert(t.B==1.f);
-            if(row>=186.)assert(t.B==0.f);
+            const double front=(back?-1.:1.)*std::sqrt(std::max(0.,1.-side*side));
+            // 元の服に写る別人の顎の高さで本人の首を使い、襟では元の服に完全に戻る。
+            const double end=job==1?222.:job==0?216.:212.;
+            if(row>=186. && (front<(job==1?.16:.37) || row>=end))assert(t.B==0.f);
+            if(front>.84 && row<=190.)assert(t.B==1.f);
+            if(front>.84 && row>193. && row<end)assert(t.B>0.f && t.B<1.f);
+            if(row>166. && i>=26)assert(t.B<=all.Tint[i-26].B+1.e-6f);
             if(row<=170.)assert(t.R==1.f);
             else if(row<198.)assert(t.R>original.R && t.R<1.f);
+            else if(row<221. && front>-.32)assert(t.R>original.R && t.R<1.f);
             else assert(t.R==original.R);
             // 表裏の同じ物理点に貼る写真が、反対パネルの主UVと一致する。
             const auto &other=*spare.Meshes[!back]->GetProcMeshSection(0);
@@ -264,6 +271,17 @@ int main()
     for(int j=0;j<3;++j)for(int p=0;p<6;++p)run(j,p);
     std::printf("AnatomySection: %d surfaces, %d triangles, %d seam samples, gap %.10g cm, min dot %.10g, fallback dx %.6f cm, nape %.6f cm\n",
                 testedMeshes,triangleCount,ringChecks,separation,lowestDot,largestStep,napeStep);
+    // まとめ髪の耳下。原画幅が急変する箇所でも投影の水平ずれは1行あたり5画素未満。
+    double maxHairStep=0.;
+    for(int i=55;i<99;++i)
+        for(double side:{-.965,-.7,.7,.965})
+        {
+            const auto a=WardBackUV(1,i,side),b=WardBackUV(1,i+1,side);
+            assert(b.Y>a.Y);
+            maxHairStep=std::max(maxHairStep,std::abs(a.X-b.X)*1774.);
+        }
+    std::printf("Max bun UV delta=%.6f pixels/row\n",maxHairStep);
+    assert(maxHairStep>0. && maxHairStep<5.);
     assert(largestStep>0. && largestStep<.8 && napeStep<.2);
     assert(testedMeshes==252 && ringChecks==1872 && separation<1.e-6 && lowestDot>.999999);
 }

@@ -53,10 +53,11 @@ inline UVs Project(int id,double y,double side,double forward,double x)
     const double under=Ease(150.,166.,y);
     sideU+=(Limit(sideU,850.,974.)-sideU)*under;
     const double weight=1.-Ease(.35,.74,std::abs(forward));
-    const double neck=Ease(161.,188.,y);
+    const double neck=Ease(161.,Female(id)?198.:188.,y);
     // 下顎の側面ほど下側の写真を少し早く参照して、顎の縁が水平に切れるのを防ぐ。
     const double underJaw=Ease(139.,159.,y)*(1.-neck)*side*side;
-    return {(frontU+.5)/1254.,(frontV+neck*32.+underJaw*20.+.5)/1254.,
+    const double chinLift=Female(id)?Ease(154.,171.,y)*(1.-neck)*14.:0.;
+    return {(frontU+.5)/1254.,(frontV+neck*32.+(Female(id)?10.*Ease(184.,225.,y):0.)+chinLift+underJaw*(Female(id)?9.:20.)+.5)/1254.,
             (sideU+.5)/1254.,(sideV+(low+495.-sideV)*neck+.5)/1254.,
             weight,1.-Ease(166.,186.,y)};
 }
@@ -106,19 +107,24 @@ inline void Fit(int id,int job,double y,double c,double s,double &x,double &late
     if(c>0.)
     {
         // 鼻筋は中央部に限定。頬骨と眼窩は両側の同じ位置に置く。
-        const double nose=Gauss(s/.164)*(8.4*Gauss((y-117.)/14.)+4.6*Gauss((y-122.)/6.2));
+        const double nose=Gauss(s/.164)*((woman?7.1:8.4)*Gauss((y-117.)/14.)+4.6*Gauss((y-(woman?121.:122.))/(woman?7.3:6.2)));
         const double orbit=Gauss((std::abs(s)-.39)/.19)*Gauss((y-96.)/6.);
         const double lips=Gauss(s/.265)*(2.*Gauss((y-137.)/2.8)+1.85*Gauss((y-143.)/2.7));
         p+=Ease(0.,.36,c)*(nose+2.8*zygoma-2.6*orbit+lips)+9.*s*s*c;
     }
-    if(id==1 && c<0.)p-=14.*Gauss((y-114.)/17.)*Gauss(s/.46)*Ease(0.,.55,-c);
+    if (woman && c>0.)
+    {
+        // 顎下に短い平面をとり、顎の輪郭が首にそのまま流れ込むのを防ぐ。
+        p-=c*(4.5*Gauss((y-168.)/9.)+1.5*Gauss((y-142.)/6.)+1.4*Gauss((y-97.)/7.));
+    }
+    if(id==1 && c<0.)p-=19.*Gauss((y-116.)/18.)*Gauss(s/.44)*Ease(0.,.55,-c);
     // 顎先を二度通らず、喉から襟へ直接つなぐ。194行以降は元の胴と一致。
     const double throat=job==0 ? 36. : job==1 ? 33.5 : 40.;
     const double base=.5*((2.*throat+3.)*c-5.);
     p+=(base-p)*Ease(166.,191.,y);
     x+=(p-x)*(1.-Ease(191.,196.,y));
-    const double neckWidth=woman ? 30.8 : id==3 ? 39. : 35.;
-    const double outline=width+4.*e-(woman?3.:0.)*jaw;
+    const double neckWidth=woman ? 28.5 : id==3 ? 39. : 35.;
+    const double outline=width+(woman?3.5:4.)*e-(woman?4.:0.)*jaw;
     double w=outline+(neckWidth-outline)*Ease(152.,168.,y);
     lateral+=(s*w-lateral)*(1.-Ease(170.,194.,y));
 }

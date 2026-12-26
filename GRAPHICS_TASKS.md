@@ -14,7 +14,7 @@
 | 対象ID | 実行した検査と残る確認 |
 |---|---|
 | 001–020 | 首50点を18組・7動作・61フレームで数値照合。実頂点座標・ボーン重み・法線・肌色はHead.binとBind.binの生成後に確認 |
-| 021–040 | 眼球中心・法線・瞬き・表情・毛穴UVを数値試験。口内と眉はテスト形状、鼻・唇・耳は合成面の計測、顔入力は模擬。予備モデルは正面・横顔・後頭部の原画を2,300,580サンプルで検査。実頭部と音声同期は保留 |
+| 021–040 | 眼球中心・法線・瞬き・表情・毛穴UVを数値試験。口内と眉はテスト形状、鼻・唇・耳は合成面の計測、顔入力は模擬。予備モデルは正面・横顔・後頭部の原画を2,417,226サンプルで検査。実頭部と音声同期は保留 |
 | 041–060 | 3制服×6人物の体型差・合成頭部の頭身、袖上端、靴底、独立手モデルを数値試験。体格の自然さ、手の本編統合は保留 |
 | 061–080 | 患者衣の前面の起伏と外周を検査し、ボタン・ポケット・足元を原画で照合。毛根補間・布の減衰は数値検査、髪の生成は模擬UEのみ。材質・揺れ・貫通は保留 |
 | 081–100 | 歩行・走行1,980条件、引き戸1,098条件、補間曲線と回転の境界を試験。足の補正、着座、寝返り等はQA専用、実プレイの感触は保留 |
@@ -42,10 +42,10 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 |---:|---|---|---|
 | 001 | 頭部と首のメッシュの継ぎ目 | SOURCE | 首50辺と隣接面の破損を検査し、別の開口と区別。合成頭部の欠損・重複・分離扇は失敗、離れた開口は警告。生成した通常・軽量の胴と頭側の理論値を1,872点で照合。実Head.bin待ち ／ `TestAnatomy.cpp`・`WardSeam.h`・`MeshAudit.py`・`CheckNeck.py`・`TestBodyProportions.py` |
 | 002 | 首の長さ | SOURCE | 身長とジョイント高を同じ尺度に統一。18組×50点で輪郭の高さが一致、長さ自体は維持 ／ `WardSeam.h`・`TestSeam.cpp` |
-| 003 | 首の太さ | SOURCE | 頭・喉・胴で人物別の幅を共有。18組の接合部直径は8.112〜10.475cm、輪郭を数値照合。実画面での体格バランスは保留 ／ `WardSeam.h`・`TestSeam.cpp` |
+| 003 | 首の太さ | SOURCE | 頭・喉・胴で人物別の幅を共有。18組の接合部直径は8.112〜10.475cm、輪郭を数値照合。予備モデルの女性は喉の幅を約7%縮小。実画面での体格バランスは保留 ／ `WardSeam.h`・`TestSeam.cpp` |
 | 004 | 首と肩の接続 | SOURCE | 首から肩の実測断面まで曲線補間。18組で5行ごとの半幅変化は最大2.984cmから2.365cmに減少 ／ `WardSeam.h`・`TestSeam.cpp` |
 | 005 | 頭部と首の肌色 | SOURCE | 頭と胴に同じ誤色が付いても検出するよう基準色と比較。透明・一様白の誤値を単体試験で拒否。撮影待ち ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp`・`TestAnatomy.cpp` |
-| 006 | 首元のテクスチャ境界 | SOURCE | 予備モデルの胴は左右の端で前後の写真を半分ずつ合成。顔は独立した横顔を使用。通常モデルは全周で両面差と基準UVとの差を検査。双方同じ0.5画素のずれを検出。撮影時許容差0.01画素 ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp`・`TestAnatomy.cpp`・`Surfaces.py`・`TestMaterials.py`・`WardMode.cpp` |
+| 006 | 首元のテクスチャ境界 | SOURCE | 予備モデルの胴は左右の端で前後の写真を半分ずつ合成。顔は独立した横顔を使用。全員で服に写る顎の位置を本人の首で覆い、3制服ごとに襟で投影が終わることを検査。通常モデルは全周で両面差と基準UVとの差を検査。双方同じ0.5画素のずれを検出。撮影時許容差0.01画素 ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp`・`TestAnatomy.cpp`・`Surfaces.py`・`TestMaterials.py`・`WardMode.cpp` |
 | 007 | 首のボーン位置 | SOURCE | 首と頭のボーン候補の親子関係・位置・回転と首50点への影響を監査。模擬データで検証、実Bind.bin待ち ／ `BindAudit.py`・`WardRigGuard.h`・`TestRigGuard.cpp`・`CheckNeck.py` |
 | 008 | 頭部回転時の変形 | SOURCE | 6人物×3制服×7動作×61フレーム×50点の逆回転の数値検査に合格。実Head.binでの確認待ち ／ `CheckNeck.py`・`VisualQA.inl` |
 | 009 | 首元のメッシュ貫通 | SOURCE | 接合ギャップ0.05cm以下の検査、衣服全体は目視待ち（UE未検証） ／ `CheckNeck.py`・`VisualQA.inl` |
@@ -53,8 +53,8 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 | 011 | 鎖骨の形状 | SOURCE | 首接合リング外の鎖骨の微小な連続起伏（UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
 | 012 | 胸鎖乳突筋 | SOURCE | 首前側・側面の微小な筋肉起伏、接合点は固定（部分対応、UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
 | 013 | 喉周辺の形状 | SOURCE | 喉中央の微小な起伏、接合点は固定（部分対応、UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
-| 014 | 後頭部から背中への接続 | SOURCE | 予備モデルの顎とうなじを別々に補間。通常モデルは後頭部と襟の境界を逆回転で固定。首50点の位置と表裏の原画を検査、陰影は背面撮影待ち ／ `WardMode.cpp`・`WardRig.inl`・`CheckNeck.py`・`PortraitAudit.py`・`TestAnatomy.cpp` |
-| 015 | 顎下の影 | SOURCE | 予備モデルで顔全体に掛かっていた襟の影を顎下から徐々に適用。顎下の隣接断面の最大前後差を2.370cmから0.095cmに低減。影は実機確認待ち ／ `WardMode.cpp`・`WardRig.inl`・`TestAnatomy.cpp` |
+| 014 | 後頭部から背中への接続 | SOURCE | 予備モデルの顎とうなじを別々に補間。まとめ髪の耳下で原画の水平移動を1行5画素未満に制限して検査。通常モデルは後頭部と襟の境界を逆回転で固定。首50点の位置と表裏の原画を検査、陰影は背面撮影待ち ／ `WardMode.cpp`・`WardRig.inl`・`CheckNeck.py`・`PortraitAudit.py`・`TestAnatomy.cpp` |
+| 015 | 顎下の影 | SOURCE | 予備モデルで顔全体に掛かっていた襟の影を顎下から徐々に適用。顎下の隣接断面の最大前後差を2.370cmから0.106cmに低減。影は実機確認待ち ／ `WardMode.cpp`・`WardRig.inl`・`TestAnatomy.cpp` |
 | 016 | 襟と首の隙間 | SOURCE | 襟上の肌を制服別に指定。6区間の襟へのUV補間で背景色候補0。立体的な隙間は実画面待ち ／ `WardSeam.h`・`PortraitAudit.py` |
 | 017 | 首のスキニングウェイト | SOURCE | 首の逆回転の重みを独立化。非有限の重みを拒否し、合計1.001超を比例補正。合成データで検査、実ボーンは生成待ち ／ `WardMode.cpp`・`BindAudit.py`・`WardRigGuard.h`・`TestRigGuard.cpp` |
 | 018 | 首を傾けた際の崩れ | SOURCE | 傾きに合わせて位置と法線を逆回転。7動作の50点で位置差を照合、動作中の皮膚の伸びは未確認 ／ `WardMode.cpp`・`CheckNeck.py`・`TestGraphics.py` |
