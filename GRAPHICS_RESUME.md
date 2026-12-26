@@ -40,3 +40,9 @@ VerifyGraphics59.cmd --watch
 ## UE を使わない検証
 
 `python -B Tools/OfflineGraphicsLoop.py --require-native` でPython、C++17、対戦ロジック、画像検査用の合成データ、200個のIDを検査する。GitHub Actions でも同じコマンドを使う。`--watch` はファイル変更を監視し、結果を `Saved/GraphicsOffline/last.json` に記録する。画面の承認やソース修正を自動で行う仕組みは含まない。
+
+## 人物別の追加確認
+
+- 通常の実行では入力画像9枚のサイズを照合し、6人の基準身長を衣装の変更前後で保持する。眼球は頂点全体で共通の支点を使い、標準表情のまぶた、鼻と口元の法線を調整した。歯のボーンを特定できた場合のみ第4UVを使って素材の色を調整する。V2素材を作り直すには `VerifyGraphics59.cmd` を使う。
+- 悠の別の髪型を試す場合は `Ward.exe -WardSidePart` を使う。比較撮影では人物用の `--face-study` と同じ手順で、オプションを `--side-part` に変更する。既存の髪型はそのまま保持する。
+- 自動扉は西棟の背景演出。既存のカーテンとノックは対戦中の入力で確認する。演出軽減時は自動扉が開いたままになる。

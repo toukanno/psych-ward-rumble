@@ -6,6 +6,7 @@
 #include <iostream>
 #include <vector>
 #include "../Source/Ward/Profiles.inl"
+#include "../Source/Ward/WardBodyData.h"
 
 namespace
 {
@@ -57,20 +58,22 @@ struct FWardSurface
 void Verify(int job, int id, int section, int back)
 {
     constexpr int cols=18;
-    const int center=job==0 ? 340 : job==1 ? 343 : 326;
-    const double scale=(id==5 ? 164. : job==0 ? 177. : job==1 ? 165. : 181.)/1213.;
+    const double scale=WardBody::BodyScale(id);
     const double breadth=WardBody::Select(WardBody::Breadths,id);
-    const V pivot(0,0,(section<3 ? 955. : 577.)*scale);
+    const auto limb=WardBody::FitLimb(Anatomy,job,section,id);
+    const V pivot(0,limb.Root*scale,(section<3 ? 955. : 577.)*scale);
     int skipped=0;
     FWardSurface s;
-    for (const auto &row : Anatomy)
+    for (std::size_t index=0;index<sizeof(Anatomy)/sizeof(Anatomy[0]);++index)
     {
+        const auto &row=Anatomy[index];
         if(row[0]!=job || row[1]!=section) continue;
         const int y=row[2];
         if(section<3 && y>WardDetail::PalmRow){ skipped+=cols+1; continue; }
-        const double raw=(row[4]-row[3])*.5;
-        double width=raw*breadth*(section<3 ? WardBody::HandWidth(id,y) : 1.);
-        double depth=section>=3 ? raw*1.12 : WardBody::WristDepth(y,raw);
+        const double raw=WardBody::UpperArmRadius(Anatomy,index);
+        const auto shoe=WardBody::Shoe(row,id,limb.LastRow);
+        double width=breadth*(section<3 ? raw*WardBody::HandWidth(id,y) : shoe.Width);
+        double depth=section>=3 ? shoe.Depth : WardBody::WristDepth(y,raw);
         const double initialWidth=width,initialDepth=depth;
         WardDetailProfile(section,y,width,depth);
         if(section<3 ? y<=604 : y<=1144 || y>=1170)
@@ -79,9 +82,11 @@ void Verify(int job, int id, int section, int back)
         for(int i=0;i<=cols;++i)
         {
             const double angle=PI*(double(i)/cols-.5+back);
-            const double middle=(center-(row[3]+row[4])*.5)*breadth;
-            s.Vertices.Add(V(depth*std::cos(angle)*scale, (middle+width*std::sin(angle))*scale,
-                             (1231-y)*scale-pivot.Z));
+            const double middle=WardBody::Midline(row)*breadth;
+            const double modelRow=section<3 ? y : shoe.Row;
+            const double shift=section<3 ? 0. : shoe.Shift;
+            s.Vertices.Add(V((shift+depth*std::cos(angle))*scale, (middle+width*std::sin(angle))*scale-pivot.Y,
+                             (WardBody::BaseRow-modelRow)*scale-pivot.Z));
             s.Normals.Add(V(0,1,0));
             s.UV.Add(FVector2D((row[3]+row[4])*.5/1254.,(y+.5)/1254.));
         }
@@ -93,7 +98,7 @@ void Verify(int job, int id, int section, int back)
         s.UV.Add(FVector2D(0,0));
     }
     const int before=s.Vertices.Num();
-    WardFinishDetails(s,section,back,cols,scale,pivot);
+    WardFinishDetails(s,section,back,cols,scale,pivot,job);
     assert(s.Vertices.Num()==s.Normals.Num() && s.Vertices.Num()==s.UV.Num());
     assert(s.Vertices.Num()==s.Tint.Num());
     if(section>=3)
@@ -101,7 +106,7 @@ void Verify(int job, int id, int section, int back)
         assert(s.Vertices.Num()==before);
         int rows=0;
         for(int i=0;i<before-2;i+=cols+1)
-            if(s.Tint[i].R<1.f) ++rows;
+            if(WardDetail::SockBand(s.UV[i].Y*1254.-.5)>0. && s.Tint[i].R<1.f) ++rows;
         assert(rows>=3);
         return;
     }

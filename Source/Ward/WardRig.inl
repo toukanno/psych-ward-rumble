@@ -10,6 +10,7 @@ struct FWardRig
     {
         int Parent = -1, Joint = -1;
         FTransform Local, World, Inverse;
+        bool Teeth = false;
     };
     struct FLink
     {
@@ -112,6 +113,9 @@ struct FWardRig
             B.Local = FTransform(FQuat(T[3], T[4], T[5], T[6]).GetNormalized(), FVector(T[0], T[1], T[2]));
             B.World = B.Parent < 0 ? B.Local : B.Local * Bones[B.Parent].World;
             B.Inverse = B.World.Inverse();
+            const FString BoneLabel(UTF8_TO_TCHAR(Name));
+            B.Teeth = BoneLabel.EndsWith(TEXT("TeethUpper")) || BoneLabel.EndsWith(TEXT("TeethLower")) ||
+                      BoneLabel.EndsWith(TEXT("UpperTeeth")) || BoneLabel.EndsWith(TEXT("LowerTeeth"));
             if (auto J = Names.Find(FName(UTF8_TO_TCHAR(Name))))
             {
                 B.Joint = *J;
@@ -157,6 +161,14 @@ struct FWardRig
         Instance = MakeUnique<FRigInstance>(Context->RigLogic.Get());
         Instance->SetLOD(0);
         if(Individual)LoadCorrections();
+    }
+    double EnamelWeight(int Index) const
+    {
+        if (!Instance || !Weights.IsValidIndex(Index)) return 0.;
+        double Weight=0.;
+        for(const auto &Link : Weights[Index])
+            if(Bones[Link.Bone].Teeth) Weight+=Link.Weight;
+        return WardFaceStudy::Enamel(Index,Weight);
     }
     bool Solve(FContender &F, TArray<FVector> &Pose, float Blink, float Brow, float Smile, float Jaw, float Hurt,
                bool Player, bool ApplyMorph=true)

@@ -214,8 +214,8 @@ def capture_hand(exe,output):
     (output/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf8")
     return manifest
 
-def capture(exe, output, skin_preview=False, face_study=False):
-    if skin_preview and face_study:raise ValueError("Choose one comparison at a time")
+def capture(exe, output, skin_preview=False, face_study=False, side_part=False):
+    if sum((skin_preview,face_study,side_part))>1:raise ValueError("Choose one comparison at a time")
     exe=Path(exe).resolve()
     output=Path(output).resolve()
     if not exe.is_file():
@@ -226,10 +226,12 @@ def capture(exe, output, skin_preview=False, face_study=False):
              "-ResY=720","-ForceRes","-unattended","-NoSound",f"-UserDir={output}"]
         if skin_preview:cmd.append("-WardSkinSSSPreview")
         if face_study:cmd.append("-WardFaceStudy")
+        if side_part:cmd.append("-WardSidePart")
         subprocess.run(cmd,check=True,timeout=900,stdout=log,stderr=subprocess.STDOUT)
     manifest=validate(output/"Saved")
     if skin_preview:manifest["skinPreview"]=True
     if face_study:manifest["faceStudy"]=True
+    if side_part:manifest["sidePart"]=True
     (output/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf8")
     return manifest
 
@@ -245,9 +247,10 @@ if __name__=="__main__":
     suite.add_argument("--hand",action="store_true")
     suite.add_argument("--skin-preview",action="store_true")
     suite.add_argument("--face-study",action="store_true")
+    suite.add_argument("--side-part",action="store_true")
     args=parser.parse_args()
     if (args.environment or args.pose or args.facility or args.hand) and args.baseline:parser.error("--baseline currently applies to character QA")
-    print(json.dumps((capture_environment if args.environment else capture_pose if args.pose else capture_facility if args.facility else capture_hand if args.hand else lambda e,o:capture(e,o,args.skin_preview,args.face_study))(args.exe,args.output),ensure_ascii=False))
+    print(json.dumps((capture_environment if args.environment else capture_pose if args.pose else capture_facility if args.facility else capture_hand if args.hand else lambda e,o:capture(e,o,args.skin_preview,args.face_study,args.side_part))(args.exe,args.output),ensure_ascii=False))
     if args.baseline:
         report=compare(args.baseline,args.output/"Saved")
         (args.output/"comparison.json").write_text(json.dumps(report,indent=2),encoding="utf8")

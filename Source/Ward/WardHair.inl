@@ -10,7 +10,7 @@
 bool AWardMode::BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial)
 {
 #if WITH_EDITOR
-    if (Style < 0 || Style > 5 || !HairMaterial)
+    if (Style < 0 || Style > 6 || !HairMaterial)
         return false;
     FString Name = Style==5 ? TEXT("MisakiBob") : FString::Printf(TEXT("Hair%d"), Style);
     FString Path = TEXT("/Game/Real/") + Name;
@@ -67,9 +67,20 @@ bool AWardMode::BuildWardGroom(int32 Style, UMaterialInterface *HairMaterial)
             if(Style==5) Dir=FVector(-.58, Root.Y > -1.3 ? 1. : -1., -2.7);
             if (Style == 4)
                 Dir.X = .1;
+            if (Style == 6)
+            {
+                const double Top = WardHairProfile::Fringe(Q.Z);
+                Dir = FVector(-1.5, WardHairProfile::Parting(Root.Y)*(.65+1.9*Top), -1.55+Top);
+            }
             auto D = FVector::VectorPlaneProject(Dir, N).GetSafeNormal();
             double L = WardHairProfile::LengthFactor(EdgeWeight) * Rng.FRandRange(.68f, 1.16f) * (Style == 3 ? 1.4 : Style == 4 ? 3.8 : 3.);
             double Loft = Rng.FRandRange(.18f, .65f) * (Style == 3 ? .43 : Style == 4 ? 1.28 : .83);
+            if (Style==6)
+            {
+                const double Top = WardHairProfile::Fringe(Q.Z);
+                L *= .62 + Top*.87;
+                Loft *= .76 + Top*.43;
+            }
             double Wave = Rng.FRandRange(-.12, .12);
             auto Id = Desc.AddStrand();
             SetHairStrandAttribute(Desc, Id, HairAttribute::Strand::VertexCount, 8);

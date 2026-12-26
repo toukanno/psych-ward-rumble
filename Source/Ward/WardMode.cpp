@@ -3,6 +3,8 @@
 #include "WardFinishes.h"
 #include "WardFaceLOD.h"
 #include "WardFaceStudy.h"
+#include "WardOrbits.h"
+#include "WardLens.h"
 #include "WardHandData.h"
 #include "WardTorsoLOD.h"
 #include "Camera/CameraActor.h"
@@ -115,22 +117,22 @@ FLinearColor WardCollarTint(int Portrait, double Y, double S)
     return FLinearColor(Gain * Wear, Gain * Wear * (1. - .06 * Shade), Gain * Wear * (1. - .05 * Shade), 1);
 }
 void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrait, int Section, int Lo, int Hi, V Pivot,
-                    double Scale, FContender *Rigged = nullptr, V Elbow = V::ZeroVector)
+                    double Scale, FContender *Rigged = nullptr, V Elbow = V::ZeroVector, double Sole = 0.)
 {
     if (Section == 1 || Section == 2) Hi = FMath::Min(Hi, WardDetail::PalmRow);
-    const double Center = Job == 2 ? 326 : Job == 1 ? 343 : 340;
     const int Cols = Section == 0 ? 25 : 18;
     for (int Back = 0; Back <= 1; Back++)
     {
         FWardSurface Surface;
-        for (const auto &Row : Anatomy)
+        for (std::size_t Slice = 0; Slice < UE_ARRAY_COUNT(Anatomy); ++Slice)
         {
+            const auto &Row = Anatomy[Slice];
             if (Row[0] != Job || Row[1] != Section || Row[2] < Lo || Row[2] > Hi)
                 continue;
             double Y = Row[2], L = Row[3 + 2 * Back], H = Row[4 + 2 * Back];
-            double Middle = Center - (Row[3] + Row[4]) * .5;
-            double Width = (Row[4] - Row[3]) * .5;
-            double Depth = Width, Shift = 0;
+            double Middle = WardBody::Midline(Row);
+            double Width = WardBody::UpperArmRadius(Anatomy, Slice);
+            double Depth = Width, Shift = 0, ModelRow = Y;
             if (!Section)
             {
                 if (Y < 197)
@@ -152,13 +154,12 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
             }
             else if (Section >= 3)
             {
-                Depth = Width * 1.12;
-                if (Y > 1150)
-                {
-                    double Shoe = FMath::SmoothStep(1150.,1210.,Y);
-                    Depth += Shoe * 56;
-                    Shift = Shoe * 44;
-                }
+                // 撮影座標と接地座標を分け、足首のウェイトと靴のUVを維持する。
+                const auto Shoe = WardBody::Shoe(Row, Portrait, Sole);
+                Width = Shoe.Width;
+                Depth = Shoe.Depth;
+                Shift = Shoe.Shift;
+                ModelRow = Shoe.Row;
             }
             else
                 Depth = WardBody::WristDepth(Y, Width);
@@ -189,7 +190,7 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                     X += 14 * Nose + 3 * Brow;
                 }
 
-                V Position = V(X, Middle + Width * S, 1231 - Y) * Scale;
+                V Position = V(X, Middle + Width * S, WardBody::BaseRow - ModelRow) * Scale;
                 Surface.Vertices.Add(Position - Pivot);
                 if (!Section)
                 {
@@ -246,7 +247,7 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                     Surface.Indices.Append({Start, A + 1, A});
             }
         }
-        WardFinishDetails(Surface, Section, Back, Cols, Scale, Pivot);
+        WardFinishDetails(Surface, Section, Back, Cols, Scale, Pivot, Job);
         auto Mesh = Surface.Finish(Owner, Parent, Job);
         if (Rigged && !Section)
         {
@@ -382,6 +383,13 @@ void AWardHUD::UpdateAtmosphere()
 {
     bool Cinematic = Options[22] && !Options[19];
     bool Weather = Options[23] && !Options[19];
+    static const bool Adapt = FParse::Param(FCommandLine::Get(),TEXT("WardAdaptExposure"));
+    if (Adapt && Cam)
+    {
+        auto &Bias = Cam->GetCameraComponent()->PostProcessSettings.AutoExposureBias;
+        Bias=float(WardLens::Exposure(Bias,Test ? 1./60 : GetWorld()->GetDeltaSeconds(),
+                                          Options[20],Options[21] && ShoulderView && Mode==1,Options[19]!=0));
+    }
     if (Torch)
         Torch->SetVisibility(Options[21] && ShoulderView && Mode == 1);
     if (RainMesh)
@@ -722,6 +730,9 @@ void AWardHUD::Build()
     B({906, 0, 286}, {2, 2, 12}, Ink);
     B({905, 5, 281}, {2, 13, 2}, Ink);
 
+    // 西棟の腰壁と配膳台から返る色を弱い補助光で近似する。追加の影は生成しない。
+    Light({-972, WardCorridor::ExamY, 175}, 0xa6d7cd, 440, 530, false);
+    Light({-972, -WardCorridor::ExamY, 175}, 0xffdfbb, 470, 530, false);
     for (int X = -1; X <= 1; X++)
         for (int J = -1; J <= 1; J++)
         {
@@ -860,9 +871,13 @@ bool FitFace(FContender &F, double Scale)
     const bool Study = FParse::Param(FCommandLine::Get(), TEXT("WardVisualQA")) &&
                        FParse::Param(FCommandLine::Get(), TEXT("WardFaceStudy"));
     int ID = F.Portrait;
+    const auto NeckFit = WardBody::FitNeck(Anatomy, ID);
     double Width = ID == 3 ? 1.11 : ID == 4 ? 1.02 : (ID == 1 || ID == 5) ? .96 : 1.02;
     double Height = ID == 3 ? .98 : ID == 4 ? 1.065 : 1.;
     TArray<int32> Indices;
+    F.EyeAxes = V(1., Width*.97, Height)*(Scale/.145);
+    for (int EyeSide : {0,1})
+        F.EyeCenters[EyeSide]=WardOrbits::Position(WardOrbits::Origin<V>(EyeSide ? 1. : -1.),F.EyeAxes);
     TMap<int, int> Seen, EyeSeen;
     TArray<int> EyeTris;
     // Ordered LOD2 bottom edge, 25 segments per half, paired with the torso.
@@ -901,13 +916,11 @@ bool FitFace(FContender &F, double Scale)
                     continue;
                 }
                 V Q = Source.Positions[N];
-                double Sign = FMath::Sign(Q.X);
-                V Center(Sign * 3.185, 9.555, 160.745);
-                V Delta = Q - Center;
-                V Norm = V(Delta.Y, Delta.X, Delta.Z).GetSafeNormal();
-                V P = V(Q.Y - 2.7, Q.X * Width * .97, (Q.Z - 147) * Height + .63) * Scale / .145;
+                const V Delta = Q - WardOrbits::Origin<V>(Q.X);
+                const V Norm = V(Delta.Y, Delta.X, Delta.Z).GetSafeNormal();
+                const V P = WardOrbits::Position(Q,F.EyeAxes);
                 int Index = F.Neutral.Add(P);
-                F.Normal.Add(Norm);
+                F.Normal.Add(WardOrbits::Normal(Norm,F.EyeAxes));
                 F.BindPose.Add(Q);
                 F.BindIndices.Add(N);
                 F.Muscles.Add(FVector4f(0, 0, 0, Q.Z));
@@ -921,7 +934,6 @@ bool FitFace(FContender &F, double Scale)
                 EyeTris.Add(J);
                 EyeSeen.Add(N, J);
                 F.EyeNormals.Add(Norm);
-                F.EyeCenters.Add(P - Norm * (1.39 * Scale / .145));
                 double Radius = ID == 3 ? .50 : ID == 1 ? .54 : .525;
                 double D = FMath::Sqrt(Delta.X * Delta.X + Delta.Z * Delta.Z);
                 F.IrisUV.Add({.5 - Delta.X / (2. * Radius), .5 - Delta.Z / (2. * Radius)});
@@ -956,7 +968,7 @@ bool FitFace(FContender &F, double Scale)
             if (Locked)
             {
                 A = PI * (Loop[N] / 25. - .5);
-                P = V(30 * FMath::Cos(A) - 6, (ID == 3 ? 32. : 28.) * FMath::Sin(A), -5) * .145;
+                P = V(30 * FMath::Cos(A) - 6, (ID == 3 ? 32. : 28.) * FMath::Sin(A), -NeckFit.Pivot) * .145;
             }
             double C = FMath::Cos(A), S = FMath::Sin(A);
             // Keep both sides of each triangle inside the same photograph.
@@ -970,9 +982,11 @@ bool FitFace(FContender &F, double Scale)
             if (!Locked)
             {
                 double Taper = (1. - FMath::SmoothStep(147., 151.3, Z)) * (1. - FMath::SmoothStep(5.2, 8., Q.Y));
-                P.Y = FMath::Lerp(P.Y, (ID == 3 ? 4.5 : 3.96) * S, Taper);
-                P.X = FMath::Lerp(P.X, 4.1 * C - .96, Taper);
+                P.Y = FMath::Lerp(P.Y, (ID == 3 ? 4.5 : 3.96) * NeckFit.Thickness * S, Taper);
+                P.X = FMath::Lerp(P.X, 4.1 * NeckFit.Thickness * C - .96, Taper);
+                P.Z += NeckFit.LocalZ(Z, Q.Y);
                 P.X += WardBody::NeckRelief(Z,Q.Y,Side);
+                if (Study && N<5999) P.X += WardOrbits::LipProjection(Side,Q.Y,Z);
             }
             F.Pores.Add({.5 + Side * .055, (Z - 145.) * .043});
             FLinearColor CollarTint = WardCollarTint(ID, 200., S);
@@ -1046,7 +1060,8 @@ bool FitFace(FContender &F, double Scale)
             double Brow = Eye * FMath::Exp(-FMath::Square((Z - 162.6) / 1.16));
             double Lip =
                 Face * FMath::Exp(-FMath::Square((Z - 153.5) / 1.15) - FMath::Square((FMath::Abs(Side) - 2.1) / 1.6));
-            F.Muscles.Add(FVector4f(Eye, Brow, Lip, Z));
+            const double LidWeight = N<5999 ? WardOrbits::Lid(Side,Z,Q.Y) : 0.;
+            F.Muscles.Add(FVector4f(LidWeight, Brow, Lip, Z));
         }
     }
     // Weld normal contributions across duplicated UV vertices while keeping the fixed rim analytic.
@@ -1070,18 +1085,23 @@ bool FitFace(FContender &F, double Scale)
             continue;
         V N = Welded[F.BindIndices[K]].GetSafeNormal();
         if (!N.IsNearlyZero())
-            F.Normal[K] = FMath::Lerp(F.Normal[K], N, .8 * (1. - F.NeckAnchor[K])).GetSafeNormal();
+        {
+            const V Q=F.BindPose[K];
+            const double Weight=F.BindIndices[K]<5999 ? WardOrbits::SurfaceWeight(Q.X,Q.Y,Q.Z) : .8;
+            F.Normal[K] = FMath::Lerp(F.Normal[K], N, Weight * (1. - F.NeckAnchor[K])).GetSafeNormal();
+        }
     }
-    F.Skin->CreateMeshSection_LinearColor(0, F.Neutral, Indices, F.Normal, F.FaceUV, F.CollarUV, F.Pores, {},
+    F.ToothMask.Init(FVector2D(0.,0.),F.Neutral.Num());
+    F.Skin->CreateMeshSection_LinearColor(0, F.Neutral, Indices, F.Normal, F.FaceUV, F.CollarUV, F.Pores, F.ToothMask,
                                           F.Complexion, TArray<FProcMeshTangent>(), false);
     // The portrait defines the face; the actual job defines the torso scan.
     auto SeamMaterial = LoadObject<UMaterialInterface>(
-        nullptr, *FString::Printf(TEXT("/Game/Real/M_WardFaceSeamV1_%d.M_WardFaceSeamV1_%d"), ID, ID));
+        nullptr, *FString::Printf(TEXT("/Game/Real/M_WardFaceSeamV2_%d.M_WardFaceSeamV2_%d"), ID, ID));
     const bool SkinPreview=FParse::Param(FCommandLine::Get(),TEXT("WardVisualQA")) &&
                            FParse::Param(FCommandLine::Get(),TEXT("WardSkinSSSPreview"));
     if(SkinPreview)
         SeamMaterial=LoadObject<UMaterialInterface>(nullptr,*FString::Printf(
-            TEXT("/Game/Real/M_WardFaceSSSPreviewV1_%d.M_WardFaceSSSPreviewV1_%d"),ID,ID));
+            TEXT("/Game/Real/M_WardFaceSSSPreviewV2_%d.M_WardFaceSSSPreviewV2_%d"),ID,ID));
     auto CollarScan = LoadObject<UTexture2D>(
         nullptr, *FString::Printf(TEXT("/Game/Real/Scan%d.Scan%d"), F.Job, F.Job));
     if (SeamMaterial && CollarScan)
@@ -1100,17 +1120,21 @@ bool FitFace(FContender &F, double Scale)
                    nullptr, *(ID == 1 || ID == 5 ? FString::Printf(TEXT("/Game/Real/M_Portrait%d.M_Portrait%d"), ID, ID)
                                                  : FString::Printf(TEXT("/Game/Real/M_Dermis%d.M_Dermis%d"), ID, ID))));
     }
-    TArray<V> Globes;
+    TArray<V> Globes, InitialNormals;
     for (auto N : F.EyeIndices)
+    {
         Globes.Add(F.Neutral[N]);
-    F.Skin->CreateMeshSection_LinearColor(1, Globes, EyeTris, F.EyeNormals, F.IrisUV, F.WhiteUV, {}, {}, F.EyeTint, {},
+        InitialNormals.Add(F.Normal[N]);
+    }
+    F.Skin->CreateMeshSection_LinearColor(1, Globes, EyeTris, InitialNormals, F.IrisUV, F.WhiteUV, {}, {}, F.EyeTint, {},
                                           false);
     F.Skin->SetMaterial(1, LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Real/M_Cornea.M_Cornea")));
     F.Skin->RegisterComponent();
+    const int HairStyle = ID==0 && FParse::Param(FCommandLine::Get(),TEXT("WardSidePart")) ? 6 : ID;
     if (!FParse::Param(FCommandLine::Get(), TEXT("WardNoHair")))
         if (auto Asset =
                 LoadObject<UGroomAsset>(nullptr, ID == 5 ? TEXT("/Game/Real/MisakiBob.MisakiBob")
-                                                         : *FString::Printf(TEXT("/Game/Real/Hair%d.Hair%d"), ID, ID)))
+                                                         : *FString::Printf(TEXT("/Game/Real/Hair%d.Hair%d"), HairStyle, HairStyle)))
         {
             auto Hair = NewObject<UGroomComponent>(F.Body);
             Hair->SetupAttachment(F.Head);
@@ -1278,6 +1302,8 @@ void AWardHUD::AnimateFace(int I, const FRotator* Probe)
     {
         for (auto &Ref : F.BindPose)
             Ref = Rig->FitRest(Ref);
+        for (int K=0; K<F.ToothMask.Num(); ++K)
+            F.ToothMask[K].X = Rig->EnamelWeight(F.BindIndices[K]);
         F.Fitted = true;
     }
     bool Solved =
@@ -1294,8 +1320,8 @@ void AWardHUD::AnimateFace(int I, const FRotator* Probe)
             Pose[N].Y += FMath::Sign(Pose[N].Y) * (.12 * Smile * W.Z - .11 * W.Y * Hurt);
             if (FMath::Abs(EyeZ) < 1.5 && W.X > .02)
             {
-                double Fold = W.X * Squint * FMath::Max(0., 1. - FMath::Abs(EyeZ) / 1.5);
-                Pose[N].Z -= EyeZ * Fold;
+                double Fold = W.X * Squint;
+                Pose[N].Z -= EyeZ * Fold * F.EyeAxes.Z;
                 UV[N].Y -= Fold * (F.Portrait > 2 ? .054 : .009);
             }
         }
@@ -1310,14 +1336,15 @@ void AWardHUD::AnimateFace(int I, const FRotator* Probe)
         Pose[N] = FMath::Lerp(Pose[N], Undo.RotateVector(F.Neutral[N]), Mix);
         Normals[N] = FMath::Lerp(Normals[N], Undo.RotateVector(F.Normal[N]), Mix).GetSafeNormal();
     }
-    F.Skin->UpdateMeshSection_LinearColor(0, Pose, Normals, UV, F.CollarUV, F.Pores, {}, F.Complexion, {}, false);
+    F.Skin->UpdateMeshSection_LinearColor(0, Pose, Normals, UV, F.CollarUV, F.Pores, F.ToothMask, F.Complexion, {}, false);
     TArray<V> Globes, Glints;
     const auto Look = R(FacePose.EyePitch, FacePose.EyeYaw, 0).Quaternion();
     for (int K = 0; K < F.EyeIndices.Num(); K++)
     {
         int N = F.EyeIndices[K];
-        Globes.Add(F.EyeCenters[K] + Look.RotateVector(Pose[N] - F.EyeCenters[K]));
-        Glints.Add(Look.RotateVector(F.EyeNormals[K]));
+        const V Center = F.EyeCenters[F.Neutral[N].Y < 0. ? 0 : 1];
+        Globes.Add(WardOrbits::LookAt(Pose[N], Center, F.EyeAxes, Look));
+        Glints.Add(WardOrbits::Normal(Look.RotateVector(F.EyeNormals[K]), F.EyeAxes));
     }
     F.Skin->UpdateMeshSection_LinearColor(1, Globes, Glints, F.IrisUV, F.WhiteUV, {}, {}, F.EyeTint, {}, false);
 }
@@ -1345,29 +1372,9 @@ void AWardHUD::Make(int I, int Job, int PortraitOverride)
     if (Job == 1)
     {
         F.Cart = Joint(A, A->GetRootComponent(), V::ZeroVector);
-        for (int S : {-1, 1})
-        {
-            Part(A, {62, S * 31., 58}, {52, 3, 89}, Steel, 0, 0, F.Cart);
-            for (int T : {-1, 1})
-            {
-                Part(A, {62 + T * 21., S * 28., 11}, {16, 7, 16}, Ink, 1, 0, F.Cart);
-                Part(A, {62 + T * 21., S * 28., 11}, {9, 9, 9}, Steel, 1, 0, F.Cart);
-            }
-            Part(A, {62, S * 27., 104}, {52, 3, 6}, Steel, 0, 0, F.Cart);
-        }
-        for (int N = 0; N < 4; N++)
-        {
-            Part(A, {62, 0, 29. + N * 19}, {48, 59, 18}, N == 0 ? 0x407882 : 0xd5ddd9, 0, 0, F.Cart);
-            Part(A, {37, 0, 29. + N * 19}, {3, 24, 3}, Steel, 0, 0, F.Cart);
-        }
-        Part(A, {62, 0, 99}, {55, 67, 5}, Steel, 0, 0, F.Cart);
-        Part(A, {35, 0, 107}, {5, 67, 5}, Ink, 0, 0, F.Cart);
-        for (int K = 0; K < 3; K++)
-            Part(A, {69, K * 14. - 15, 110}, {9, 9, 17}, Snow, 2, 0, F.Cart);
-
+        InstallFittings(A, F.Cart, WardCorridor::Group::Trolley);
         F.Cart->SetVisibility(false, true);
     }
-    double Scale = (Job == 0 ? 177. : Job == 1 ? 165. : 181.) / 1213.;
     auto BodyRoot = A->GetRootComponent();
     int Cast[4] = {0, 3, 4, 5};
     int Teams[4][3] = {{0, 5, 3}, {3, 5, 4}, {4, 5, 0}, {5, 0, 4}};
@@ -1379,15 +1386,10 @@ void AWardHUD::Make(int I, int Job, int PortraitOverride)
         F.Portrait = PortraitOverride;
     if (Series)
         return;
-    if (F.Portrait == 5)
-        Scale = 164. / 1213.;
-    if (F.Portrait == 3)
-        Scale *= .975;
-    if (F.Portrait == 4)
-        Scale *= 1.018;
+    const double Scale = WardBody::BodyScale(F.Portrait);
     F.BodyScale = Scale;
     F.Walk = FMath::Fmod(I * .137f, 1.f);
-    F.Head = Joint(A, BodyRoot, V(0, 0, 1036 * Scale));
+    F.Head = Joint(A, BodyRoot, V(0, 0, WardBody::FitNeck(Anatomy,F.Portrait).Height() * Scale));
     bool Ready = FitFace(F, Scale);
     AnatomySection(A, BodyRoot, Job, F.Portrait, 0, Ready ? 200 : 0, 800, V::ZeroVector, Scale, &F);
     if (Job)
@@ -1396,21 +1398,21 @@ void AWardHUD::Make(int I, int Job, int PortraitOverride)
         Part(A, V(79, -48, 905) * Scale, V(1.2, 6.2, 3.4) * BadgeScale, 0xe8ece8);
         Part(A, V(84, -48, 911) * Scale, V(.5, 4.8, .6) * BadgeScale, 0x446d73);
     }
-    double Breadth=WardBody::Select(WardBody::Breadths,F.Portrait);
     for (int K = 0; K < 2; K++)
     {
-        double SignSide = (K ? -1. : 1.) * Breadth;
-        V Shoulder = V(0, SignSide * 123, 1231 - 276) * Scale;
-        V Elbow = V(0, SignSide * 172, 1231 - 443) * Scale;
-        V Hip = V(0, SignSide * 62, 1231 - 654) * Scale;
-        V Knee = V(0, SignSide * 77, 1231 - 905) * Scale;
+        const auto Sleeve = WardBody::FitLimb(Anatomy, Job, 1 + K, F.Portrait);
+        const auto Leg = WardBody::FitLimb(Anatomy, Job, 3 + K, F.Portrait);
+        V Shoulder = V(0, Sleeve.Root, WardBody::BaseRow - WardBody::ShoulderRow) * Scale;
+        V Elbow = V(0, Sleeve.Bend, WardBody::BaseRow - WardBody::ElbowRow) * Scale;
+        V Hip = V(0, Leg.Root, WardBody::BaseRow - WardBody::HipRow) * Scale;
+        V Knee = V(0, Leg.Bend, WardBody::BaseRow - WardBody::KneeRow) * Scale;
         F.Arms[K] = Joint(A, BodyRoot, Shoulder);
         F.Elbows[K] = Joint(A, F.Arms[K], Elbow - Shoulder);
         F.Legs[K] = Joint(A, BodyRoot, Hip);
         F.Knees[K] = Joint(A, F.Legs[K], Knee - Hip);
         AnatomySection(A, F.Arms[K], Job, F.Portrait, 1 + K, 230, 750, Shoulder, Scale, &F, Elbow);
         // Continuous skinned trousers avoid two overlapping rigid knee caps.
-        AnatomySection(A, F.Legs[K], Job, F.Portrait, 3 + K, 570, 1240, Hip, Scale, &F, Knee);
+        AnatomySection(A, F.Legs[K], Job, F.Portrait, 3 + K, 570, 1240, Hip, Scale, &F, Knee, Leg.LastRow);
     }
 }
 
@@ -2666,6 +2668,12 @@ void AWardHUD::DrawHUD()
     for (int J = 0; J < (Mode ? 6 : Lineup ? 4 : 3); J++)
         AnimateFace(J);
     Ceiling->SetActorHiddenInGame(!Mode || !ShoulderView);
+    // 対戦中だけ診察室の自動扉を動かす。病室のノック、カーテン、当たり判定には干渉しない。
+    if (Mode==1 && ShoulderView && ExamDoor.Step(People[0].P.X,People[0].P.Y,Dt,Options[19]!=0))
+        for (int Index=0; Index<2; ++Index)
+            if (ExamLeaves[Index])
+                ExamLeaves[Index]->SetRelativeLocation(V(WardCorridor::ExamX,
+                    WardCorridor::ExamY+(Index?1.:-1.)*ExamDoor.Offset(),0));
     UpdateAtmosphere();
     Show();
     if (LastDrawnMode != Mode)

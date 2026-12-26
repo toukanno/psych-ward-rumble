@@ -27,6 +27,21 @@ class Integration(unittest.TestCase):
                 for header in re.findall(r'^#include "([^"]+\.inl)"',source,re.M):
                     self.assertTrue((SOURCE/header).is_file(),header)
 
+    def test_character_assets_stay_in_sync(self):
+        import VerifyGraphics59
+        game=(SOURCE/"WardMode.cpp").read_text(encoding="utf8")
+        build=(ROOT/"Build.cmd").read_text(encoding="utf8")
+        portrait=(ROOT/"Tools/Portrait.py").read_text(encoding="utf8")
+        for text in (game,build,portrait,(ROOT/"Tools/SkinPreview.py").read_text(encoding="utf8")):
+            self.assertIn("M_WardFaceSeamV2_",text)
+        for i in range(6):
+            self.assertIn("M_WardFaceSeamV2_"+str(i),VerifyGraphics59.REAL)
+        self.assertIn("Hair6",VerifyGraphics59.REAL)
+        self.assertIn("Hair6",build)
+        self.assertIn("Hair6",portrait)
+        self.assertEqual(game.count("F.CollarUV, F.Pores, F.ToothMask,"),2)
+        self.assertIn("WardSidePart",game)
+
     def test_ledger_and_evidence_rules(self):
         states=OfflineGraphicsLoop.ledger(ROOT)
         self.assertEqual(sum(states.values()),200)

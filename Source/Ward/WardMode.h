@@ -4,6 +4,7 @@
 #include "GameFramework/HUD.h"
 #include "WardSecondary.h"
 #include "WardExpression.h"
+#include "WardCorridor.h"
 #include "WardMode.generated.h"
 
 class UPointLightComponent;
@@ -42,10 +43,12 @@ struct FContender
     TArray<uint32> TorsoNearIndices, TorsoFarIndices;
     bool ReducedTorso = false;
     double FaceScale = 1, BodyScale = .145;
-    TArray<FVector2D> FaceUV, CollarUV, Pores;
+    TArray<FVector2D> FaceUV, CollarUV, Pores, ToothMask;
     TArray<FLinearColor> Complexion;
     TArray<int> EyeIndices;
-    TArray<FVector> EyeNormals, EyeCenters;
+    TArray<FVector> EyeNormals;
+    FVector EyeAxes = FVector(1.);
+    FVector EyeCenters[2]{};
     TArray<FVector2D> IrisUV, WhiteUV;
     TArray<FLinearColor> EyeTint;
     TArray<FVector4f> Muscles;
@@ -179,6 +182,9 @@ class AWardHUD : public AHUD
     void DrawPoseQA();
     void DrawFacilityQA();
     void DrawHandQA();
+    void InstallFittings(AActor *Host, USceneComponent *Mount, WardCorridor::Group Group);
+    USceneComponent *ExamLeaves[2]{};
+    WardCorridor::AutoDoor ExamDoor;
     void ApplyDetailQuality();
     TArray<TWeakObjectPtr<UStaticMeshComponent>> DistantDecor;
     void ApplyLighting();

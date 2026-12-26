@@ -140,9 +140,12 @@ V AWardHUD::BehindPlayer(V P,R Direction,double Side,float Dt,float& Length) con
 }
 void AWardHUD::BuildBays()
 {
+    static_assert(WardCorridor::HallEdge==Threshold);
     // 西棟は天井と一緒に切り替える。俯瞰カメラや人物撮影時には非表示。
     if (!Series)
     {
+        InstallFittings(Room, Room->GetRootComponent(), WardCorridor::Group::Floor);
+        InstallFittings(Ceiling, Ceiling->GetRootComponent(), WardCorridor::Group::Header);
         TMap<int,UInstancedStaticMeshComponent*> Batches;
         WardWing::Build([&](const WardWing::Piece &Piece) {
             auto &Batch=Batches.FindOrAdd(Piece.Batch());
@@ -189,6 +192,24 @@ void AWardHUD::BuildBays()
         Plaque(-1085,-487,281,TEXT("EXAM  03"));
         Plaque(-1085,487,281,TEXT("DINING"));
         Plaque(-1230,1135,228,TEXT("WC"));
+        // 背景の診察室は両引き戸。開閉中も上部の開口から室内が見える。
+        const double EntryX=WardCorridor::ExamX, EntryY=WardCorridor::ExamY;
+        Part(Ceiling,V(EntryX,EntryY,246),V(10,409,12),WardWing::Graphite);
+        Part(Ceiling,V(EntryX+6,EntryY,246),V(5,16,4),WardWing::Cool);
+        for(int Index=0;Index<2;++Index)
+        {
+            const double Side=Index?1.:-1.;
+            auto Leaf=Joint(Ceiling,Ceiling->GetRootComponent(),
+                            V(EntryX,EntryY+Side*ExamDoor.Offset(),0));
+            ExamLeaves[Index]=Leaf;
+            const double Width=WardCorridor::LeafWidth;
+            Part(Ceiling,V(0,0,44),V(4,Width,86),WardWing::Teal,0,0,Leaf);
+            Part(Ceiling,V(0,0,90),V(5,Width,6),WardWing::Wood,0,0,Leaf);
+            Part(Ceiling,V(0,0,232),V(4,Width,14),WardWing::Plaster,0,0,Leaf);
+            for(int Edge:{-1,1})
+                Part(Ceiling,V(0,Edge*(Width*.5-2),159),V(4,4,132),WardWing::Trim,0,0,Leaf);
+            Part(Ceiling,V(0,0,125),V(3,Width-8,5),WardWing::Teal,0,0,Leaf);
+        }
     }
     Lounge = Root();
     Lounge->SetActorHiddenInGame(true);
@@ -233,7 +254,8 @@ void AWardHUD::BuildBays()
             Box(J * 187, 0, 156, {155, 18, 312}, 0xeee9da);
             Box(J * 187, -10, 56, {155, 4, 112}, 0x9cad9f);
             Box(J * 187, -15, 109, {156, 6, 7}, 0x966c44);
-            Box(J * 111, 0, 119, {9, 26, 238}, Color);
+            Box(J * (WardCorridor::Opening+9)*.5, 0, WardCorridor::DoorHeight*.5,
+                {9, 26, WardCorridor::DoorHeight}, Color);
             Box(J * 187, -11, 8, {154, 5, 16}, Steel);
             Box(J * 253, 309, 98, {6, 580, 8}, 0xb18e63);
         }
@@ -334,6 +356,30 @@ void AWardHUD::BuildBays()
         double z = 13 * FMath::Cos(t) - 5 * FMath::Cos(2 * t) - 2 * FMath::Cos(3 * t) - FMath::Cos(4 * t);
         Part(Curtain, {x * 2.2, 0, 282 + z * 2.2}, {11, 11, 11}, 0xfa5676, 1, 2.4f);
     }
+}
+void AWardHUD::InstallFittings(AActor *Host, USceneComponent *Mount, WardCorridor::Group Group)
+{
+    if (Series) return;
+    // 所有者ごとに集約。ワゴンは従来のカートの可視性・向き・移動を継承する。
+    TMap<int,UInstancedStaticMeshComponent*> Batches;
+    WardCorridor::Build(Group,[&](const WardCorridor::Piece &Item) {
+        auto &Batch=Batches.FindOrAdd(Item.Batch());
+        if (!Batch)
+        {
+            auto Model=Part(Host,V::ZeroVector,V(100.),Item.Color,Item.Shape,0,Mount);
+            if (!Model) return;
+            Batch=NewObject<UInstancedStaticMeshComponent>(Host);
+            Batch->SetupAttachment(Mount);
+            Batch->SetStaticMesh(Model->GetStaticMesh());
+            Batch->SetMaterial(0,Model->GetMaterial(0));
+            Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Batch->SetCastShadow(Group==WardCorridor::Group::Trolley);
+            Batch->RegisterComponent();
+            Model->DestroyComponent();
+        }
+        Batch->AddInstance(FTransform(R(0,0,Item.Roll),V(Item.X,Item.Y,Item.Z),
+                                      V(Item.Depth,Item.Width,Item.Height)*.01f));
+    });
 }
 bool AWardHUD::Private(int I) const
 {

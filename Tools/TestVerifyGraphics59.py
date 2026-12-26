@@ -43,6 +43,8 @@ class Runner(unittest.TestCase):
         self.release = mock(verify.Release, "release", side_effect=self.build)
         self.simulate = mock(verify.Release, "release_suite", return_value=({}, {"0": {"matches": 90}}))
         self.run_tool = mock(verify.Release, "run", side_effect=self.measure)
+        mock(verify.AssetAudit, "scans", return_value={"level0RGBA8Bytes": 1024})
+        mock(verify.AssetAudit, "render_info", return_value={"r.Nanite": None})
         self.review = mock(verify.GraphicsReview, "generate", return_value=self.stage / "GraphicsReview.html")
         self.validate = mock(verify.VisualQA, "validate")
         self.compare = mock(verify.VisualQA, "compare", return_value={"count": 180, "visualReviewRequired": True})
