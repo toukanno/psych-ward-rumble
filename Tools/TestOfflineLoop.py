@@ -60,13 +60,41 @@ class OfflineLoop(unittest.TestCase):
     def test_build_uses_exact_stage_and_previous_neck_images(self):
         ref=self.root/'before'
         with patch.object(builds,'ROOT',self.root),patch.object(builds.subprocess,'run',side_effect=self.fake_release), \
-             patch.object(builds,'compare_stages',return_value={'count':343}) as compare:
+             patch.object(builds,'compare_stages',return_value={'count':343,'captureCount':613,
+                          'missingFromBaseline':['DetailAfter','DetailBefore','DoorQA']}) as compare:
             current=builds.run_build(ref)
         self.assertEqual(current,self.root/'Saved/Release/Ward03-Local-TEST')
         compare.assert_called_once_with(ref,current)
         run=next((self.root/'Saved/GraphicsBuilds').iterdir())
         self.assertEqual(json.loads((run/'comparison.json').read_text(encoding='utf8'))['count'],343)
-        self.assertTrue(json.loads((run/'report.json').read_text(encoding='utf8'))['visualReviewRequired'])
+        report=json.loads((run/'report.json').read_text(encoding='utf8'))
+        self.assertTrue(report['visualReviewRequired'])
+        self.assertEqual((report['captureCount'],report['comparisonCount']),(613,343))
+        self.assertIn('DoorQA',report['missingFromBaseline'])
+
+    def test_markers_alone_never_establish_baseline(self):
+        with patch.object(builds,'ROOT',self.root),patch.object(builds.subprocess,'run',side_effect=self.fake_release):
+            self.assertIsNone(builds.run_build())
+        log=next((self.root/'Saved/GraphicsBuilds').glob('*/report.json'))
+        self.assertFalse(json.loads(log.read_text(encoding='utf8'))['buildAndCapturesVerified'])
+
+    def test_previous_receipt_is_rejected(self):
+        old=self.root/'Saved/Release/Ward03-Local-STALE'
+        old.mkdir(parents=True)
+        def stale(cmd,**kwargs):
+            Path(cmd[-1]).write_text(str(old),encoding='utf8')
+        with patch.object(builds,'ROOT',self.root),patch.object(builds.subprocess,'run',side_effect=stale), \
+             patch.object(builds,'stage_captures') as validate:
+            self.assertIsNone(builds.run_build())
+            validate.assert_not_called()
+
+    def test_edit_during_comparison_does_not_replace_baseline(self):
+        with patch.object(builds,'ROOT',self.root),patch.object(builds.subprocess,'run',side_effect=self.fake_release), \
+             patch.object(builds,'fingerprint',side_effect=['A','A','B']), \
+             patch.object(builds,'compare_stages',return_value={'count':613,'captureCount':613,'missingFromBaseline':[]}):
+            self.assertIsNone(builds.run_build(self.root/'before'))
+        log=next((self.root/'Saved/GraphicsBuilds').glob('*/report.json'))
+        self.assertIn('during image comparison',json.loads(log.read_text(encoding='utf8'))['failure'])
 
     def test_build_in_progress_edit_excluded_from_baseline(self):
         with patch.object(builds,'ROOT',self.root),patch.object(builds.subprocess,'run',side_effect=self.fake_release), \
@@ -99,6 +127,22 @@ class OfflineLoop(unittest.TestCase):
             self.assertNotEqual(current,previous)
             path.write_bytes(b"edited")
             self.assertNotEqual(loop.fingerprint(self.root),current)
+
+    def test_cast_and_base_material_are_watched_but_generated_files_are_not(self):
+        previous=loop.fingerprint(self.root)
+        content=self.root/"Content"
+        (content/"Real").mkdir(parents=True)
+        (content/"Real/M_WardFaceSeamV1_1.uasset").write_bytes(b"generated")
+        self.assertEqual(loop.fingerprint(self.root),previous)
+        for asset in ("M_Ward.uasset","Real/WardCast4_Head.uasset"):
+            path=content/asset
+            path.write_bytes(b"fixture")
+            changed=loop.fingerprint(self.root)
+            self.assertNotEqual(changed,previous)
+            path.write_bytes(b"updated")
+            self.assertNotEqual(loop.fingerprint(self.root),changed)
+            path.unlink()
+            self.assertEqual(loop.fingerprint(self.root),previous)
 
     def test_report_matches_watched_source(self):
         report=loop.run_once()

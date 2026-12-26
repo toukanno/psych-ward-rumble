@@ -1,6 +1,7 @@
 #include "DNA.h"
 #include "RigInstance.h"
 #include "SharedRigRuntimeContext.h"
+#include "WardRigGuard.h"
 
 // Sequential evaluation on the HUD game thread. All actors share the bind pose.
 struct FWardRig
@@ -69,6 +70,8 @@ struct FWardRig
     bool Tested = false;
     explicit FWardRig(int32 Portrait)
     {
+        if (Portrait < 0 || Portrait >= 6)
+            return;
         FParse::Value(FCommandLine::Get(), TEXT("WardFace="), Input);
         auto Path = FString::Printf(TEXT("/Game/Real/WardCast%d_Head.WardCast%d_Head"), Portrait, Portrait);
         auto DNA = LoadObject<UDNA>(nullptr, *Path, nullptr, LOAD_NoWarn);
@@ -93,19 +96,21 @@ struct FWardRig
         FMemoryReader Ar(Data);
         int Count = 0, Verts = 0;
         Ar << Count << Verts;
-        if (Count <= 0 || Count > 4096 || Verts <= 0 || Verts > 100000)
+        if (Ar.IsError() || Count <= 0 || Count > 4096 || Verts <= 0 || Verts > 100000)
             return;
         for (int i = 0; i < Count; i++)
         {
             FBone B;
             int Len = 0;
             Ar << B.Parent << Len;
-            if (Len < 1 || Len > 255 || B.Parent >= i || B.Parent < -1)
+            if (Ar.IsError() || Len < 1 || Len > 255 || B.Parent >= i || B.Parent < -1)
                 return;
             char Name[256] = {};
             Ar.Serialize(Name, Len);
             float T[7] = {};
             Ar.Serialize(T, sizeof(T));
+            if (Ar.IsError() || !WardRigGuard::ValidBind(T))
+                return;
             B.Local = FTransform(FQuat(T[3], T[4], T[5], T[6]).GetNormalized(), FVector(T[0], T[1], T[2]));
             B.World = B.Parent < 0 ? B.Local : B.Local * Bones[B.Parent].World;
             B.Inverse = B.World.Inverse();
@@ -129,16 +134,23 @@ struct FWardRig
         {
             int Size = 0;
             Ar << Size;
-            if (Size < 0 || Size > 64)
+            if (Ar.IsError() || Size < 0 || Size > 64)
                 return;
+            double TotalWeight = 0.;
             while (Size--)
             {
                 FLink L{};
                 Ar << L.Bone << L.Weight;
-                if (!Bones.IsValidIndex(L.Bone))
+                if (Ar.IsError() || !Bones.IsValidIndex(L.Bone) || !WardRigGuard::ValidWeight(L.Weight))
                     return;
+                L.Weight = FMath::Clamp(L.Weight, 0.f, 1.f);
+                TotalWeight += L.Weight;
                 W.Add(L);
             }
+            const float Factor = WardRigGuard::WeightScale(TotalWeight);
+            if (Factor != 1.f)
+                for (auto &Influence : W)
+                    Influence.Weight *= Factor;
         }
         if (Ar.IsError() || !Ar.AtEnd() || !Mapped)
             return;
@@ -149,7 +161,8 @@ struct FWardRig
     bool Solve(FContender &F, TArray<FVector> &Pose, float Blink, float Brow, float Smile, float Jaw, float Hurt,
                bool Player)
     {
-        if (!Instance)
+        if (!Instance || !Context || !Context->RigLogic || Pose.Num() != F.BindIndices.Num() ||
+            Pose.Num() != F.BindPose.Num() || Pose.Num() != F.Neutral.Num() || !FMath::IsFinite(F.FaceScale))
             return false;
         float Values[21] = {Jaw};
         for (int k = 0; k < 2; k++)
@@ -169,19 +182,22 @@ struct FWardRig
         bool Captured = false;
         if (Player && !Input.IsEmpty())
         {
-            TArray<uint8> Buf;
             const double Age=(FDateTime::UtcNow()-IFileManager::Get().GetTimeStamp(*Input)).GetTotalSeconds();
-            if (Age>=-.05 && Age<.75 && FFileHelper::LoadFileToArray(Buf,*Input) && Buf.Num()==int32(sizeof(Values)))
+            if (Age>=-.05 && Age<.75)
             {
-                // 片側だけ壊れた入力を採用せず、フレーム全体を既定の表情へ戻す。
-                float Raw[21];
-                FMemory::Memcpy(Raw,Buf.GetData(),sizeof(Raw));
-                Captured=WardExpression::CaptureFrame(Raw,Values);
+                // 外部入力は21チャンネル分だけ読み、途中で切れた場合は既定の表情を保つ。
+                TUniquePtr<FArchive> CaptureStream(IFileManager::Get().CreateFileReader(*Input));
+                if (CaptureStream && CaptureStream->TotalSize() == int64(sizeof(Values)))
+                {
+                    float Raw[21] = {};
+                    CaptureStream->Serialize(Raw, sizeof(Raw));
+                    Captured = !CaptureStream->IsError() && WardExpression::CaptureFrame(Raw,Values);
+                }
             }
         }
         auto Set = [&](const FString &Key, float A) {
             if (auto Id = Controls.Find(FString(TEXT("CTRL_expressions.")) + Key))
-                Instance->SetRawControl(*Id, FMath::Clamp(A, 0.f, 1.f));
+                Instance->SetRawControl(*Id, WardRigGuard::Control(A));
         };
         Set(TEXT("jawOpen"), Values[0]);
         const TCHAR *Keys[] = {
@@ -193,14 +209,20 @@ struct FWardRig
                 Set(FString(Keys[j]) + (k ? TEXT("R") : TEXT("L")), Values[1 + k * 10 + j]);
         Context->RigLogic->Calculate(Instance.Get());
         auto D = Instance->GetJointOutputs();
+        if (!D.IsValidIndex(9))
+            return false;
         auto Blends=Instance->GetBlendShapeOutputs();
         Correction.Reset();Correction.AddZeroed(5999);
         double MorphPeak=0;
         for(const auto &Shape:Shapes){
             if(!Blends.IsValidIndex(Shape.Channel))continue;
             float A=Blends[Shape.Channel];
-            if(!FMath::IsFinite(A)||FMath::Abs(A)<.0001f)continue;
-            for(const auto &O:Shape.Offsets)Correction[O.Vertex]+=O.Delta*A;
+            if(!FMath::IsFinite(A))return false;
+            if(FMath::Abs(A)<.0001f)continue;
+            for(const auto &O:Shape.Offsets){
+                Correction[O.Vertex]+=O.Delta*A;
+                if(Correction[O.Vertex].ContainsNaN())return false;
+            }
         }
         for (auto &B : Bones)
         {
@@ -208,6 +230,8 @@ struct FWardRig
             if (B.Joint >= 0 && D.IsValidIndex(10 * B.Joint + 9))
             {
                 auto A = D.GetData() + 10 * B.Joint;
+                if (!WardRigGuard::ValidOutput(A))
+                    return false;
                 L.AddToTranslation(FVector(A[0], A[1], A[2]));
                 FQuat Q(A[3], A[4], A[5], A[6]);
                 if (Q.IsNormalized())
@@ -215,14 +239,20 @@ struct FWardRig
                 L.SetScale3D(FVector(1 + A[7], 1 + A[8], 1 + A[9]));
             }
             B.World = B.Parent < 0 ? L : L * Bones[B.Parent].World;
+            if (B.World.ContainsNaN())
+                return false;
         }
         for (auto &B : Bones)
             B.World = B.Inverse * B.World;
         double Peak = 0;
         for (int n = 0; n < Pose.Num(); n++)
         {
+            // 途中で異常が見つかったら、既に動かした頂点も戻して代替表情の二重適用を防ぐ。
             if (!Weights.IsValidIndex(F.BindIndices[n]))
-                continue;
+            {
+                Pose = F.Neutral;
+                return false;
+            }
             auto Ref = F.BindPose[n];
             FVector Offset = Correction.IsValidIndex(F.BindIndices[n])? FVector(Correction[F.BindIndices[n]]):FVector::ZeroVector;
             MorphPeak=FMath::Max(MorphPeak,Offset.Size());
@@ -230,7 +260,10 @@ struct FWardRig
             for (auto &L : Weights[F.BindIndices[n]])
                 Delta += (Bones[L.Bone].World.TransformPosition(Ref+Offset) - Ref) * L.Weight;
             if (Delta.ContainsNaN())
-                continue;
+            {
+                Pose = F.Neutral;
+                return false;
+            }
             Peak = FMath::Max(Peak, Delta.Size());
             Pose[n] += FVector(Delta.Y, Delta.X, Delta.Z).GetClampedToMaxSize(4.) * F.FaceScale;
         }

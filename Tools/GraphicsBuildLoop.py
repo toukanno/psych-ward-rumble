@@ -8,7 +8,7 @@ import tempfile
 import time
 
 from OfflineGraphicsLoop import ROOT, fingerprint, wait_for_edit
-from VisualQA import compare_stages
+from VisualQA import compare_stages, stage_captures
 
 
 def run_build(previous=None):
@@ -20,26 +20,34 @@ def run_build(previous=None):
     try:
         # 毎回新しいプロセスで起動し、前回のPythonモジュールや撮影結果を再利用しない。
         receipt = work/'stage.txt'
+        release_root=(ROOT/'Saved/Release').resolve()
+        existing={p.name for p in release_root.glob('Ward03-Local-*')}
         cmd = [sys.executable, '-B', str(ROOT/'Tools/Release.py'), '--local',
                '--graphics-preview', '--stage-receipt', str(receipt)]
         with (work/'build.log').open('wb') as log:
             subprocess.run(cmd, check=True, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
         stage = Path(receipt.read_text(encoding='utf8')).resolve()
-        if stage.parent != (ROOT/'Saved/Release').resolve() or not stage.name.startswith('Ward03-Local-'):
+        if stage.parent != release_root or not stage.name.startswith('Ward03-Local-') or stage.name in existing:
             raise RuntimeError('Unexpected release location')
         info['stage'] = str(stage)
-        current = stage/'VisualQA/Saved'
-        if not (stage/'DetailComparison.json').is_file() or not (current/'VisualQAComplete.txt').is_file():
-            raise RuntimeError('Missing visual capture or detail comparison')
         if fingerprint(ROOT) != start:
             raise RuntimeError('Sources changed during the build. Results excluded from baseline.')
         if previous is not None:
             info['previous'] = str(previous)
             result = compare_stages(previous, stage)
+            info['captureCount'] = result['captureCount']
+            info['comparisonCount'] = result['count']
+            info['missingFromBaseline'] = result['missingFromBaseline']
             (work/'comparison.json').write_text(json.dumps(result,indent=2),encoding='utf8')
+        else:
+            # 初回も全撮影群と、同一ビルド内の比較結果を検証してから基準にする。
+            groups=stage_captures(stage)
+            info['captureCount']=sum(group['count'] for group in groups.values())
+        if fingerprint(ROOT) != start:
+            raise RuntimeError('Sources changed during image comparison. Results excluded from baseline.')
         info['buildAndCapturesVerified'] = True
         return stage
-    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
         info['failure'] = str(exc)
         return None
     finally:

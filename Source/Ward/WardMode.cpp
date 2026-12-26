@@ -161,11 +161,11 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
             }
             else
                 Depth = WardBody::WristDepth(Y, Width);
-            if (!Section && Lo > 0 && Y < 217)
+            if (!Section && Lo > 0 && Y < 225)
             {
                 double T = FMath::SmoothStep(200., 217., Y);
                 Middle *= T;
-                Width = FMath::Lerp(WardSeam::Width(Portrait), Width, T);
+                Width = WardSeam::CollarWidth(Job,WardSeam::Width(Portrait),Y);
                 Depth = FMath::Lerp(30., Depth, T);
                 Shift = -6 * (1 - T);
             }
@@ -255,6 +255,10 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                 int Index = Row * Ring + Col;
                 V Across = Surface.Vertices[Row * Ring + FMath::Min(Col + 1, Cols)] -
                            Surface.Vertices[Row * Ring + FMath::Max(Col - 1, 0)];
+                // 同じ輪郭の端で片側差分を使うと、前後のパネルで法線が逆方向に傾く。
+                // 左右端の接線は楕円の幅によらず前後軸と平行。縦方向は実際の傾きを残す。
+                if (!Section && (Col==0 || Col==Cols))
+                    Across=V((Col==0) != (Back!=0) ? 1. : -1.,0.,0.);
                 V Along = Surface.Vertices[FMath::Min(Row + 1, Rows - 1) * Ring + Col] -
                           Surface.Vertices[FMath::Max(Row - 1, 0) * Ring + Col];
                 V N = V::CrossProduct(Across, Along).GetSafeNormal();
@@ -931,6 +935,12 @@ struct FHeadSource
 {
     TArray<V> Positions;
     TArray<FIntVector> Faces;
+    TMap<int,int> Loop;
+    int SlotOf(int Index) const
+    {
+        const int *Slot=Loop.Find(Index);
+        return Slot ? *Slot : -1;
+    }
     FHeadSource()
     {
         TArray<uint8> Bytes;
@@ -945,16 +955,31 @@ struct FHeadSource
         {
             float X, Y, Z;
             File << X << Y << Z;
+            if (File.IsError() || !FMath::IsFinite(X) || !FMath::IsFinite(Y) || !FMath::IsFinite(Z)) return;
             Positions.Add(V(X, Y, Z));
         }
+        // Ordered LOD2 bottom edge, 25 segments per half, paired with the torso.
+        static const int Rim[] = {2987, 5857, 5858, 5859, 5860, 5845, 5846, 5847, 5848, 5833, 5834, 5728, 5729,
+                                  5766, 5908, 5907, 5922, 5921, 5964, 5961, 5974, 5975, 5976, 5960, 5959, 3008,
+                                  3009, 3010, 3048, 3047, 3046, 3011, 3014, 2850, 2851, 2836, 2837, 2695, 2658,
+                                  2657, 2763, 2762, 2777, 2776, 2775, 2774, 2789, 2788, 2787, 2786};
+        static_assert(sizeof(Rim)/sizeof(Rim[0])==WardSeam::Count);
+        for (int K=0; K<WardSeam::Count; ++K)
+            Loop.Add(Rim[K], (K+12)%WardSeam::Count);
+        WardSeam::Boundary Ring;
+        TArray<FIntVector> Loaded;
+        Loaded.Reserve(Num);
         for (int32 I = 0; I < Num; I++)
         {
             int32 A, B, C;
             File << A << B << C;
-            if (A >= 0 && B >= 0 && C >= 0 && A < Count && B < Count && C < Count &&
-                FMath::Min3(Positions[A].Z, Positions[B].Z, Positions[C].Z) > 145.5)
-                Faces.Add(FIntVector(A, B, C));
+            if (File.IsError() || A<0 || B<0 || C<0 || A>=Count || B>=Count || C>=Count) return;
+            if (FMath::Min3(Positions[A].Z, Positions[B].Z, Positions[C].Z)<=145.5) continue;
+            if (A<5999) Ring.Triangle(SlotOf(A),SlotOf(B),SlotOf(C));
+            Loaded.Add(FIntVector(A,B,C));
         }
+        // 不完全なメッシュを部分的に表示せず、従来の一体型の人物表示へ戻す。
+        if (File.AtEnd() && Ring.Complete()) Faces=MoveTemp(Loaded);
     }
 };
 } // namespace
@@ -979,19 +1004,8 @@ bool FitFace(FContender &F, double Scale)
     TArray<int32> Indices;
     TMap<int, int> Seen, EyeSeen;
     TArray<int> EyeTris;
-    // Ordered LOD2 bottom edge, 25 segments per half, paired with the torso.
-    static const int Rim[] = {2987, 5857, 5858, 5859, 5860, 5845, 5846, 5847, 5848, 5833, 5834, 5728, 5729,
-                              5766, 5908, 5907, 5922, 5921, 5964, 5961, 5974, 5975, 5976, 5960, 5959, 3008,
-                              3009, 3010, 3048, 3047, 3046, 3011, 3014, 2850, 2851, 2836, 2837, 2695, 2658,
-                              2657, 2763, 2762, 2777, 2776, 2775, 2774, 2789, 2788, 2787, 2786};
-    TMap<int, int> Loop;
-    for (int K = 0; K < 50; K++)
-        Loop.Add(Rim[K], (K + 12) % 50);
-    auto SlotOf=[&](int Index)
-    {
-        const int *Slot=Loop.Find(Index);
-        return Slot?*Slot:-1;
-    };
+    const auto &Loop=Source.Loop;
+    auto SlotOf=[&](int Index){return Source.SlotOf(Index);};
     for (auto Triangle : Source.Faces)
     {
         if (Triangle.X >= 8243)
@@ -1073,13 +1087,14 @@ bool FitFace(FContender &F, double Scale)
             // Keep both sides of each triangle inside the same photograph.
             double Mix = Locked ? 1. : 1. - FMath::SmoothStep(147.7, 151.4, Z);
             Mix *= Locked ? 1. : 1. - FMath::SmoothStep(5.8, 9.8, Q.Y);
-            const auto Tex=WardSeam::Sample(F.Job,Back,S,Locked?1.:.5);
+            const auto Tex=WardSeam::Sample(F.Job,Back,S);
             F.CollarUV.Add({Tex.U,Tex.V});
             if (!Locked)
             {
                 double Taper = (1. - FMath::SmoothStep(147., 151.3, Z)) * (1. - FMath::SmoothStep(5.2, 8., Q.Y));
-                P.Y = FMath::Lerp(P.Y, (ID == 3 ? 4.5 : 3.96) * S, Taper);
-                P.X = FMath::Lerp(P.X, 4.1 * C - .96, Taper);
+                // 顎の形を残しつつ、首下端と同じ楕円に近づける。
+                P.Y = FMath::Lerp(P.Y, WardSeam::Width(ID)*.145*S, Taper);
+                P.X = FMath::Lerp(P.X, (30.*C-6.)*.145, Taper);
                 P.X += WardBody::NeckRelief(Z,Q.Y,Side);
             }
             FLinearColor CollarTint = WardCollarTint(ID, 200., S);
@@ -1133,6 +1148,16 @@ bool FitFace(FContender &F, double Scale)
                 Face * FMath::Exp(-FMath::Square((Z - 153.5) / 1.15) - FMath::Square((FMath::Abs(Side) - 2.1) / 1.6));
             F.Muscles.Add(FVector4f(Eye, Brow, Lip, Z));
         }
+    }
+    // 頭部の表裏に分かれた同一頂点では、首の肌だけ両写真の対応する端へ寄せる。
+    // 三角形内で表裏をまたぐと原画の背景を拾うので、別々のUV島は維持する。
+    for (int K=0; K<F.Neutral.Num(); ++K)
+    {
+        if (F.FaceRimSlots[K]>=0 || F.BindIndices[K]>=5999 || F.Complexion[K].A<=0.f) continue;
+        const bool Back=F.FaceRimBack[K]!=0;
+        if (!Seen.Contains(F.BindIndices[K]*2+int(!Back))) continue;
+        const auto Tex=WardSeam::Sample(F.Job,Back,F.Neutral[K].Y<0. ? -1. : 1.);
+        F.CollarUV[K]=FVector2D(Tex.U,Tex.V);
     }
     // Weld normal contributions across duplicated UV vertices while keeping the fixed rim analytic.
     TArray<V> Welded;

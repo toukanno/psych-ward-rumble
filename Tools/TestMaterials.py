@@ -2,6 +2,7 @@
 from pathlib import Path
 import runpy
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -182,6 +183,131 @@ class MaterialTests(unittest.TestCase):
         self.assertEqual(self.check(),1)
         self.stamp.write_text('{')
         self.assertEqual(self.check(),1)
+
+    def character_setup(self):
+        self.script=self.root/'Tools/Surfaces.py'
+        self.stamp=self.root/'Saved/WardGenerated/SurfaceStructure-v1.json'
+        for filename in ('Surfaces.py','Portrait.py'):
+            shutil.copyfile(SCRIPT.with_name(filename),self.script.with_name(filename))
+        self.ue.tools_run=[]
+        for filename in ('Head.py','Groom.py','Atmosphere.py'):
+            self.script.with_name(filename).write_text(
+                f'import unreal as u\nu.tools_run.append("{filename}")\n',encoding='utf8')
+        for name in ('TextureSampleParameter2D','TextureCoordinate','VertexColor','LinearInterpolate','OneMinus'):
+            setattr(self.ue,'MaterialExpression'+name,name)
+        self.ue.MaterialProperty.MP_NORMAL=4
+        self.ue.MaterialProperty.MP_SPECULAR=5
+        self.ue.MaterialSamplerType=types.SimpleNamespace(SAMPLERTYPE_NORMAL=1)
+        for name in [f'Scan{i}' for i in (0,1,2,3,4,5,6,8,9)]+[
+                'T_SkinMicroNormal','T_Iris001_01_D','T_EyeSclera_D']:
+            self.db['/Game/Real/'+name]=object()
+
+    def test_character_materials_preserve_cached_assets(self):
+        self.character_setup()
+        with patch.dict('os.environ',WARD_MATERIAL_CHECK=''):
+            self.generate()
+        self.assertEqual(self.ue.tools_run,['Head.py','Groom.py','Atmosphere.py'])
+        self.assertEqual(len(self.saved),19)
+        self.assertEqual(self.db['/Game/Real/M_Neck1'].nodes,5)
+        self.assertEqual(self.db['/Game/Real/M_WardFaceSeamV1_1'].nodes,15)
+        self.assertEqual(self.db['/Game/Real/M_Cornea'].nodes,8)
+        self.assertEqual(self.check(),0)
+        self.saved.clear()
+        self.ue.tools_run.clear()
+        self.stamp.unlink()
+        self.assertEqual(self.check(),1)
+        with patch.dict('os.environ',WARD_MATERIAL_CHECK='1'):
+            self.generate()
+        self.assertEqual(self.saved,[])
+        self.assertEqual(self.ue.tools_run,[])
+        self.assertEqual(self.check(),0)
+        self.path('/Game/Real/M_Neck1').write_bytes(b'changed')
+        self.assertEqual(self.check(),1)
+        self.db['/Game/Real/M_Neck1'].nodes=4
+        with patch.dict('os.environ',WARD_MATERIAL_CHECK='1'):
+            with self.assertRaisesRegex(RuntimeError,'incomplete Ward material'):self.generate()
+        self.assertFalse(self.stamp.exists())
+        self.assertEqual(self.saved,[])
+
+    def test_invalid_character_graph_or_redirector_is_not_overwritten(self):
+        self.character_setup()
+        with patch.dict('os.environ',WARD_MATERIAL_CHECK=''):
+            self.generate()
+        self.saved.clear()
+        self.db['/Game/Real/M_WardFaceSeamV1_1']=self.db['/Game/Real/M_WardFaceSeamV1_2']
+        with patch.dict('os.environ',WARD_MATERIAL_CHECK='1'):
+            with self.assertRaisesRegex(RuntimeError,'incomplete Ward material'):self.generate()
+        self.assertFalse(self.stamp.exists())
+        self.assertEqual(self.saved,[])
+
+    def test_character_save_and_connect_failures(self):
+        self.character_setup()
+        with patch.dict('os.environ',WARD_MATERIAL_CHECK=''):
+            self.lib.connect_material_expressions=lambda *args:False
+            with self.assertRaisesRegex(RuntimeError,'Cannot connect'):self.generate()
+            self.assertEqual(self.saved,[])
+            self.assertFalse(self.stamp.exists())
+            del self.db['/Game/Real/M_Scan0']
+            self.lib.connect_material_expressions=lambda *args:True
+            self.failure='/Game/Real/M_Neck1'
+            with self.assertRaisesRegex(RuntimeError,'Cannot save'):self.generate()
+            self.assertFalse(self.stamp.exists())
+            del self.db[self.failure]
+            self.failure=None
+            self.lib.connect_material_property=lambda expr,pin,prop:prop!=self.ue.MaterialProperty.MP_NORMAL
+            with self.assertRaisesRegex(RuntimeError,'Cannot connect'):self.generate()
+            self.assertFalse(self.stamp.exists())
+            self.assertNotIn('/Game/Real/M_WardFaceSeamV1_0',self.saved)
+            del self.db['/Game/Real/M_WardFaceSeamV1_0']
+            self.lib.connect_material_property=lambda *args:True
+            self.failure='/Game/Real/M_Cornea'
+            with self.assertRaisesRegex(RuntimeError,'Cannot save'):self.generate()
+            self.assertFalse(self.stamp.exists())
+
+    def test_bake_fails_on_stale_missing_and_malformed_outputs(self):
+        self.script=SCRIPT.with_name('BakeFaces.py')
+        path=self.root/'Saved/Expression-1.bin'
+        path.parent.mkdir()
+        path.write_bytes(struct.pack('<i',2))
+        self.ue.WardMode=types.SimpleNamespace(bake_expressions=lambda i:False)
+        with self.assertRaisesRegex(RuntimeError,'Cannot bake'):self.generate()
+        self.ue.WardMode.bake_expressions=lambda i:True
+        with self.assertRaisesRegex(RuntimeError,'not refreshed'):self.generate()
+        path.unlink()
+        with self.assertRaisesRegex(RuntimeError,'not refreshed'):self.generate()
+        self.ue.WardMode.bake_expressions=lambda i:bool(path.write_bytes(b'bad'))
+        with self.assertRaisesRegex(RuntimeError,'layers'):self.generate()
+        path.unlink()
+        self.ue.WardMode.bake_expressions=lambda i:bool(path.write_bytes(struct.pack('<i',2)))
+        with self.assertRaisesRegex(RuntimeError,'layers'):self.generate()
+
+    def test_bake_current_cast_only_and_reject_unregistered_faces(self):
+        self.script=SCRIPT.with_name('BakeFaces.py')
+        (self.root/'Saved').mkdir()
+        head='/Game/Real/WardCast3_Head'
+        self.path(head).write_bytes(b'head')
+        called=[]
+        def bake(style):
+            called.append(style)
+            layer=struct.pack('<ii3f',1,0,0.,0.,0.)
+            (self.root/'Saved'/f'Expression{style}.bin').write_bytes(struct.pack('<i',2)+layer+layer)
+            return True
+        self.ue.WardMode=types.SimpleNamespace(bake_expressions=bake)
+        with self.assertRaisesRegex(RuntimeError,'exists on disk'):self.generate()
+        self.assertEqual(called,[-1])
+        (self.root/'Saved/Expression-1.bin').unlink()
+        called.clear()
+        self.db[head]=object()
+        self.generate()
+        self.assertEqual(called,[-1,3])
+
+    def test_build_checks_cached_and_new_character_assets(self):
+        build=(SCRIPT.parents[1]/'Build.cmd').read_text(encoding='utf8')
+        key='Tools\\Surfaces.py" --check'
+        self.assertLess(build.index(key),build.index('set "WARD_MATERIAL_CHECK=1"'))
+        self.assertLess(build.index('-script="%~dp0Tools\\Surfaces.py"'),build.rindex(key))
+        self.assertIn('WardDNA.uasset" set "WARD_REFRESH=1"',build)
+        self.assertIn('WardDNA.uasset" exit /b 1',build)
 
 if __name__=='__main__':
     unittest.main()

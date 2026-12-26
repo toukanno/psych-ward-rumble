@@ -1,5 +1,7 @@
 """Offline tests for the screenshot manifest; all images are synthetic test fixtures."""
 import tempfile
+import json
+import shutil
 import unittest
 import sys
 import subprocess
@@ -42,20 +44,103 @@ class Captures(unittest.TestCase):
         with self.assertRaises(ValueError):
             VisualQA.compare_views(self.saved,self.saved,a,{'screenshots':[]})
 
+    def fixture_stage(self,stage):
+        # 実機画像の代用ではなく、構図の取り違えを検査するための合成データ。
+        def save(group,names,validator,**flags):
+            folder=stage/group/'Saved'
+            shots=folder/'Screenshots/Windows'
+            shots.mkdir(parents=True)
+            for i,name in enumerate(names):
+                color=(255,i,80 if group=='DetailAfter' else 100)
+                image=Image.new('RGB',VisualQA.SIZE,'black')
+                ImageDraw.Draw(image).rectangle((4,4,43,27),fill=color)
+                image.save(shots/name)
+            suite='VisualQA' if group.startswith('Detail') else group
+            (folder/f'{suite}Complete.txt').write_text(str(len(names)))
+            if suite=='VisualQA':
+                rows=['Portrait,Uniform,View,MaxGapCm,MinNormalDot,Samples,Valid,MaxUVPixels']
+                rows.extend(f'{p},{j},{v},0,1,52,1,0' for p,j,v,_ in VisualQA.expected(group!='VisualQA'))
+                (folder/'VisualSeam.csv').write_text('\n'.join(rows))
+            if group=='EnvironmentQA':
+                (folder/'EnvironmentMaterials.csv').write_text('Requests,Distinct\n120,4\n')
+            data=validator(folder)
+            data.update(flags)
+            (folder.parent/'manifest.json').write_text(json.dumps(data),encoding='utf8')
+
+        save('VisualQA',[name for *_,name in VisualQA.expected()],VisualQA.validate)
+        save('EnvironmentQA',[f'Env_M{i}_V{j}.png' for i in range(7) for j in range(3)],VisualQA.validate_environment)
+        save('PoseQA',[f'Pose_P{p}_A{a}_T{t}.png' for p in range(6) for a in range(5) for t in range(3)],VisualQA.validate_pose)
+        save('FacilityQA',[f'Facility_M{i}_V{j}.png' for i in range(8) for j in range(2)],VisualQA.validate_facility)
+        save('HandQA',[f'Hand_P{p}_M{m}_V{v}.png' for p in range(6) for m in range(3) for v in range(2)],VisualQA.validate_hand)
+        save('DoorQA',[f'Door_P{p}_J{j}_T{t}.png' for p in range(6) for j in range(3) for t in range(3)],VisualQA.validate_door)
+        for preview,group in enumerate(('DetailBefore','DetailAfter')):
+            save(group,[name for *_,name in VisualQA.expected(True)],lambda folder:VisualQA.validate(folder,True),
+                 detailShots=True,faceDetails=bool(preview),secondaryMotion=bool(preview),socks=bool(preview))
+        result=VisualQA.compare(stage/'DetailBefore/Saved',stage/'DetailAfter/Saved',True)
+        result['mode']='preview-flags-same-build'
+        (stage/'DetailComparison.json').write_text(json.dumps(result),encoding='utf8')
+
     def test_all_groups_have_matched_views(self):
-        groups={'VisualQA':180,'EnvironmentQA':21,'PoseQA':90,'FacilityQA':16,'HandQA':36}
-        for fn in ('validate','validate_environment','validate_pose','validate_facility','validate_hand'):
-            patch.object(VisualQA,fn,return_value={}).start()
-        def matched(left,right,*args):
-            self.assertEqual(left.parent.name,right.parent.name)
-            self.assertEqual(left.parent.parent.name,'old')
-            self.assertEqual(right.parent.parent.name,'new')
-            return {'count':groups[left.parent.name]}
-        with patch.object(VisualQA,'compare_views',side_effect=matched):
-            report=VisualQA.compare_stages(self.saved/'old',self.saved/'new')
-        self.assertEqual(report['count'],343)
+        old,new=self.saved/'old',self.saved/'new'
+        self.fixture_stage(new)
+        shutil.copytree(new,old)
+        report=VisualQA.compare_stages(old,new)
+        self.assertEqual(report['count'],613)
         self.assertTrue(report['visualReviewRequired'])
-        self.assertEqual(set(report['groups']),set(groups))
+        self.assertFalse(report['missingFromBaseline'])
+        self.assertEqual(report['groups']['DoorQA']['count'],54)
+        for key in ('DetailAfter','DetailBefore'):
+            self.assertEqual(report['groups'][key]['count'],108)
+            self.assertTrue(all(x['identical'] for x in report['groups'][key]['comparison']))
+        for group in ('DetailAfter','DetailBefore','DoorQA'):
+            shutil.rmtree(old/group)
+        (old/'DetailComparison.json').unlink()
+        legacy=VisualQA.compare_stages(old,new)
+        self.assertEqual(legacy['count'],343)
+        self.assertEqual(legacy['captureCount'],613)
+        self.assertEqual(legacy['missingFromBaseline'],['DetailAfter','DetailBefore','DoorQA'])
+        with self.assertRaisesRegex(RuntimeError,'must differ'):
+            VisualQA.compare_stages(new,new)
+
+    def test_mismatched_stage_evidence(self):
+        stage=self.saved/'stage'
+        self.fixture_stage(stage)
+        groups=VisualQA.stage_captures(stage)
+        report=stage/'DetailComparison.json'
+        data=json.loads(report.read_text())
+        data['comparison'][0]['beforeSha256']='bad'
+        report.write_text(json.dumps(data))
+        with self.assertRaisesRegex(RuntimeError,'comparison mismatch'):
+            VisualQA.verify_detail_report(stage,groups)
+        folder=stage/'DetailAfter'
+        with self.assertRaisesRegex(RuntimeError,'preview flags'):
+            VisualQA.verify_manifest(folder,groups['DetailAfter'],{'faceDetails':False})
+        folder=stage/'VisualQA'
+        path=folder/'Saved'/groups['VisualQA']['screenshots'][0]['file']
+        Image.effect_noise(VisualQA.SIZE,40).save(path)
+        with self.assertRaisesRegex(RuntimeError,'manifest mismatch'):
+            VisualQA.stage_captures(stage,baseline=True)
+        with self.assertRaisesRegex(RuntimeError,'changed after validation'):
+            VisualQA.compare_views(folder/'Saved',folder/'Saved',groups['VisualQA'],groups['VisualQA'])
+
+    def test_png_encoding_is_not_a_render_change(self):
+        other=self.saved/'other'
+        other.mkdir()
+        original=self.shots/VisualQA.expected()[0][-1]
+        entry=VisualQA.screenshot(self.saved,original.name)
+        copy=other/entry['file']
+        copy.parent.mkdir(parents=True)
+        with Image.open(original) as img:
+            img.save(copy,compress_level=0)
+            a={'screenshots':[entry]}
+            def compare():
+                second=VisualQA.screenshot(other,original.name)
+                self.assertNotEqual(entry['sha256'],second['sha256'])
+                return VisualQA.compare_views(self.saved,other,a,{'screenshots':[second]})['comparison'][0]
+            self.assertTrue(compare()['identical'])
+            img.putpixel((0,0),(1,0,0))
+            img.save(copy)
+            self.assertFalse(compare()['identical'])
 
     def test_geometry_gap_fails_despite_valid_screenshots(self):
         path=self.saved/'VisualSeam.csv'
@@ -109,6 +194,13 @@ class Captures(unittest.TestCase):
         self.assertEqual(result['materialCache']['reuses'],116)
         self.assertGreater(result['screenshots'][0]['exposure']['nearBlackPct'],0)
         self.assertTrue(all(x['review']=='PENDING' for x in result['screenshots']))
+        (self.saved/'EnvironmentQAError.txt').write_text('camera failed')
+        with self.assertRaisesRegex(RuntimeError,'camera failed'):
+            VisualQA.validate_environment(self.saved)
+        (self.saved/'EnvironmentQAError.txt').unlink()
+        shutil.copyfile(self.shots/'Env_M6_V1.png',self.shots/'Env_M6_V2.png')
+        with self.assertRaisesRegex(RuntimeError,'Duplicate environment'):
+            VisualQA.validate_environment(self.saved)
         (self.shots/'Env_M6_V2.png').unlink()
         with self.assertRaises(FileNotFoundError):
             VisualQA.validate_environment(self.saved)
@@ -169,6 +261,10 @@ class Captures(unittest.TestCase):
         result=VisualQA.validate_pose(self.saved)
         self.assertEqual(result['count'],90)
         self.assertTrue(all(x['review']=='PENDING' for x in result['screenshots']))
+        for i in (1,2):
+            shutil.copyfile(self.shots/'Pose_P5_A4_T0.png',self.shots/f'Pose_P5_A4_T{i}.png')
+        with self.assertRaisesRegex(RuntimeError,'Frozen pose'):
+            VisualQA.validate_pose(self.saved)
         (self.shots/'Pose_P5_A4_T2.png').unlink()
         with self.assertRaises(FileNotFoundError):
             VisualQA.validate_pose(self.saved)

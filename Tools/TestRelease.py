@@ -43,7 +43,8 @@ class Gates(unittest.TestCase):
 
     def test_detail_preview_pairs(self):
         before, after = self.root/'DetailBefore', self.root/'DetailAfter'
-        result = dict(visualReviewRequired=True, comparison=[dict(meanAbsoluteError=0.1)])
+        # 1画素の差が表示の丸めでゼロになっても、実画素差を採用する。
+        result = dict(visualReviewRequired=True, comparison=[dict(meanAbsoluteError=0.0,identical=False)])
         with patch('VisualQA.capture') as capture, patch('VisualQA.compare', return_value=result) as compare:
             Release.preview_changes(self.root)
             self.assertEqual(capture.call_args_list, [
@@ -56,7 +57,7 @@ class Gates(unittest.TestCase):
 
     def test_detail_preview_no_change(self):
         with patch('VisualQA.capture'), patch('VisualQA.compare', return_value={
-                'comparison':[dict(meanAbsoluteError=0.0)]}):
+                'comparison':[dict(meanAbsoluteError=0.0,identical=True)]}):
             with self.assertRaisesRegex(RuntimeError,'No pixel change'):
                 Release.preview_changes(self.root)
         self.assertTrue((self.root/'DetailComparison.json').is_file())
@@ -130,6 +131,13 @@ class Gates(unittest.TestCase):
     @patch.object(Release,'run')
     def test_bad_gameplay(self,runner):
         with (self.saved/'Cases.txt').open('a') as f:f.write('Broken=0')
+        with self.assertRaisesRegex(RuntimeError,'assertions'):
+            Release.test(self.root,True)
+
+    @patch.object(Release,'run')
+    def test_retry_cannot_hide_failed_case(self,runner):
+        path=self.saved/'Cases.txt'
+        path.write_text('DoorBoundary=0\n'+path.read_text())
         with self.assertRaisesRegex(RuntimeError,'assertions'):
             Release.test(self.root,True)
 

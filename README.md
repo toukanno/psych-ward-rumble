@@ -2,6 +2,8 @@
 
 架空の精神科病棟で、消灯後の枕投げが3対3の大乱闘に。患者チームと看護師・医師チームに分かれる、Windows向けの一人用アクションです。プレイヤー以外の5人はCPUが操作します。
 
+以下の画面は首元の再調整前の参考画像です。変更後のUE実画面は未検証です。
+
 ![UE5で描画した役の選択画面](Preview.png)
 
 ![選択できる患者4人](Patients.png)
@@ -100,7 +102,7 @@ The data used in this project was obtained from mocap.cs.cmu.edu. The database w
 
 ## グラフィックQA（改善ブランチ）
 
-Windows と UE 5.8 がある環境では `py -3.10 -B Tools/GraphicsBuildLoop.py --watch` でローカルビルド・撮影・比較を開始します。変更時に再実行し、前回成功したビルドの343枚と比較します。引き戸の試作54枚に加え、口内・眉・衣服・髪・靴下のQA試作を有効・無効の各108枚で確認する処理があります。ソース修正や画質の承認は自動化していません。以下の `$exe` は該当の `Saved/Release/Ward03-Local-*/Windows/Ward.exe` を指します。
+Windows と UE 5.8 がある環境では `py -3.10 -B Tools/GraphicsBuildLoop.py --watch` でローカルビルド・撮影・比較を開始します。変更時に再実行し、前回成功した拡張ビルドと全613枚を照合します。旧通常版は共通の343枚と不足する群を記録します。引き戸の試作54枚に加え、口内・眉・衣服・髪・靴下のQA試作を有効・無効の各108枚で確認する処理があります。ソース修正や画質の承認は自動化していません。以下の `$exe` は該当の `Saved/Release/Ward03-Local-*/Windows/Ward.exe` を指します。
 
 
 - `GRAPHICS_TASKS.md` に200項目の対応状態、`GRAPHICS_RESUME.md` に再開・実機検証手順を記録しています。

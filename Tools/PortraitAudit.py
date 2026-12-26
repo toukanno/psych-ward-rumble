@@ -21,6 +21,15 @@ def sweep(pixels, spans, width):
             keyed+=sum(magenta(pixels[x,mid]) for x in range(left,right+1))
     return samples,keyed
 
+def join_deltas(pixels,front,back):
+    # 同じ接合点は前面の左と背面の右、前面の右と背面の左を組にする。
+    # 原画の8ビット値で比較し、UEの色空間・フィルタや照明は評価しない。
+    y,left,right=front
+    v,reverse_left,reverse_right=back
+    return [max(abs(a-b) for a,b in zip(pixels[x,y],pixels[u,v]))
+            for x,u in ((left,reverse_right),(right,reverse_left))]
+
+
 def audit(root=ROOT):
     folder=root/"Source"/"Ward"
     data=(folder/"PortraitUV.inl").read_text(encoding="utf8")
@@ -31,6 +40,7 @@ def audit(root=ROOT):
     if len(bands)!=6:raise ValueError("Missing neck bands")
     body=profiles(folder/"Profiles.inl")
     results={}
+    edges=[]
     for portrait,scan in enumerate(SCANS):
         with Image.open(root/"Art"/f"Scan{scan}.png") as im:
             w,h=im.size
@@ -46,6 +56,7 @@ def audit(root=ROOT):
         row=next(r for r in body[job,0] if r[0]==205)
         with Image.open(root/"Art"/f"Scan{job}.png") as im:
             rgb=im.convert("RGB")
+            edges.append(join_deltas(rgb.load(),bands[2*job],bands[2*job+1]))
             for side in (0,1):
                 y,x1,x2=bands[2*job+side]
                 # 衿の最初の2断面の間で補間される参照位置を検査する。
@@ -53,9 +64,10 @@ def audit(root=ROOT):
                 samples,keyed=sweep(rgb.load(),strip,1254)
                 results[f"collar-{job}-side-{side}"]=dict(samples=samples,keyed=keyed)
     return dict(intervals=results,samples=sum(r["samples"] for r in results.values()),
-                keyed=sum(r["keyed"] for r in results.values()),gpuVerified=False)
+                keyed=sum(r["keyed"] for r in results.values()),
+                rimChannelDeltas=edges,maxRimChannelDelta=max(map(max,edges)),gpuVerified=False)
 
 if __name__=="__main__":
     result=audit()
     print(json.dumps(result,indent=2))
-    raise SystemExit(1 if result["keyed"] else 0)
+    raise SystemExit(1 if result["keyed"] or result["maxRimChannelDelta"]>2 else 0)

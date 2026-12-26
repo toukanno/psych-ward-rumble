@@ -97,8 +97,9 @@ def test(build, require_cloud):
             decoded.verify()
         if t in ('Ward1','Ward3','Ward6','Ward19','Ward42'):
             check_view(shot)
-    cases=dict(pair.split('=') for pair in (saved/'Cases.txt').read_text(encoding='utf-8-sig').splitlines())
-    if not REQUIRED.issubset(cases) or any(v!='1' for v in cases.values()):
+    # 同じケースの再実行で、それ以前の失敗を上書きしない。
+    cases=[pair.split('=',1) for pair in (saved/'Cases.txt').read_text(encoding='utf-8-sig').splitlines()]
+    if not REQUIRED.issubset(row[0] for row in cases) or any(len(row)!=2 or row[1]!='1' for row in cases):
         raise RuntimeError(f'In-game assertions failed {cases}')
     return reports
 
@@ -167,7 +168,8 @@ def preview_changes(stage):
     report['mode'] = 'preview-flags-same-build'
     (stage/'DetailComparison.json').write_text(json.dumps(report, indent=2), encoding='utf8')
     # 全画素が同一なら比較が成立していない。見た目の良否は実画像で判定する。
-    if not any(row['meanAbsoluteError'] > 0 for row in report['comparison']):
+    # 平均差はレポート用に丸められるため、RGB の完全一致フラグを使う。
+    if not any(row['identical'] is False for row in report['comparison']):
         raise RuntimeError('No pixel change in any of the detail QA pairs')
 
 

@@ -1,5 +1,6 @@
 """Capture and validate real UE screenshots; does not claim visual approval."""
 from pathlib import Path
+from io import BytesIO
 import argparse
 import csv
 import math
@@ -12,6 +13,32 @@ VIEWS = ("front", "left", "rear", "right", "high", "low",
          "full-idle", "full-walk", "full-run", "impact")
 DETAIL_VIEWS=("brow","mouth-impact","hair-run","cloth-run","ankles-front","ankles-rear")
 SIZE = (1280, 720)
+
+def check_marker(saved,suite,count):
+    # 完了ファイルが残っていても、UE 側のエラーがあれば採用しない。
+    error=saved/f"{suite}Error.txt"
+    if error.exists():
+        raise RuntimeError(error.read_text(encoding="utf-8-sig"))
+    marker=saved/f"{suite}Complete.txt"
+    if not marker.is_file() or marker.read_text(encoding="utf-8-sig").strip()!=str(count):
+        raise RuntimeError(f"{suite} did not complete all {count} captures")
+
+def screenshot(saved,name,*,meter=False,**labels):
+    # デコード中のファイル差し替えを避け、記録したハッシュと同じバイト列を検査する。
+    shot=saved/"Screenshots/Windows"/name
+    data=shot.read_bytes()
+    with Image.open(BytesIO(data)) as image:
+        if image.format!="PNG" or image.size!=SIZE:
+            raise RuntimeError(f"Invalid screenshot: {name}")
+        rgb=image.convert("RGB")
+        gray=rgb.convert("L")
+        if ImageStat.Stat(gray).stddev[0]<5:
+            raise RuntimeError(f"Blank screenshot: {name}")
+        if meter:
+            labels["exposure"]=exposure(gray)
+        return dict(**labels,file=str(shot.relative_to(saved)),review="PENDING",
+                    sha256=hashlib.sha256(data).hexdigest(),
+                    rgbSha256=hashlib.sha256(rgb.tobytes()).hexdigest())
 
 def expected(details=False):
     views=range(len(VIEWS),len(VIEWS)+len(DETAIL_VIEWS)) if details else range(len(VIEWS))
@@ -41,26 +68,11 @@ def seam_metrics(saved,details=False):
 
 def validate(saved,details=False):
     saved=Path(saved)
-    marker=saved/"VisualQAComplete.txt"
-    if (saved/"VisualQAError.txt").exists():
-        raise RuntimeError((saved/"VisualQAError.txt").read_text())
-    if not marker.is_file() or marker.read_text(encoding="utf-8-sig").strip()!=str(len(expected(details))):
-        raise RuntimeError(f"Visual QA did not complete all {len(expected(details))} captures")
-    shots=saved/"Screenshots/Windows"
-    entries=[]
-    for p,j,v,name in expected(details):
-        shot=shots/name
-        with Image.open(shot) as im:
-            im.load()
-            if im.format!="PNG" or im.size!=SIZE:
-                raise RuntimeError(f"Invalid screenshot: {name}")
-            gray=im.convert("L")
-            if ImageStat.Stat(gray).stddev[0]<5:
-                raise RuntimeError(f"Blank screenshot: {name}")
-        entries.append(dict(portrait=p,uniform=j,exposure=exposure(gray),view=(VIEWS+DETAIL_VIEWS)[v],file=str(shot.relative_to(saved)),
-                            sha256=hashlib.sha256(shot.read_bytes()).hexdigest(),review="PENDING"))
+    check_marker(saved,"VisualQA",len(expected(details)))
+    entries=[screenshot(saved,name,meter=True,portrait=p,uniform=j,view=(VIEWS+DETAIL_VIEWS)[v])
+             for p,j,v,name in expected(details)]
     # 口元だけを写すと衣装違いでも同一画像になり得る。同じ人物・衣装の別視点は区別する。
-    if len({(entry["sha256"],entry["portrait"] if details else None,
+    if len({(entry["rgbSha256"],entry["portrait"] if details else None,
              entry["uniform"] if details else None) for entry in entries})!=len(entries):
         raise RuntimeError("Duplicate frames in visual QA")
     # File integrity, not evidence of correct anatomy or visual quality.
@@ -72,15 +84,24 @@ def compare(before_saved, after_saved, details=False):
     return compare_views(before_saved,after_saved,before,after)
 
 def compare_views(before_saved,after_saved,before,after):
+    def read_verified(saved,entry):
+        data=(Path(saved)/entry["file"]).read_bytes()
+        if hashlib.sha256(data).hexdigest()!=entry["sha256"]:
+            raise RuntimeError(f"Screenshot changed after validation: {entry['file']}")
+        with Image.open(BytesIO(data)) as image:
+            return image.convert("RGB")
+
     results=[]
     for a,b in zip(before["screenshots"],after["screenshots"],strict=True):
         if a["file"]!=b["file"]:
             raise RuntimeError("Cannot compare different views")
-        with Image.open(Path(before_saved)/a["file"]) as left, Image.open(Path(after_saved)/b["file"]) as right:
-            diff=ImageChops.difference(left.convert("RGB"),right.convert("RGB"))
+        with read_verified(before_saved,a) as left, read_verified(after_saved,b) as right:
+            diff=ImageChops.difference(left,right)
             stats=ImageStat.Stat(diff)
+            # 圧縮設定や PNG 付帯情報の違いを描画差と誤認しない。丸め前の微小差も残す。
             results.append(dict(file=b["file"],meanAbsoluteError=round(sum(stats.mean)/3,4),
-                                identical=a["sha256"]==b["sha256"],review="PENDING"))
+                                identical=diff.getbbox() is None,review="PENDING",
+                                beforeSha256=a["sha256"],afterSha256=b["sha256"]))
     return {"visualReviewRequired":True,"count":len(results),"comparison":results}
 
 ENV_VARIANTS=("night","brighter","emergency","dim","cinematic-rain","flashlight","reduced-effects")
@@ -112,19 +133,15 @@ def material_stats(saved):
 
 def validate_environment(saved):
     saved=Path(saved)
-    if (saved/"EnvironmentQAComplete.txt").read_text(encoding="utf-8-sig").strip()!="21":
-        raise RuntimeError("Environment QA did not complete all 21 captures")
+    check_marker(saved,"EnvironmentQA",len(ENV_VARIANTS)*len(ENV_VIEWS))
     entries=[]
     for i,mode in enumerate(ENV_VARIANTS):
-        for j,view in enumerate(ENV_VIEWS):
-            shot=saved/"Screenshots/Windows"/f"Env_M{i}_V{j}.png"
-            with Image.open(shot) as im:
-                im.load()
-                if im.format!="PNG" or im.size!=SIZE or ImageStat.Stat(im.convert("L")).stddev[0]<5:
-                    raise RuntimeError(f"Invalid environment screenshot: {shot.name}")
-                brightness=exposure(im)
-            entries.append(dict(mode=mode,view=view,exposure=brightness,file=str(shot.relative_to(saved)),
-                                sha256=hashlib.sha256(shot.read_bytes()).hexdigest(),review="PENDING"))
+        # 設定違いで同じ出力はあり得るが、顔・窓・受付の構図は異なる。
+        views=[screenshot(saved,f"Env_M{i}_V{j}.png",meter=True,mode=mode,view=view)
+               for j,view in enumerate(ENV_VIEWS)]
+        if len({row["rgbSha256"] for row in views})!=len(views):
+            raise RuntimeError(f"Duplicate environment views: {mode}")
+        entries.extend(views)
     return {"count":len(entries),"captureValidated":True,"visualReviewRequired":True,
             "materialCache":material_stats(saved),"screenshots":entries}
 
@@ -146,41 +163,29 @@ POSE_ACTIONS=("sit","stand","lie","roll","pickup")
 
 def validate_pose(saved):
     saved=Path(saved)
-    if (saved/"PoseQAComplete.txt").read_text(encoding="utf-8-sig").strip()!="90":
-        raise RuntimeError("Pose QA did not complete all 90 captures")
+    check_marker(saved,"PoseQA",6*len(POSE_ACTIONS)*3)
     entries=[]
     for portrait in range(6):
         for a,action in enumerate(POSE_ACTIONS):
-            for phase in range(3):
-                shot=saved/"Screenshots/Windows"/f"Pose_P{portrait}_A{a}_T{phase}.png"
-                with Image.open(shot) as im:
-                    im.load()
-                    if im.format!="PNG" or im.size!=SIZE or ImageStat.Stat(im.convert("L")).stddev[0]<5:
-                        raise RuntimeError(f"Invalid pose screenshot: {shot.name}")
-                entries.append(dict(portrait=portrait,action=action,phase=phase*.5,file=str(shot.relative_to(saved)),
-                                    sha256=hashlib.sha256(shot.read_bytes()).hexdigest(),review="PENDING"))
+            # 始終姿勢の一致は許容し、同一フレームのまま進まない場合を検出する。
+            phases=[screenshot(saved,f"Pose_P{portrait}_A{a}_T{phase}.png",portrait=portrait,
+                               action=action,phase=phase*.5) for phase in range(3)]
+            if len({row["rgbSha256"] for row in phases})==1:
+                raise RuntimeError(f"Frozen pose: {portrait}, {action}")
+            entries.extend(phases)
     return {"count":len(entries),"captureValidated":True,"visualReviewRequired":True,"screenshots":entries}
 
 def validate_door(saved):
     saved=Path(saved)
-    if (saved/"DoorQAError.txt").exists():
-        raise RuntimeError((saved/"DoorQAError.txt").read_text(encoding="utf-8-sig"))
-    if (saved/"DoorQAComplete.txt").read_text(encoding="utf-8-sig").strip()!="54":
-        raise RuntimeError("Incomplete sliding door preview")
+    check_marker(saved,"DoorQA",54)
     entries=[]
     for p in range(6):
         for j in range(3):
-            phases=set()
-            for phase in range(3):
-                shot=saved/"Screenshots/Windows"/f"Door_P{p}_J{j}_T{phase}.png"
-                with Image.open(shot) as im:
-                    im.load()
-                    if im.format!="PNG" or im.size!=SIZE or ImageStat.Stat(im.convert("L")).stddev[0]<5:
-                        raise RuntimeError(f"Invalid door screenshot: {shot.name}")
-                    phases.add(hashlib.sha256(im.convert("RGB").tobytes()).digest())
-                entries.append(dict(portrait=p,uniform=j,phase=phase*.5,file=str(shot.relative_to(saved)),
-                                    sha256=hashlib.sha256(shot.read_bytes()).hexdigest(),review="PENDING"))
-            if len(phases)!=3:raise RuntimeError("Duplicate sliding door phases")
+            phases=[screenshot(saved,f"Door_P{p}_J{j}_T{phase}.png",portrait=p,uniform=j,phase=phase*.5)
+                    for phase in range(3)]
+            if len({row["rgbSha256"] for row in phases})!=3:
+                raise RuntimeError("Duplicate sliding door phases")
+            entries.extend(phases)
     return dict(count=len(entries),captureValidated=True,visualReviewRequired=True,previewOnly=True,screenshots=entries)
 
 def capture_door(exe,output):
@@ -203,20 +208,11 @@ FACILITY_SCENES=("consultation","dining","washroom","stairs","lift","exterior-da
 
 def validate_facility(saved):
     saved=Path(saved)
-    if (saved/"FacilityQAComplete.txt").read_text(encoding="utf-8-sig").strip()!="16":
-        raise RuntimeError("Facility QA did not complete all 16 captures")
-    entries=[]
-    for i,scene in enumerate(FACILITY_SCENES):
-        for j in range(2):
-            shot=saved/"Screenshots/Windows"/f"Facility_M{i}_V{j}.png"
-            with Image.open(shot) as im:
-                im.load()
-                if im.format!="PNG" or im.size!=SIZE or ImageStat.Stat(im.convert("L")).stddev[0]<5:
-                    raise RuntimeError(f"Invalid facility screenshot: {shot.name}")
-            entries.append(dict(scene=scene,view=j,file=str(shot.relative_to(saved)),
-                                sha256=hashlib.sha256(shot.read_bytes()).hexdigest(),review="PENDING"))
+    check_marker(saved,"FacilityQA",len(FACILITY_SCENES)*2)
+    entries=[screenshot(saved,f"Facility_M{i}_V{j}.png",scene=scene,view=j)
+             for i,scene in enumerate(FACILITY_SCENES) for j in range(2)]
     # DOF may look identical on unsupported hardware; this remains a visual-review issue.
-    if any(entries[i]["sha256"]==entries[i+1]["sha256"] for i in range(0,len(entries),2)):
+    if any(entries[i]["rgbSha256"]==entries[i+1]["rgbSha256"] for i in range(0,len(entries),2)):
         raise RuntimeError("Duplicate facility views")
     return {"count":len(entries),"captureValidated":True,"visualReviewRequired":True,
             "previewOnly":True,"screenshots":entries}
@@ -238,20 +234,10 @@ HAND_POSES=("open","relaxed","grip")
 
 def validate_hand(saved):
     saved=Path(saved)
-    if (saved/"HandQAComplete.txt").read_text(encoding="utf-8-sig").strip()!="36":
-        raise RuntimeError("Hand QA did not complete 36 captures")
-    entries=[]
-    for p in range(6):
-        for m,pose in enumerate(HAND_POSES):
-            for v in range(2):
-                shot=saved/"Screenshots/Windows"/f"Hand_P{p}_M{m}_V{v}.png"
-                with Image.open(shot) as im:
-                    im.load()
-                    if im.format!="PNG" or im.size!=SIZE or ImageStat.Stat(im.convert("L")).stddev[0]<5:
-                        raise RuntimeError(f"Invalid hand screenshot: {shot.name}")
-                entries.append(dict(portrait=p,pose=pose,view=v,file=str(shot.relative_to(saved)),
-                                    sha256=hashlib.sha256(shot.read_bytes()).hexdigest(),review="PENDING"))
-    if len({x["sha256"] for x in entries})!=len(entries):
+    check_marker(saved,"HandQA",6*len(HAND_POSES)*2)
+    entries=[screenshot(saved,f"Hand_P{p}_M{m}_V{v}.png",portrait=p,pose=pose,view=v)
+             for p in range(6) for m,pose in enumerate(HAND_POSES) for v in range(2)]
+    if len({x["rgbSha256"] for x in entries})!=len(entries):
         raise RuntimeError("Duplicate hand views")
     return {"count":len(entries),"captureValidated":True,"visualReviewRequired":True,
             "previewOnly":True,"screenshots":entries}
@@ -269,15 +255,84 @@ def capture_hand(exe,output):
     (output/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf8")
     return manifest
 
-def compare_stages(previous, current):
-    # 同じ構図だけを比較。首・人物以外も前回の全画像を読み直し、欠損を見逃さない。
+def verify_manifest(folder,result,flags):
+    # 前回撮影時の記録と照合する。PNG を別の正しい画像に差し替えた場合も検出する。
+    manifest=json.loads((folder/"manifest.json").read_text(encoding="utf8"))
+    if (not isinstance(manifest,dict) or manifest.get("captureValidated") is not True or
+            manifest.get("count")!=result["count"] or not isinstance(manifest.get("screenshots"),list) or
+            len(manifest["screenshots"])!=result["count"] or
+            any(manifest.get(key,False) is not value for key,value in flags.items())):
+        raise RuntimeError(f"Invalid capture manifest or preview flags: {folder.name}")
+    for recorded,actual in zip(manifest["screenshots"],result["screenshots"],strict=True):
+        # 過去の記録にない rgbSha256 やレビュー進捗は比較対象外。
+        if not isinstance(recorded,dict) or any(
+                recorded.get(key)!=value for key,value in actual.items()
+                if key not in ("rgbSha256","review","exposure")):
+            raise RuntimeError(f"Capture manifest mismatch: {folder.name}/{actual['file']}")
+
+
+def verify_detail_report(stage,groups):
+    # 単なる JSON の存在では、別の実行や全画像同一の失敗結果を見分けられない。
+    report=json.loads((stage/"DetailComparison.json").read_text(encoding="utf8"))
+    before=groups["DetailBefore"]["screenshots"]
+    after=groups["DetailAfter"]["screenshots"]
+    if (not isinstance(report,dict) or report.get("mode")!="preview-flags-same-build" or
+            report.get("count")!=len(before) or not isinstance(report.get("comparison"),list) or
+            len(report["comparison"])!=len(before)):
+        raise RuntimeError("Incomplete detail comparison")
+    changed=False
+    for row,a,b in zip(report["comparison"],before,after,strict=True):
+        same=a["rgbSha256"]==b["rgbSha256"]
+        if (not isinstance(row,dict) or row.get("file")!=a["file"] or a["file"]!=b["file"] or
+                row.get("beforeSha256")!=a["sha256"] or row.get("afterSha256")!=b["sha256"] or
+                row.get("identical") is not same):
+            raise RuntimeError(f"Detail comparison mismatch: {a['file']}")
+        changed |= not same
+    if not changed:
+        raise RuntimeError("No pixel change in any of the detail QA pairs")
+
+
+def stage_captures(stage,*,baseline=False):
+    stage=Path(stage)
+    validators={"VisualQA":validate,"EnvironmentQA":validate_environment,
+                "PoseQA":validate_pose,"FacilityQA":validate_facility,"HandQA":validate_hand}
+    # 旧版の通常リリースを指定した場合のみ、最初から撮影していないプレビューを許す。
+    if not baseline or (stage/"DoorQA").exists():
+        validators["DoorQA"]=validate_door
+    if not baseline or any((stage/name).exists() for name in ("DetailBefore","DetailAfter","DetailComparison.json")):
+        validators["DetailBefore"]=validators["DetailAfter"]=lambda saved:validate(saved,True)
     groups={}
-    for name,validate_group in (("VisualQA",validate),("EnvironmentQA",validate_environment),
-                                ("PoseQA",validate_pose),("FacilityQA",validate_facility),("HandQA",validate_hand)):
+    for name,validator in validators.items():
+        folder=stage/name
+        result=validator(folder/"Saved")
+        flags={}
+        if name in ("VisualQA","DetailBefore","DetailAfter"):
+            preview=name=="DetailAfter"
+            flags=dict(detailShots=name!="VisualQA",faceDetails=preview,secondaryMotion=preview,socks=preview,
+                       skinPreview=False,sidePart=False,groundPreview=False)
+        elif name=="EnvironmentQA":
+            flags["lightPreview"]=False
+        verify_manifest(folder,result,flags)
+        groups[name]=result
+    if not baseline:
+        verify_detail_report(stage,groups)
+    return groups
+
+
+def compare_stages(previous, current):
+    # 詳細の追加表現が無効な画像と有効な画像を、前回の同条件とのみ比較する。
+    if Path(previous).resolve()==Path(current).resolve():
+        raise RuntimeError("Baseline and current capture stages must differ")
+    old=stage_captures(previous,baseline=True)
+    new=stage_captures(current)
+    groups={}
+    for name in old:
         left=Path(previous)/name/"Saved"
         right=Path(current)/name/"Saved"
-        groups[name]=compare_views(left,right,validate_group(left),validate_group(right))
-    return {"visualReviewRequired":True,"groups":groups,"count":sum(g["count"] for g in groups.values())}
+        groups[name]=compare_views(left,right,old[name],new[name])
+    return {"visualReviewRequired":True,"groups":groups,"count":sum(g["count"] for g in groups.values()),
+            "missingFromBaseline":sorted(set(new)-set(old)),
+            "captureCount":sum(g["count"] for g in new.values())}
 
 def capture(exe, output, skin_preview=False, *, details=False, face_details=False, secondary=False, socks=False, side_part=False, ground=False):
     if side_part and secondary:

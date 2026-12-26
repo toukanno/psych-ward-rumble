@@ -114,6 +114,8 @@ class Graphics(unittest.TestCase):
         self.native("TestExpression")
     def test_apparel_native(self):
         self.native("TestApparel")
+    def test_rig_guard_native(self):
+        self.native("TestRigGuard")
     def test_seam_native(self):
         self.native("TestSeam")
     def test_secondary_native(self):

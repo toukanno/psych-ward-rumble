@@ -27,22 +27,36 @@ DX11・SM5の現行構成を保つ。Nanite用のターゲット変更は行わ�
 
 ## 2026-12-26 オフライン検査記録
 
-入力ハッシュ `4e38c65d7774b52a075946869f16b041e03b039c9525cd44c216aa314345c789`。対象は OfflineGraphicsLoop.py の source_paths に列挙したテスト用ソース、9枚の原画、台帳等。検査開始時と終了時で同一。小容量の一時ディレクトリでは、テストの容量条件を固定し、実際のビルドの5GiB要件は維持した。ファイルの改行コードもハッシュに反映される。
+入力ハッシュ `5e8d29eaf19dddf0ea0ee339dd27a79ae97c669c835f2c5767ef90de9ec2f9d5`。対象は OfflineGraphicsLoop.py の source_paths に列挙したテスト用ソース、9枚の原画、基本材質、台帳等。検査開始時と終了時で同一。小容量の一時ディレクトリでは、テストの容量条件を固定し、実際のビルドの5GiB要件は維持した。ファイルの改行コードもハッシュに反映される。
 
 | スイート | 成功 | スキップ |
 |---|---:|---:|
-| `TestGraphics.py` | 25 | 0 |
-| `TestVisualQA.py` | 21 | 0 |
-| `TestRelease.py` | 14 | 0 |
+| `TestGraphics.py` | 26 | 0 |
+| `TestVisualQA.py` | 23 | 0 |
+| `TestRelease.py` | 15 | 0 |
 | `TestFaceTrack.py` | 10 | 0 |
-| `TestOfflineLoop.py` | 11 | 0 |
-| `TestMaterials.py` | 6 | 0 |
-| `TestScanAudit.py` | 7 | 0 |
+| `TestOfflineLoop.py` | 15 | 0 |
+| `TestMaterials.py` | 12 | 0 |
+| `TestScanAudit.py` | 8 | 0 |
 | `TestApparelScans.py` | 2 | 0 |
 | `TestInterior.py` | 3 | 0 |
 | `TestRendering.py` | 3 | 0 |
 | `TestBindAudit.py` | 5 | 0 |
 | `TestFaceLandmarks.py` | 4 | 0 |
-| **合計** | **111** | **0** |
+| `TestExpressions.py` | 7 | 0 |
+| **合計** | **133** | **0** |
 
-C++17の単体テストのうち、衣服、カメラ、引き戸、表情、頭皮、接合部、揺れ、顔の詳細、姿勢の9本を別途UBSan有効で実行し、異常終了なし。これらは上記の件数に重複加算していない。UEのコンパイル・ゲーム起動・画面検査・FPS測定は未実施。
+C++17の10本と病棟の配置生成テスト（TestInterior.py 経由）を別途UBSan有効で実行し、全11本で異常終了なし。これらは上記の件数に重複加算していない。UEのコンパイル・ゲーム起動・新規撮影・FPS測定は未実施。
+
+## 首元と旧画面の参照値
+
+- `TestSeam.cpp` で首から肩までの6断面を旧処理と比較。6人物×3制服で5行ごとの半幅の最大変化量は2.984cmから2.365cmに減少。首の接合幅は8.112〜10.475cm。実モデルの動作中の輪郭は未判定。
+- `PortraitAudit.py` で左右の端点を同じ順で比較。旧設定と新設定の色差は以下の通り。原画の前面左端と背面右端を一組として、RGBで最も差の大きいチャンネルを記載。原画は変更していない。
+
+| 制服 | 前面左端の差（旧→新） | 前面右端の差（旧→新） |
+|---|---:|---:|
+| 患者衣 | 7 → 2 | 8 → 1 |
+| 看護師 | 18 → 2 | 17 → 2 |
+| 白衣 | 6 → 2 | 5 → 2 |
+
+README 掲載の旧PNGはすべて1280×720。画面全体の輝度中央値（8ビット）はPreview 59、Patients 64、Shoulder 81、Battle 96、Curtain 97。UIを含む別構図のため、この値は画質合格のしきい値に使わない。

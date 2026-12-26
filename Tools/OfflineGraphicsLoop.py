@@ -19,7 +19,8 @@ ROOT=Path(__file__).resolve().parents[1]
 LOG=ROOT/"Saved/GraphicsOffline"
 TESTS=("TestGraphics.py","TestVisualQA.py","TestRelease.py","TestFaceTrack.py",
        "TestOfflineLoop.py","TestMaterials.py","TestScanAudit.py",
-       "TestApparelScans.py","TestInterior.py","TestRendering.py","TestBindAudit.py","TestFaceLandmarks.py")
+       "TestApparelScans.py","TestInterior.py","TestRendering.py","TestBindAudit.py","TestFaceLandmarks.py",
+       "TestExpressions.py")
 STATES=("SOURCE","BASE","WAIT","OPEN","DONE")
 COUNTS=("ran","passed","skipped","failures","errors","expected_failures","unexpected_successes")
 
@@ -30,6 +31,10 @@ def source_paths(root):
                 yield path
     for scan in sorted((root/"Art").glob("Scan[0-689].png")):
         if scan.is_file():yield scan
+    # QAビルド中に自動生成される派生物は除外。原本と人物別DNAの差し替えには追従する。
+    for name in ["M_Ward.uasset"]+[f"Real/WardCast{i}_Head.uasset" for i in range(6)]:
+        path=root/"Content"/name
+        if path.is_file():yield path
     for name in ("Build.cmd","Play.cmd","Package.cmd","Ward.uproject","GRAPHICS_TASKS.md"):
         yield root/name
 

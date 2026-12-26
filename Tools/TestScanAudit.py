@@ -17,9 +17,16 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(len(report["intervals"]),18)
         self.assertTrue(all(item["samples"]>0 and item["keyed"]==0 for item in report["intervals"].values()))
         self.assertFalse(report["gpuVerified"])
+        self.assertEqual(len(report["rimChannelDeltas"]),3)
+        self.assertLessEqual(report["maxRimChannelDelta"],2)
         source=(audit.ROOT/"Source/Ward/WardMode.cpp").read_text(encoding="utf8")
         self.assertIn("FirstRow=(ID==4 || ID==5)?3:0",source)
         self.assertIn("WardScan::Inset(Job,Section,Row[2],Back!=0)",source)
+    def test_collar_matches_opposite_edges(self):
+        # 左右を取り違えると同じサンプルでも100以上の差が出る。
+        rgb={(1,5):(210,122,96),(4,5):(45,42,39),(8,6):(45,44,40),(9,6):(210,105,96)}
+        self.assertEqual(PortraitAudit.join_deltas(rgb,(5,1,4),(6,8,9)),[17,2])
+
     def test_threshold_rejects_skin_and_red_badge(self):
         self.assertTrue(audit.magenta((241, 12, 240)))
         self.assertTrue(audit.magenta((182, 88, 186)))

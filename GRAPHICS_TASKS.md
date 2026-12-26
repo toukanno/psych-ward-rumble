@@ -24,32 +24,39 @@
 
 ### 検証範囲
 
-- 全項目ともWindows版のコンパイル、実モデルでの撮影、画質判定は未実施。WAIT が0でも SOURCE に部分実装・計測のみ・検証専用の試作が含まれる。BASE に対する見た目の変更要否は実画像を見て決める。
+- 今回の変更後は全項目ともWindows版のコンパイル、実モデルでの撮影、画質判定は未実施。WAIT が0でも SOURCE に部分実装・計測のみ・検証専用の試作が含まれる。BASE に対する見た目の変更要否は実画像を見て決める。
 - 下表のファイル名は Source/Ward、Tools、Config またはリポジトリ直下からの参照。QA用の専用画面に出る実装は通常プレイに反映されない。
 - 元の制服3枚の拡張サンプル範囲で背景色候補33件から0件。白衣裾の不要な5断面を除いた同じ形状でUV補正の有無を比較。通常行342,480、補間行1,208,918、隣接行を含めた範囲1,559,636サンプルで各0件。範囲には重複がある。
-- 顔6人の前後12区間と襟6区間は計3,234,775サンプルで背景色候補0件。数値はCPU側の投影範囲検査。GPUのミップマップ、陰影、動作中の外観は未判定。再現方法は GRAPHICS_RESUME.md を参照。
+- 顔6人の前後12区間と襟6区間は計3,235,039サンプルで背景色候補0件。数値はCPU側の投影範囲検査。GPUのミップマップ、陰影、動作中の外観は未判定。再現方法は GRAPHICS_RESUME.md を参照。
+
+### 旧画面から確認した首元の課題
+
+README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では、顎から首へ急に細くなり、肩の手前で急に広がって見える。[肩越し](Shoulder.png) では襟の背面、[俯瞰](Battle.png) と [カーテン](Curtain.png) では遠景の見え方を確認した。5枚は修正前からある資料。新旧の画質判定には利用していない。
+
+- 6人の半幅は原画の座標で32、30、35、36、32、30に仮調整。制服を替えても同じ人物の幅を維持する。首の長さと身長は変更なし。肩の225行で元の形状に戻す。
+- 3制服の左右6端点で、表裏の原画の同じ接合位置を比較した。RGB各チャンネルの絶対差の最大値は、旧設定の制服別8、18、6から各2へ減少。補間、圧縮、光源が加わった際は新しい背面・左右・被弾時の画像で確認が必要。
 
 ## 首元・頭部
 
 | ID | 課題 | 状態 | 根拠・残作業 |
 |---:|---|---|---|
-| 001 | 頭部と首のメッシュの継ぎ目 | SOURCE | 共通アンカー50点と左右端の表裏を含む52サンプルで照合。位置差0.05cm以内を要求 ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp` |
+| 001 | 頭部と首のメッシュの継ぎ目 | SOURCE | 首の50辺の欠損・重複をロード時に検出し、異常時は既存の一体型へ戻す。左右端の表裏を含む52サンプルで照合。位置差0.05cm以内を要求 ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp` |
 | 002 | 首の長さ | SOURCE | 身長とジョイント高を同じ尺度に統一。18組×50点で輪郭の高さが一致、長さ自体は維持 ／ `WardSeam.h`・`TestSeam.cpp` |
-| 003 | 首の太さ | SOURCE | 頭と胴の幅定義を共有し人物別の28/32を維持。18組で左右の接合座標を検査 ／ `WardSeam.h`・`TestSeam.cpp` |
-| 004 | 首と肩の接続 | SOURCE | 輪郭の実勾配に沿う法線（WardMode.cpp） ／ `WardMode.cpp`・`WardRig.inl` |
+| 003 | 首の太さ | SOURCE | 頭・喉・胴で人物別の幅を共有。18組の接合部直径は8.112〜10.475cm、輪郭を数値照合。実画面での体格バランスは保留 ／ `WardSeam.h`・`TestSeam.cpp` |
+| 004 | 首と肩の接続 | SOURCE | 首から肩の実測断面まで曲線補間。18組で5行ごとの半幅変化は最大2.984cmから2.365cmに減少 ／ `WardSeam.h`・`TestSeam.cpp` |
 | 005 | 頭部と首の肌色 | SOURCE | 頭と胴で制服別の肌の帯と頂点色を共有。背面の黒い襟を避け、撮影時に頂点色の一致も確認 ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp` |
-| 006 | 首元のテクスチャ境界 | SOURCE | 左右端の表裏を隣接頂点から選択。3制服の全輪郭辺のUV一致をC++で検査。描画時許容差0.01画素 ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp` |
-| 007 | 首のボーン位置 | SOURCE | 首と頭のボーン候補の親子関係・位置・回転と首50点への影響を監査。模擬データで検証、実Bind.bin待ち ／ `BindAudit.py`・`TestBindAudit.py`・`CheckNeck.py` |
+| 006 | 首元のテクスチャ境界 | SOURCE | 首側面の二重頂点はそれぞれの写真の対応端を使用。全周のUV一致と表裏6か所の原画色差を検査。描画時許容差0.01画素 ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp` |
+| 007 | 首のボーン位置 | SOURCE | 首と頭のボーン候補の親子関係・位置・回転と首50点への影響を監査。模擬データで検証、実Bind.bin待ち ／ `BindAudit.py`・`WardRigGuard.h`・`TestRigGuard.cpp`・`CheckNeck.py` |
 | 008 | 頭部回転時の変形 | SOURCE | 6人物×3制服×7動作×61フレーム×50点の逆回転の数値検査に合格。実Head.binでの確認待ち ／ `CheckNeck.py`・`VisualQA.inl` |
 | 009 | 首元のメッシュ貫通 | SOURCE | 接合ギャップ0.05cm以下の検査、衣服全体は目視待ち（UE未検証） ／ `CheckNeck.py`・`VisualQA.inl` |
-| 010 | 頭部と胴体の法線 | SOURCE | 輪郭で解析法線を共有。接合部52サンプルの法線内積0.995以上を要求 ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp` |
+| 010 | 頭部と胴体の法線 | SOURCE | 輪郭で解析法線を共有し、胴の左右端では表裏とも共通の接線を使用。接合部52サンプルの法線内積0.995以上を要求 ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp` |
 | 011 | 鎖骨の形状 | SOURCE | 首接合リング外の鎖骨の微小な連続起伏（UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
 | 012 | 胸鎖乳突筋 | SOURCE | 首前側・側面の微小な筋肉起伏、接合点は固定（部分対応、UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
 | 013 | 喉周辺の形状 | SOURCE | 喉中央の微小な起伏、接合点は固定（部分対応、UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
 | 014 | 後頭部から背中への接続 | SOURCE | 胴体断面の法線改善 ／ `WardMode.cpp`・`WardRig.inl` |
 | 015 | 顎下の影 | SOURCE | 頭部の面法線改善、影は実機確認 ／ `WardMode.cpp`・`WardRig.inl` |
 | 016 | 襟と首の隙間 | SOURCE | 襟上の肌を制服別に指定。6区間の襟へのUV補間で背景色候補0。立体的な隙間は実画面待ち ／ `WardSeam.h`・`PortraitAudit.py` |
-| 017 | 首のスキニングウェイト | SOURCE | 首の逆回転の重みを独立化。ゼロ・非正規化・重複ウェイトを数える監査を追加。実ボーンは生成待ち ／ `WardMode.cpp`・`BindAudit.py`・`TestBindAudit.py` |
+| 017 | 首のスキニングウェイト | SOURCE | 首の逆回転の重みを独立化。非有限の重みを拒否し、合計1.001超を比例補正。合成データで検査、実ボーンは生成待ち ／ `WardMode.cpp`・`BindAudit.py`・`WardRigGuard.h`・`TestRigGuard.cpp` |
 | 018 | 首を傾けた際の崩れ | SOURCE | 首回転時の補償 ／ `WardMode.cpp`・`WardRig.inl` |
 | 019 | 首元のLOD | SOURCE | 首リングの幾何を変えない遠距離NPCの時間LOD、近接/QAは従来30Hz。ポリゴンLODと実測は未対応（部分対応、UE未検証） ／ `WardFaceLOD.h`・`WardMode.cpp` |
 | 020 | 全キャラクター360度確認 | SOURCE | 6人×3制服×10視点で検査するコード。連続回転中の全角度は未評価 ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp` |
@@ -71,9 +78,9 @@
 | 031 | 耳の形状 | SOURCE | 左右の耳の突出量・半値幅・左右間隔を計測。欠測は未判定とする。実形状変更なし ／ `FaceLandmarks.py`・`TestFaceLandmarks.py` |
 | 032 | 眉毛の密度 | SOURCE | QA限定。顔への追従点から人物別の眉毛束を生成。実画像との二重眉・浮きの確認待ち ／ `WardFaceDetails.inl`・`TestFaceDetails.cpp` |
 | 033 | 肌の毛穴 | SOURCE | 側面で毛穴が一列に伸びるのを緩和。耳の前後の奥行きをUVに反映し左右対称を検査 ／ `WardExpression.h`・`TestExpression.cpp` |
-| 034 | 肌のラフネス | SOURCE | 頭と襟の粗さを補間。逆光と斜め視点での照り返しは実機待ち ／ `Portrait.py`・`Surfaces.py` |
+| 034 | 肌のラフネス | SOURCE | 頭と襟の粗さを補間。人物素材19件を模擬UEで検査。新規配線と保存失敗を検知、旧配線と照り返しは実機待ち ／ `Portrait.py`・`Surfaces.py` |
 | 035 | 皮膚の半透明表現 | SOURCE | 首素材を複製するSSS比較用ジェネレーター。通常プレイ無効。実材質生成・色比較待ち ／ `SkinPreview.py` |
-| 036 | 表情変化時の崩れ | SOURCE | 接合部の固定化、顔面法線の統合 ／ `WardMode.cpp`・`WardRig.inl` |
+| 036 | 表情変化時の崩れ | SOURCE | 不正な関節出力時の復帰、表情生成失敗時に旧データの誤利用を防止。合成データと模擬UEで確認 ／ `WardRig.inl`・`BakeFaces.py`・`Expressions.py`・`TestExpressions.py` |
 | 037 | 疲労時の表情 | SOURCE | HPと経過時間による眉・目・呼吸の疲労表情（UE未検証） ／ `WardMode.cpp`・`WardRig.inl` |
 | 038 | 緊張時の表情 | SOURCE | 投球準備に眉と顎を連動。操作人物とNPCの発射タイミングを個別に数値検査 ／ `WardExpression.h`・`TestExpression.cpp` |
 | 039 | リップシンク | SOURCE | 任意の台詞WAVの音量を顎だけに反映。21チャンネルの不正値を一括棄却。模擬入力テスト済、音素認識と再生なし ／ `FaceTrack.py`・`TestFaceTrack.py`・`WardRig.inl` |
@@ -109,7 +116,7 @@
 | ID | 課題 | 状態 | 根拠・残作業 |
 |---:|---|---|---|
 | 061 | 患者衣の生地 | BASE | 原画の縦縞が前面UV内に収まり輝度差を持つことを確認。写真と生地材質は維持 ／ `TestApparelScans.py`・`Profiles.inl` |
-| 062 | 患者衣の襟元 | SOURCE | 患者衣の首境界を正面196行・背面180行の肌に合わせ、頂点色・粗さを共有 ／ `WardSeam.h`・`PortraitAudit.py` |
+| 062 | 患者衣の襟元 | SOURCE | 患者衣の首境界を正面197行・背面181行の肌に合わせ、頂点色・粗さを共有 ／ `WardSeam.h`・`PortraitAudit.py` |
 | 063 | 衣服と皮膚の貫通 | SOURCE | 首の固定化と膝の重複面除去（全衣服は未検証） ／ `WardMode.cpp` |
 | 064 | 袖口 | SOURCE | 袖断面の法線を補正。制服の表裏の端で背景を拾う範囲も縮小 ／ `WardScan.h`・`Profiles.inl`・`ScanAudit.py` |
 | 065 | 衣服のシワ | BASE | 患者衣の脇のしわが投影範囲内で背景色を含まず、濃淡が残ることを確認。立体的なしわは追加せず ／ `TestApparelScans.py` |
@@ -276,5 +283,5 @@
 | 196 | 異なる解像度 | SOURCE | 複数解像度ベンチマーク ／ `Benchmark.py`・`TestGraphics.py` |
 | 197 | メッシュ貫通総点検 | SOURCE | 実メッシュ首接合、四肢回帰、姿勢90画面の検査コード（UE未検証） ／ `QA.inl`・`VisualQA.inl` |
 | 198 | 全マップ不具合 | SOURCE | 既存1ステージのゲーム画面検査を全20ファイルに拡張（実行待ち） ／ `Release.py`・`QA.inl` |
-| 199 | 修正前後比較 | SOURCE | 5群343枚と試作108組の画像比較。環境比較では露出統計と材料数を保存。別途引き戸54枚に対応。撮影は未実施 ／ `GraphicsBuildLoop.py`・`VisualQA.py`・`TestVisualQA.py` |
+| 199 | 修正前後比較 | SOURCE | 8群613枚を前回と照合。旧通常版343枚の不足群を報告。合成画像で再圧縮や画像差し替えを検出。新規撮影待ち ／ `GraphicsBuildLoop.py`・`VisualQA.py`・`TestVisualQA.py` |
 | 200 | 最終ビルド品質検証 | SOURCE | Shipping、首の実データ監査、通常ゲーム20枚、既定343枚、追加試作216枚と引き戸54枚、ZIPの検査処理。実ビルド待ち ／ `Release.py`・`TestRelease.py` |

@@ -42,13 +42,17 @@ def rotate(p,yaw,pitch,roll,inverse=False):
 
 
 def sweep(path):
+    header=(ROOT/"Source/Ward/WardSeam.h").read_text(encoding="utf8")
+    widths=list(map(float,header.split("constexpr double HalfWidths[]={")[1].split("}")[0].split(",")))
+    if len(widths)!=6 or not all(28.<=w<=40. for w in widths):
+        raise RuntimeError("Unexpected neck half-widths")
     worst=0.
     path.parent.mkdir(parents=True,exist_ok=True)
     with path.open('w',newline='') as stream:
         writer=csv.writer(stream)
         writer.writerow(['Profile','Uniform','Motion','MaxGapCm','Frame','Yaw','Pitch','Roll','Vertex'])
         for profile in range(6):
-            width=32 if profile==3 else 28
+            width=widths[profile]
             for job,height in enumerate((177,165,181)):
                 scale=(164 if profile==5 else height*(.975 if profile==3 else 1.018 if profile==4 else 1.))/1213
                 pairs=[]

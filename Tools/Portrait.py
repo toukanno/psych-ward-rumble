@@ -1,15 +1,22 @@
 import unreal as u,os
 tools=u.AssetToolsHelpers.get_asset_tools()
 lib=u.MaterialEditingLibrary
-def node(cls,x,y):return lib.create_material_expression(mat,cls,-x,y)
+def node(cls,x,y):
+    expr=lib.create_material_expression(mat,cls,-x,y)
+    if not expr:raise RuntimeError(f'Cannot create {cls} on {mat}')
+    return expr
+def output(expr,pin,prop):
+    if not lib.connect_material_property(expr,pin,prop):
+        raise RuntimeError(f'Cannot connect {prop} on {mat}')
 def scalar(v,prop,y):
     val=node(u.MaterialExpressionConstant,240,y)
     val.set_editor_property('r',v)
-    lib.connect_material_property(val,'',prop)
+    output(val,'',prop)
 def save():
     lib.recompile_material(mat)
-    u.EditorAssetLibrary.save_loaded_asset(mat)
-exec(open(os.path.join(u.Paths.project_dir(),'Tools','Groom.py'),encoding='utf8').read())
+    if not u.EditorAssetLibrary.save_loaded_asset(mat):raise RuntimeError(f'Cannot save {mat}')
+with open(os.path.join(u.Paths.project_dir(),'Tools','Groom.py'),encoding='utf8') as groom:
+    exec(groom.read())
 def sample(texture,x,y):
     t=node(u.MaterialExpressionTextureSample,x,y)
     if texture.startswith('/MetaHumanCharacter/'):
@@ -17,8 +24,9 @@ def sample(texture,x,y):
         if not u.EditorAssetLibrary.does_asset_exist(local):
             orig=u.load_asset(texture)
             if not orig:raise RuntimeError(texture)
-            tools.duplicate_asset(local.split('/')[-1],'/Game/Real',orig)
-            u.EditorAssetLibrary.save_asset(local,False)
+            copy=tools.duplicate_asset(local.split('/')[-1],'/Game/Real',orig)
+            if not copy or not u.EditorAssetLibrary.save_asset(local,False):
+                raise RuntimeError(f'Cannot copy texture {texture}')
         texture=local
     t.texture=u.load_asset(texture)
     if not t.texture:raise RuntimeError(texture)
@@ -33,6 +41,7 @@ def coord(index,tiling,x,y):
     return t
 def surface(name):
     result=tools.create_asset(name,'/Game/Real',u.Material,u.MaterialFactoryNew())
+    if not result:raise RuntimeError(f'Cannot create {name}')
     result.set_editor_property('two_sided',True)
     return result
 def exists(name):return u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+name)
@@ -55,11 +64,11 @@ for i in range(6):
     connect(face,'RGB',mix,'A')
     connect(tint,'',mix,'B')
     connect(vertex,'A',mix,'Alpha')
-    lib.connect_material_property(mix,'',u.MaterialProperty.MP_BASE_COLOR)
+    output(mix,'',u.MaterialProperty.MP_BASE_COLOR)
     emit=node(u.MaterialExpressionMultiply,235,300)
     emit.set_editor_property('const_b',.17)
     connect(mix,'',emit,'A')
-    lib.connect_material_property(emit,'',u.MaterialProperty.MP_EMISSIVE_COLOR)
+    output(emit,'',u.MaterialProperty.MP_EMISSIVE_COLOR)
     n=sample('/MetaHumanCharacter/Lookdev_UHM/Skin/Textures/T_SkinMicroNormal',830,730)
     n.set_editor_property('sampler_type',u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
     connect(coord(2,2.6,1110,720),'',n,'UVs')
@@ -75,7 +84,7 @@ for i in range(6):
     strength.set_editor_property('const_b',.32)
     connect(inv,'',strength,'A')
     connect(strength,'',soft,'Alpha')
-    lib.connect_material_property(soft,'',u.MaterialProperty.MP_NORMAL)
+    output(soft,'',u.MaterialProperty.MP_NORMAL)
     for face_value,torso_value,prop,y in [
         (.49,.74,u.MaterialProperty.MP_ROUGHNESS,490),
         (.31,.50,u.MaterialProperty.MP_SPECULAR,620)]:
@@ -83,7 +92,7 @@ for i in range(6):
         transition.set_editor_property('const_a',face_value)
         transition.set_editor_property('const_b',torso_value)
         connect(vertex,'A',transition,'Alpha')
-        lib.connect_material_property(transition,'',prop)
+        output(transition,'',prop)
     save()
 if not exists('M_Cornea'):
     mat=surface('M_Cornea')
@@ -98,7 +107,7 @@ if not exists('M_Cornea'):
     tint=node(u.MaterialExpressionMultiply,300,0)
     connect(mix,'',tint,'A')
     connect(vertex,'',tint,'B')
-    lib.connect_material_property(tint,'',u.MaterialProperty.MP_BASE_COLOR)
+    output(tint,'',u.MaterialProperty.MP_BASE_COLOR)
     scalar(.115,u.MaterialProperty.MP_ROUGHNESS,260)
     scalar(.62,u.MaterialProperty.MP_SPECULAR,430)
     save()
