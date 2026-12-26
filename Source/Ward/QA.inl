@@ -141,6 +141,23 @@ void AWardHUD::RecordQA(){
     Check(TEXT("ReplayPhase"),Replay&&RoundTime==SimulatedTime);
     Time=OriginalTime;
 
+    FString ValidKeys, DuplicateKeys, MissingKeys, ReservedKeys, CustomKeys;
+    for(int i=0;i<10;i++){
+        ValidKeys+=InitialKeys[i].ToString()+TEXT(",");
+        DuplicateKeys+=InitialKeys[i==1?0:i].ToString()+TEXT(",");
+        ReservedKeys+=(i==0?EKeys::Escape:InitialKeys[i]).ToString()+TEXT(",");
+        CustomKeys+=(i==0?EKeys::Z:InitialKeys[i]).ToString()+TEXT(",");
+        if(i!=3)MissingKeys+=InitialKeys[i].ToString()+TEXT(",");
+    }
+    FKey Restored[10];
+    bool Valid=RestoreKeys(ValidKeys,Restored);
+    auto DefaultsRestored=[&](){for(int i=0;i<10;i++)if(Restored[i]!=InitialKeys[i])return false;return true;};
+    Valid&=DefaultsRestored();
+    Valid&=RestoreKeys(CustomKeys,Restored)&&Restored[0]==EKeys::Z;
+    for(const FString &Bad : {DuplicateKeys,MissingKeys,ReservedKeys,ValidKeys+TEXT("W,"),FString(TEXT("invalid"))}){
+        Valid&=!RestoreKeys(Bad,Restored)&&DefaultsRestored();
+    }
+    Check(TEXT("KeySettingsRestore"),Valid);
     Fresh(0);
     bool Bends=true;
     for(auto &Person:People){
