@@ -79,6 +79,10 @@ def test(build, require_cloud, rhi=None):
     run('Test-'+(rhi or 'default')+' Windows build', [exe, '-unattended', '-RenderOffscreen', '-ResX=1280',
         '-ResY=720', '-windowed', '-WardTest', '-NoSound', f'-UserDir={user}']+(['-'+rhi] if rhi else []), timeout=300)
     saved = user / 'Saved'
+    runtime=(saved/'Runtime.txt').read_text(encoding='utf-8-sig').strip()
+    engine,backend=runtime.split(maxsplit=1)
+    if not engine.startswith('5.9.') or backend.lower()!=(rhi or 'd3d11'):
+        raise RuntimeError(f'Unexpected runtime {runtime}, requested {rhi or "d3d11"}')
     reports = []
     for i in range(6):
         data = (saved / f'RigTest{i}.txt').read_text(encoding='utf-8-sig')
@@ -171,7 +175,9 @@ def verify_and_archive(stage, name, strict, compare_rhi=False):
             return subprocess.check_output(['git',*args],cwd=ROOT,stderr=subprocess.DEVNULL).decode().strip()
         git={'commit':revision('rev-parse','HEAD'), 'modified':bool(revision('status','--porcelain'))}
     except (OSError,subprocess.CalledProcessError):pass
-    report.write_text(json.dumps({'sha256':sha.hexdigest(),'source':git,'renderTests':['default','d3d11','d3d12'] if compare_rhi else ['default'],
+    report.write_text(json.dumps({'sha256':sha.hexdigest(),'source':git,'renderTests':{
+            folder.name:(folder/'Saved/Runtime.txt').read_text(encoding='utf-8-sig').strip()
+            for folder in stage.glob('Test*') if (folder/'Saved/Runtime.txt').exists()},
         'engine':json.loads((UE/'Build/Build.version').read_text(encoding='utf-8-sig')), 'rigs':reports,
         'cases':(stage/'Test/Saved/Cases.txt').read_text(encoding='utf-8-sig').splitlines(),
         'cloudRequired':strict,'finished':datetime.datetime.now().isoformat()}, indent=2))

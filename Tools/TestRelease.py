@@ -27,6 +27,7 @@ class Gates(unittest.TestCase):
         self.stale=stale
         shots = self.saved / 'Screenshots/Windows'
         shots.mkdir(parents=True)
+        (self.saved/'Runtime.txt').write_text('5.9.0 D3D11')
         self.image=Image.effect_noise((400,240),40).convert('RGB')
         for n in (1, 3, 6, 15, 19, 42):
             self.image.save(shots / f'Ward{n}.png')
@@ -117,11 +118,19 @@ class Gates(unittest.TestCase):
         for rhi in ['d3d11','d3d12']:
             result=self.root/('Test-'+rhi)/'Saved'
             shutil.copytree(self.saved,result)
+            (result/'Runtime.txt').write_text('5.9.0 '+rhi.upper())
             self.assertEqual(len(Release.test(self.root,True,rhi)),6)
             cmd=runner.call_args.args[1]
             self.assertIn('-'+rhi,cmd)
             self.assertIn('-UserDir='+str(result.parent),cmd)
             self.assertEqual(sum(str(arg).startswith('-d3d') for arg in cmd),1)
+
+    @patch.object(Release,'run')
+    def test_wrong_runtime(self,runner):
+        for runtime in ['5.8.4 D3D11','5.9.0 D3D12','5.9.0 Null']:
+            (self.saved/'Runtime.txt').write_text(runtime)
+            with self.assertRaisesRegex(RuntimeError,'Unexpected runtime'):
+                Release.test(self.root,True)
 
     def test_stale(self):
         self.stale.stop()

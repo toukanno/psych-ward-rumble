@@ -1,5 +1,8 @@
 // In-process fixtures run only during an explicit WardTest launch.
 void AWardHUD::RecordQA(){
+    const FString Runtime=FString::Printf(TEXT("%d.%d.%d %s"),ENGINE_MAJOR_VERSION,ENGINE_MINOR_VERSION,
+        ENGINE_PATCH_VERSION,GDynamicRHI?GDynamicRHI->GetName():TEXT("None"));
+    FFileHelper::SaveStringToFile(Runtime,*(FPaths::ProjectSavedDir()/TEXT("Runtime.txt")));
     FString Result;
     auto Check=[&](const TCHAR* Key,bool Pass){Result+=FString::Printf(TEXT("%s=%d\n"),Key,int(Pass));};
     auto Fresh=[&](int SlotRole){
