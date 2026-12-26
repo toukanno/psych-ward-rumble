@@ -1,5 +1,6 @@
 """Unreal 5.9 local release pipeline. Only --cloud can contact Epic for auto-rigging."""
 import argparse
+import csv
 import datetime
 import hashlib
 import json
@@ -20,7 +21,7 @@ DIST.mkdir(exist_ok=True)
 from EnginePath import find_engine
 import shutil
 UE = None
-REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice Elbows'.split())
+REQUIRED=set('UniqueSlotRole0 UniqueSlotRole1 UniqueSlotRole2 Respawn ClearShot DoorBoundary KnockWin FrozenScore Restart Timeout Draw Passing DoubleKO ExcludeKO Pair OneWaiting SevenSeconds HiddenSafe Pause Restore Abort FinalFrame Cleanup Practice Elbows KOBodyWall CameraHide CameraRecover CorrectiveDelta MatchLabel FinalRespawn SafeLane AimStable AimReplace AimShield ExcludePrivate AllyShot ShotDistance SlowClock'.split())
 STATUS = DIST / 'ReleaseStatus59.txt'
 LOGS = ROOT / 'Saved' / 'Release'
 LOGS.mkdir(parents=True, exist_ok=True)
@@ -100,6 +101,17 @@ def test(build, require_cloud, rhi=None):
             raise RuntimeError(f'Bad screenshot {t}')
         if t in ('Ward1','Ward3','Ward6','Ward19','Ward42'):
             check_view(shot)
+    if require_cloud:
+        expected={(str(i), name) for i in range(6) for name in ('Smile','Jaw')}
+        with (saved/'ExpressionDelta.csv').open(encoding='utf-8-sig',newline='') as f:
+            for row in csv.DictReader(f):
+                key=(row['Style'],row['Expression'])
+                delta=float(row['PeakDeltaCm'])
+                if key not in expected or int(row['ChangedVertices'])<=0 or not math.isfinite(delta) or delta<=0:
+                    raise RuntimeError(f'Invalid expression delta {row}')
+                expected.remove(key)
+        if expected:
+            raise RuntimeError(f'Missing expression deltas {expected}')
     cases=dict(pair.split('=') for pair in (saved/'Cases.txt').read_text(encoding='utf-8-sig').splitlines())
     if not REQUIRED.issubset(cases) or any(v!='1' for v in cases.values()):
         raise RuntimeError(f'In-game assertions failed {cases}')

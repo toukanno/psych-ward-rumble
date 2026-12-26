@@ -68,6 +68,7 @@ struct FPropShot
     float Age;
     int Caster = -1;
     bool Landed = false, Connected = false;
+    double Distance = 0;
 };
 
 UCLASS()
@@ -94,7 +95,8 @@ class AWardHUD : public AHUD
     void RefreshCast();
     void AnimateFace(int I);
     int Choice = 0, Mode = 0, Points[2]{};
-    float Time = 0, Left = 90, Shake = 0;
+    double Left = 90;
+    float Time = 0, Shake = 0;
     bool HasCallShot = false, Test = false, ShoulderView = false;
     float LookYaw = 0, ArmLength = 1.f;
     float Flash = 0;
@@ -132,6 +134,7 @@ class AWardHUD : public AHUD
     void Build();
     void Make(int I, int Job);
     void BeginRound(int K);
+    void AdvanceMatch(float Elapsed);
     void Play(float Dt);
     void Damage(int I, int J, float D, FVector Dir);
     void Show();

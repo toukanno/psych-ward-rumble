@@ -723,6 +723,8 @@ bool FitFace(FContender &F, double Scale)
             Hair->SetupAttachment(F.Head);
             Hair->SetRelativeScale3D(V(Scale / .145));
             Hair->SetGroomAsset(Asset);
+            if (FParse::Param(FCommandLine::Get(), TEXT("WardProfile")))
+                Hair->SetMaterial(0,LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Real/M_Fibre1.M_Fibre1")));
             Hair->RegisterComponent();
         }
     return true;
@@ -1022,6 +1024,25 @@ void AWardHUD::Damage(int I, int J, float D, V Dir)
         Award(People[I].Side);
     }
 }
+namespace
+{
+const TCHAR* WardOutcome(int Ours,int Theirs)
+{
+    return Ours==Theirs?TEXT("引き分け"):Ours>Theirs?TEXT("勝利！"):TEXT("敗北");
+}
+constexpr double ThrowRange=1280.;
+}
+void AWardHUD::AdvanceMatch(float Elapsed)
+{
+    // Bound physics work on a stalled frame while preserving elapsed match time.
+    float Remaining=FMath::Min(.25f,Elapsed);
+    if (Mode==1 && !Practice) Left=FMath::Max(0.,Left-(Elapsed-Remaining));
+    while(Remaining>0 && Mode==1){
+        float Slice=FMath::Min(.05f,Remaining);
+        Play(Slice);
+        Remaining-=Slice;
+    }
+}
 void AWardHUD::Play(float Dt)
 {
     if (Mode != 1)
@@ -1032,7 +1053,7 @@ void AWardHUD::Play(float Dt)
     if (Mode != 1)
         return;
     if (!Practice)
-        Left = FMath::Max(0.f, Left - Dt);
+        Left = Left-Dt < 1.e-5 ? 0. : Left-Dt;
     if (Left <= 0)
     {
         Mode = 2;
@@ -1043,16 +1064,32 @@ void AWardHUD::Play(float Dt)
         auto &F = People[I];
         if (F.Wait > 0)
         {
+            F.Power=FMath::Max(0.f,F.Power-Dt);
             F.Wait -= Dt;
 
             F.P = Constrain(F.P, F.P + F.V * Dt);
             F.V *= FMath::Exp(-Dt * 6);
             F.Body->SetActorLocation(F.P + V(0, 0, 78 + FMath::Min(120.f, (2.5f - F.Wait) * 250)));
-            F.Body->SetActorScale3D(V(FMath::Clamp((F.Wait - 1.76f) * 1.35f, .001f, .7f)));
             F.Body->AddActorLocalRotation(R(560 * Dt, 0, 260 * Dt));
+            F.Body->SetActorScale3D(V(KnockScale(F.P,F.Wait,F.Body->GetActorQuat())));
             if (F.Wait <= 0)
             {
-                F.P = SpawnLane(I, F.Side != 0);
+                // Keep the home lane unless occupied or under immediate attack.
+                V Home=SpawnLane(I,F.Side!=0),Selected=Home;
+                double BestSafety=-1;
+                for(double Lane:{Home.X,0.,-422.,422.,-211.,211.,-633.,633.}){
+                    V Candidate(Lane,Home.Y,0);
+                    if(WallHit(Candidate,40))continue;
+                    double Safety=350;
+                    for(int k=0;k<6;k++){
+                        if(k==I||People[k].Wait>0||Private(k))continue;
+                        const double Gap=V::Dist2D(Candidate,People[k].P);
+                        if(Gap<104)Safety=0;
+                        if(People[k].Side!=F.Side)Safety=FMath::Min(Safety,Gap);
+                    }
+                    if(Safety>BestSafety){BestSafety=Safety;Selected=Candidate;}
+                }
+                F.P=Selected;
                 F.Dash = 0;
                 F.Wait = 0;
                 F.SpawnAge = 0;
@@ -1114,7 +1151,7 @@ void AWardHUD::Play(float Dt)
                 F.P += (F.P - Q.P).GetSafeNormal() * (103 - Dist) * .38f;
         }
         F.Target = J;
-        bool Clear = J >= 0 && Sight(F.P, People[J].P);
+        bool Clear = J >= 0 && D<=ThrowRange && Sight(F.P, People[J].P);
         V Aim = J < 0 ? V(1, 0, 0) : (People[J].P - F.P).GetSafeNormal();
         V Move = Aim * (D > 420 ? 1. : D < 227 ? -.7f : 0.) + V(-Aim.Y, Aim.X, 0) * FMath::Sin(Time * 2 + I) * .71f;
         auto Down = [this](FKey Key) { return PlayerOwner->IsInputKeyDown(Key); };
@@ -1319,7 +1356,8 @@ void AWardHUD::Play(float Dt)
         }
         else
         {
-            if (!Sight(S.P - S.V * Dt, S.P) || (S.Age <= Dt && !Sight(People[S.Owner].P, S.P)))
+            S.Distance+=S.V.Size()*Dt;
+            if (S.Distance>ThrowRange || !Sight(S.P - S.V * Dt, S.P) || (S.Age <= Dt && !Sight(People[S.Owner].P, S.P)))
             {
                 S.Body->Destroy();
                 Shots.RemoveAtSwap(N);
@@ -1453,6 +1491,18 @@ void AWardHUD::Show()
     };
     if (Mode == 1)
     {
+        for(auto& Fighter:People)
+            if(Fighter.Wait<=0 && Fighter.Safe>0 && Fighter.Safe<=.6f)
+                Circle(Fighter.P,50.+Fighter.Safe*32.,Amber);
+        if(CallState==2 && Responder==0){
+            const V Center=Door(CallBay)+V(0,0,6);
+            for(int Sign:{-1,1}){
+                auto Edge=[&](int X){return Center+V(X,Sign*FMath::Sqrt(166.*166-X*X),0);};
+                for(int X=-100;X<100;X+=10)Line3(Edge(X),Edge(X+10),ReadyToKnock()?Mint:Amber,3);
+                Line3(Edge(100*Sign),Center+V(100*Sign,0,0),Amber,2);
+                Line3(Edge(-100*Sign),Center-V(100*Sign,0,0),Amber,2);
+            }
+        }
         for (auto &Other : People)
             if (Other.Windup > 0)
                 for (int Sign : {-1, 1})
@@ -1551,8 +1601,10 @@ void AWardHUD::Show()
         Label(Here < 0 ? FString(TEXT("中央ホール")) : FString::Printf(TEXT("%d号室"), 301 + Here), .87f, .92f, .9f,
               Amber);
     }
-    if (User.Wait > 0)
+    if (User.Wait > 0){
         Label(FString::Printf(TEXT("復帰まで %.1f秒"), User.Wait), .5f, .43f, 1.5f);
+        Label(FString::Printf(TEXT("復帰時の必殺技待ち %.1f秒"),FMath::Max(0.f,User.Power-User.Wait)),.5f,.49f,.83f,Amber);
+    }
     else if (User.Safe > 0 && Mode == 1)
         Label(FString::Printf(TEXT("無敵 %.1f秒"), User.Safe), .5, .82f, .96f, Amber);
     if (Mode == 3 && EditKeys)
@@ -1636,9 +1688,7 @@ void AWardHUD::Show()
               : User.HP == 100 && !User.Wait            ? TEXT("余裕のフィニッシュ！")
                                                         : TEXT("消灯時間、延長決定！"),
               .5, .707f, .81f, Amber);
-        Label(Points[0] == Points[1]                      ? TEXT("引き分け")
-              : Points[User.Side] > Points[1 - User.Side] ? TEXT("勝利！")
-                                                          : TEXT("敗北"),
+        Label(WardOutcome(Points[User.Side],Points[1-User.Side]),
               .5, .282f, 1.75, Amber);
         Label(FString::Printf(TEXT("自分の記録     KO  %d     ノック成功  %d"), User.KOs, User.Knocks), .5, .385f, 1.01f);
         for (int i = 0; i < 6; i++)
@@ -1659,6 +1709,36 @@ void AWardHUD::DrawHUD()
     if (FParse::Param(FCommandLine::Get(), TEXT("WardSeries")))
     {
         SeriesStep();
+        return;
+    }
+    if(FParse::Param(FCommandLine::Get(),TEXT("WardProfile"))){
+        static int Frame=0;
+        Test=true;
+        if(Frame==0){
+            Lead=3;
+            BeginRound(1);
+            Dividers->SetActorHiddenInGame(true);
+            Ceiling->SetActorHiddenInGame(true);
+        }
+        int Stage=Frame/32;
+        if(Stage>6){PlayerOwner->ConsoleCommand(TEXT("quit"));return;}
+        Time+=1.f/30;
+        for(int i=0;i<6;i++){
+            auto &Person=People[i];
+            const bool Visible= i==0 || i==(Stage==4?3:1);
+            Person.Body->SetActorHiddenInGame(!Visible);
+            if(!Visible)continue;
+            const double Yaw=Stage==0?90.:Stage==1?135.:Stage==2?225.:Stage==3?-90.:Stage==4?0.:180.;
+            Person.Body->SetActorLocationAndRotation(V(460,i?-27:27,Stage<5?(i==1?-14:0):0),R(0,Yaw,0));
+            AnimateFace(i);
+            Person.Head->SetRelativeRotation(R::ZeroRotator);
+            for(int k=0;k<2;k++)Person.Elbows[k]->SetRelativeRotation(R(Stage==6?120.:0.,0,0));
+            Person.SkinArms();
+        }
+        Cam->GetCameraComponent()->SetFieldOfView(Stage<5?28:52);
+        Cam->SetActorLocationAndRotation(V(246,0,Stage<5?150:117),R::ZeroRotator);
+        if(Frame%32==28)FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("Inspection%d.png"),Stage),true,false);
+        Frame++;
         return;
     }
     const bool Benchmark = FParse::Param(FCommandLine::Get(), TEXT("WardBench"));
@@ -1784,13 +1864,7 @@ void AWardHUD::DrawHUD()
             BeginRound(Choice);
         if (Mode == 1)
         {
-            float Remaining = Test ? Dt : FMath::Min(.25f, GetWorld()->GetDeltaSeconds());
-            while (Remaining > 0 && Mode == 1)
-            {
-                float Slice = FMath::Min(.05f, Remaining);
-                Play(Slice);
-                Remaining -= Slice;
-            }
+            AdvanceMatch(Test ? Dt : GetWorld()->GetDeltaSeconds());
         }
         Shake = FMath::Max(0.f, Shake - Dt);
         auto P = People[0].P;
@@ -1821,25 +1895,7 @@ void AWardHUD::DrawHUD()
             if (People[0].Wait <= 0 && Mode == 1 && ManualHold <= 0 && TurnRate > 0)
                 LookYaw = FMath::FixedTurn(LookYaw, float(People[0].Body->GetActorRotation().Yaw), Dt * TurnRate);
             R AimCamera(0, LookYaw, 0);
-            V Eye = P + AimCamera.RotateVector(V(-237, 64 * ShoulderSide, 183));
-            Eye.X = FMath::Min(786., Eye.X);
-            Eye.Y = FMath::Clamp(Eye.Y, -1320., 1320.);
-            // Pull the camera forward before it crosses a room partition.
-            V Pivot = P + V(0, 0, 173);
-            V Ray = Eye - Pivot;
-            for (int Step = 1; Step <= 32; ++Step)
-            {
-                V Sample = Pivot + Ray * (Step / 32.);
-                if (WallHit(Sample, 16) && (FMath::Abs(Sample.Y) < 1050 ||
-                                            FMath::Abs(Sample.X - 530 * FMath::RoundToInt(Sample.X / 530.)) > 224))
-                {
-                    Eye = Pivot + Ray * ((Step - 1) / 32.);
-                    break;
-                }
-            }
-            float Len = float(V::Dist(Pivot, Eye) / FMath::Max(1., Ray.Size()));
-            ArmLength = FMath::Min(Len, FMath::FInterpTo(ArmLength, Len, Dt, 8));
-            Eye = Pivot + Ray * ArmLength;
+            V Eye = BehindPlayer(P,AimCamera,ShoulderSide,Dt,ArmLength);
             Cam->GetCameraComponent()->SetFieldOfView(ViewFov);
             Cam->SetActorLocationAndRotation(Eye, (P + AimCamera.RotateVector(V(485, 0, 106)) - Eye).Rotation() +
                                                       R(CamPitch, 0, 0));
@@ -1872,7 +1928,7 @@ void AWardHUD::DrawHUD()
         {
             auto &Actor = People[i];
             V Eye = Cam->GetActorLocation();
-            bool Obscures = ShoulderView && (i == 0 ? ArmLength < .32f : V::Dist2D(Actor.P, Eye) < 78);
+            bool Obscures = ShoulderView && CameraOverlap(Actor.P,Eye,i==0,ArmLength);
             Actor.Body->SetActorHiddenInGame(Private(i) || Obscures);
         }
     }

@@ -147,7 +147,7 @@ struct FWardRig
         if(Individual)LoadCorrections();
     }
     bool Solve(FContender &F, TArray<FVector> &Pose, float Blink, float Brow, float Smile, float Jaw, float Hurt,
-               bool Player)
+               bool Player, bool ApplyMorph=true)
     {
         if (!Instance)
             return false;
@@ -227,7 +227,7 @@ struct FWardRig
             if (!Weights.IsValidIndex(F.BindIndices[n]))
                 continue;
             auto Ref = F.BindPose[n];
-            FVector Offset = Correction.IsValidIndex(F.BindIndices[n])? FVector(Correction[F.BindIndices[n]]):FVector::ZeroVector;
+            FVector Offset = ApplyMorph && Correction.IsValidIndex(F.BindIndices[n])? FVector(Correction[F.BindIndices[n]]):FVector::ZeroVector;
             MorphPeak=FMath::Max(MorphPeak,Offset.Size());
             FVector Delta = FVector::ZeroVector;
             for (auto &L : Weights[F.BindIndices[n]])

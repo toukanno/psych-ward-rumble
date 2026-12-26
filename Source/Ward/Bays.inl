@@ -75,6 +75,43 @@ V Constrain(V Start, V End)
     }
     return Start;
 }
+// The character root is at the soles. Keep the rotated torso and legs inside the free floor area.
+double KnockScale(V P, float Wait, const FQuat& Attitude)
+{
+    const double Base=FMath::Clamp((Wait-1.76)*1.35,.001,.7);
+    const double Span=65. + 191.*Attitude.GetAxisZ().Size2D();
+    if(!WallHit(P,Span*Base))return Base;
+    double Low=0.,High=Base;
+    for(int i=0;i<10;i++){
+        const double Mid=(Low+High)*.5;
+        if(WallHit(P,Mid*Span))High=Mid;
+        else Low=Mid;
+    }
+    return FMath::Max(.001,Low);
+}
+V BehindPlayer(V P,R Direction,double Side,float Dt,float& Length)
+{
+    const V Pivot=P+V(0,0,173);
+    V End=P+Direction.RotateVector(V(-237,64*Side,183));
+    End.X=FMath::Clamp(End.X,-786.,786.);
+    End.Y=FMath::Clamp(End.Y,-1320.,1320.);
+    const V Ray=End-Pivot;
+    float Limit=1;
+    for(int step=1;step<=64;step++){
+        V Sample=Pivot+Ray*(step/64.);
+        if(WallHit(Sample,16)&&(FMath::Abs(Sample.Y)<1050||
+             FMath::Abs(Sample.X-530*FMath::RoundToInt(Sample.X/530.))>224)){
+            Limit=(step-1)/64.f;
+            break;
+        }
+    }
+    Length=FMath::Min(Limit,FMath::FInterpTo(Length,Limit,Dt,8));
+    return Pivot+Ray*Length;
+}
+bool CameraOverlap(V P,V Eye,bool Self,float Length)
+{
+    return (Self && Length<.32f)||V::DistSquared2D(P,Eye)<78.*78.;
+}
 } // namespace
 void AWardHUD::BuildBays()
 {

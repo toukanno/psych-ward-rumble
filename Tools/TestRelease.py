@@ -36,6 +36,18 @@ class Gates(unittest.TestCase):
         for n in range(6):
             self.write(n, 1, .25)
 
+        self.delta=self.saved/'ExpressionDelta.csv'
+        self.delta.write_text('Style,Expression,ChangedVertices,PeakDeltaCm\n'+
+            ''.join(f'{n},{name},123,0.25\n' for n in range(6) for name in ('Smile','Jaw')))
+
+    @patch.object(Release,'run')
+    def test_expression_delta(self,runner):
+        valid=self.delta.read_text()
+        for replacement in ('','5,Smile,123,0.25\n','5,Jaw,0,0.25\n','5,Jaw,123,nan\n'):
+            self.delta.write_text(valid.replace('5,Jaw,123,0.25\n',replacement))
+            with self.assertRaises(RuntimeError):
+                Release.test(self.root,True)
+
     def write(self, n, individual, peak):
         (self.saved / f'RigTest{n}.txt').write_text(
             f'Individual={individual} Mapped=870 Controls=263 Capture=0 PeakCm={peak} Style={n} Shapes=737 MorphCm=0.04')
