@@ -77,6 +77,20 @@ inline UV Sample(int job,bool back,double side)
     return {(.5*(band.Left+band.Right)+.5+(back?side:-side)*.5*(band.Right-band.Left))/1254.,
             (band.Row+.5)/1254.};
 }
+// 両方に誤った同一のUVが入った場合も検出する。座標は原画の画素単位で比較する。
+inline double UVError(UV face,UV body,UV reference)
+{
+    const auto distance=[](UV a,UV b){return std::hypot(a.U-b.U,a.V-b.V)*1254.;};
+    const double between=distance(face,body),f=distance(face,reference),b=distance(body,reference);
+    if(!std::isfinite(between) || !std::isfinite(f) || !std::isfinite(b))return 1.e9;
+    return between>f && between>b ? between : (f>b ? f : b);
+}
+template<class Color> inline bool MatchesTint(const Color &actual,const Color &reference)
+{
+    // 線形色から8ビットへの丸め差のみを許可。境界は完全に不透明。
+    return actual.A==255 && std::abs(int(actual.R)-int(reference.R))<=1 &&
+           std::abs(int(actual.G)-int(reference.G))<=1 && std::abs(int(actual.B)-int(reference.B))<=1;
+}
 // 実スキャンでズボンと靴の境界が異なるため制服ごとに行を合わせる。
 constexpr int AnkleCenter[]={1170,1164,1164};
 inline bool SockRow(int job,int row)

@@ -16,6 +16,13 @@ for %%i in (0 1 2 3 4 5 6 8 9) do if not exist "%~dp0Content\Real\M_Scan%%i.uass
 if not exist "%~dp0Content\Real\M_Cornea.uasset" set "WARD_REFRESH=1"
 rem Check existing character materials in place without rewriting the head or source assets.
 set "WARD_MATERIAL_CHECK="
+rem On an existing project only add missing fallback materials, preserving the cached head and scans.
+if not defined WARD_REFRESH (
+ for %%i in (0 1 2) do if not exist "%~dp0Content\Real\M_WardFallbackV1_%%i.uasset" (
+  set "WARD_MATERIAL_CHECK=fallback"
+  set "WARD_REFRESH=1"
+ )
+)
 if not defined WARD_REFRESH (
  py -3.10 "%~dp0Tools\Surfaces.py" --check
  if errorlevel 1 (
@@ -32,6 +39,7 @@ if defined WARD_REFRESH (
 )
 for %%i in (0 1 2 3 4 5) do if not exist "%~dp0Content\Real\M_WardFaceSeamV1_%%i.uasset" exit /b 1
 for %%i in (0 1 2) do if not exist "%~dp0Content\Real\M_Neck%%i.uasset" exit /b 1
+for %%i in (0 1 2) do if not exist "%~dp0Content\Real\M_WardFallbackV1_%%i.uasset" exit /b 1
 for %%i in (0 1 2 3 4 5 6 8 9) do if not exist "%~dp0Content\Real\M_Scan%%i.uasset" exit /b 1
 if not exist "%~dp0Content\Real\M_Cornea.uasset" exit /b 1
 rem Check generated instance shaders without rebuilding the head, scans or portrait materials.

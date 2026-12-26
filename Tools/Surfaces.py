@@ -8,6 +8,7 @@ import sys
 SCANS=(0,1,2,3,4,5,6,8,9)
 GRAPHS={**{f'M_Scan{i}':3 for i in SCANS},
         **{f'M_Neck{i}':5 for i in range(3)},
+        **{f'M_WardFallbackV1_{i}':9 for i in range(3)},
         **{f'M_WardFaceSeamV1_{i}':15 for i in range(6)},
         'M_Cornea':8}
 
@@ -57,7 +58,8 @@ import os
 surface_root=Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir()))
 stamp=surface_stamp(surface_root)
 stamp.unlink(missing_ok=True)
-audit_only=os.environ.get('WARD_MATERIAL_CHECK')=='1'
+check_mode=os.environ.get('WARD_MATERIAL_CHECK','')
+audit_only=check_mode in ('1','fallback')
 tools=u.AssetToolsHelpers.get_asset_tools()
 lib=u.MaterialEditingLibrary
 def node(kind,x,y):
@@ -209,6 +211,40 @@ for i in (() if audit_only else range(3)):
     output(gain,'',u.MaterialProperty.MP_EMISSIVE_COLOR)
     rough=node(u.MaterialExpressionConstant,250,350)
     rough.set_editor_property('r',0.74)
+    output(rough,'',u.MaterialProperty.MP_ROUGHNESS)
+    lib.recompile_material(mat)
+    save_surface(mat)
+for i in (() if check_mode=='1' else range(3)):
+    # 一体型の代替モデル専用。反対面のUVを独立してサンプルし、背景を横切るUV補間を避ける。
+    name=f'M_WardFallbackV1_{i}'
+    if u.EditorAssetLibrary.does_asset_exist('/Game/Real/'+name):continue
+    if (surface_root/'Content/Real'/f'{name}.uasset').exists():
+        raise RuntimeError('Refusing to overwrite unregistered material '+name)
+    mat=tools.create_asset(name,'/Game/Real',u.Material,u.MaterialFactoryNew())
+    if not mat:raise RuntimeError('Cannot create '+name)
+    mat.set_editor_property('two_sided',True)
+    tex=u.load_asset(f'/Game/Real/Scan{i}')
+    if not tex:raise RuntimeError(f'Missing fallback scan {i}')
+    mix=node(u.MaterialExpressionLinearInterpolate,790,0)
+    for channel,pin in enumerate(('A','B')):
+        uv=node(u.MaterialExpressionTextureCoordinate,1380,channel*320)
+        uv.set_editor_property('coordinate_index',channel)
+        sample=node(u.MaterialExpressionTextureSample,1110,channel*320)
+        sample.texture=tex
+        wire(uv,'',sample,'UVs')
+        wire(sample,'RGB',mix,pin)
+    tint=node(u.MaterialExpressionVertexColor,1050,680)
+    wire(tint,'A',mix,'Alpha')
+    color=node(u.MaterialExpressionMultiply,520,0)
+    wire(mix,'',color,'A')
+    wire(tint,'',color,'B')
+    output(color,'',u.MaterialProperty.MP_BASE_COLOR)
+    gain=node(u.MaterialExpressionMultiply,250,150)
+    gain.set_editor_property('const_b',.17)
+    wire(color,'',gain,'A')
+    output(gain,'',u.MaterialProperty.MP_EMISSIVE_COLOR)
+    rough=node(u.MaterialExpressionConstant,250,350)
+    rough.set_editor_property('r',.74)
     output(rough,'',u.MaterialProperty.MP_ROUGHNESS)
     lib.recompile_material(mat)
     save_surface(mat)

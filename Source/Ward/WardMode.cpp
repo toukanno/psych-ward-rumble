@@ -79,7 +79,7 @@ struct FWardSurface
 {
     TArray<FVector> Vertices, Normals;
     TArray<FLinearColor> Tint;
-    TArray<FVector2D> UV;
+    TArray<FVector2D> UV, BlendUV;
     TArray<int32> Indices;
     void Row(int Width)
     {
@@ -94,12 +94,24 @@ struct FWardSurface
         auto Mesh = NewObject<UProceduralMeshComponent>(Owner);
         Mesh->SetupAttachment(Parent);
         Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Mesh->CreateMeshSection_LinearColor(0, Vertices, Indices, Normals, UV, Tint, TArray<FProcMeshTangent>(), false,
-                                            false);
-        Mesh->SetMaterial(
-            0, LoadObject<UMaterialInterface>(
-                   nullptr, *(Tint.Num() ? FString::Printf(TEXT("/Game/Real/M_Neck%d.M_Neck%d"), Job, Job)
-                                         : FString::Printf(TEXT("/Game/Real/M_Scan%d.M_Scan%d"), Job, Job))));
+        // 予備モデルだけ表裏の写真を2回サンプルする。未生成の旧環境でも従来素材に戻せる。
+        auto BlendMaterial = BlendUV.Num() ? LoadObject<UMaterialInterface>(
+            nullptr, *FString::Printf(TEXT("/Game/Real/M_WardFallbackV1_%d.M_WardFallbackV1_%d"),Job,Job)) : nullptr;
+        if (BlendMaterial)
+        {
+            Mesh->CreateMeshSection_LinearColor(0,Vertices,Indices,Normals,UV,BlendUV,{}, {},Tint,
+                                                TArray<FProcMeshTangent>(),false,false);
+            Mesh->SetMaterial(0,BlendMaterial);
+        }
+        else
+        {
+            Mesh->CreateMeshSection_LinearColor(0, Vertices, Indices, Normals, UV, Tint, TArray<FProcMeshTangent>(), false,
+                                                false);
+            Mesh->SetMaterial(
+                0, LoadObject<UMaterialInterface>(
+                       nullptr, *(Tint.Num() ? FString::Printf(TEXT("/Game/Real/M_Neck%d.M_Neck%d"), Job, Job)
+                                             : FString::Printf(TEXT("/Game/Real/M_Scan%d.M_Scan%d"), Job, Job))));
+        }
         if (FarPanel)
         {
             // 同じマテリアルを使用し、登録前に非表示にして2面の重なりを防ぐ。
@@ -144,22 +156,24 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
             double Depth = Width, Shift = 0;
             if (!Section)
             {
-                if (Y < 197)
+                Depth = FMath::Min(87., Width * .76);
+                if (!Lo && Y < 158.)
                 {
-                    Depth = FMath::Min(88., Width * 1.36);
-                    double Jaw = FMath::Clamp((Y - 105.) / 53., 0., 1.);
-                    double Chin = FMath::Clamp((183. - Y) / 13., 0., 1.);
+                    const double Jaw = FMath::Clamp((Y - 105.) / 53., 0., 1.);
                     Shift = 6 + Jaw * 17;
-                    if (Y > 100)
-                        Depth = FMath::Lerp(44., 86. - Jaw * 19., Chin);
-                    if (Y > 183)
-                    {
-                        Shift = FMath::Lerp(23., 0., (Y - 183.) / 14.);
-                        Depth = 44.;
-                    }
+                    Depth = Y > 100. ? 86. - Jaw * 19. : FMath::Min(88., Width * 1.36);
                 }
-                else
-                    Depth = FMath::Min(87., Width * .76);
+                else if (!Lo && Y < 225.)
+                {
+                    // 顎を引く動きでうなじまで前に引っ張らないよう、前後を独立して補間する。
+                    // 158行では顎先90・後頭部-44。喉の太さは各制服の180行の半幅に合わせる。
+                    const double Throat = Job==0 ? 36. : Job==1 ? 33.5 : 40.;
+                    const double Chin = FMath::Lerp(90.,Throat-1.,FMath::SmoothStep(161.,195.,Y));
+                    const double Nape = FMath::Lerp(44.,Throat+4.,FMath::SmoothStep(158.,192.,Y));
+                    const double ToChest = FMath::SmoothStep(194.,224.,Y);
+                    Shift = .5*(Chin-Nape)*(1.-ToChest);
+                    Depth = FMath::Lerp(.5*(Chin+Nape),Depth,ToChest);
+                }
             }
             else if (Section >= 3)
             {
@@ -192,6 +206,15 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
             const auto Pad=WardScan::Inset(Job,Section,Row[2],Back!=0);
             const double Edge=FMath::Min(6.,(H-L)*.32);
             const double U0=L+Edge+Pad.Left, U1=H-Edge-Pad.Right;
+            double OtherU0=0., OtherU1=0.;
+            if (!Section && !Lo)
+            {
+                const double Left=Row[Back?3:5], Right=Row[Back?4:6];
+                const auto OtherPad=WardScan::Inset(Job,Section,Row[2],Back==0);
+                const double Margin=FMath::Min(6.,(Right-Left)*.32);
+                OtherU0=Left+Margin+OtherPad.Left;
+                OtherU1=Right-Margin-OtherPad.Right;
+            }
             for (int I = 0; I <= Cols; I++)
             {
                 double Angle = PI * (double(I) / Cols - .5 + Back), C = FMath::Cos(Angle), S = FMath::Sin(Angle);
@@ -216,9 +239,30 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                     Cuff.Normals.Add(Outward);
                     Cuff.UV.Add({double(I)/Cols,(Y-WardSeam::AnkleCenter[Job]+5.)*.1});
                 }
+                double TextureSide=S;
                 if (!Section)
                 {
-                    Surface.Tint.Add(WardCollarTint(Portrait, Y, S));
+                    auto BaseTint = WardCollarTint(Portrait, Y, S);
+                    if (Lo == 0 && Y < 198.)
+                    {
+                        // 一体型の予備モデルは頭頂と顔に襟の影を掛けず、顎下だけで混ぜる。
+                        const float ChestMix = float(FMath::SmoothStep(170., 198., Y));
+                        BaseTint = FLinearColor::White * (1.f - ChestMix) + BaseTint * ChestMix;
+                    }
+                    if (!Lo)
+                    {
+                        // UV自体は補間せず、反対面の同じ行で採った色を側面だけ混ぜる。
+                        const double Span = FMath::Lerp(.48,.25,FMath::SmoothStep(205.,290.,Y));
+                        BaseTint.A = float(.5*(1.-FMath::SmoothStep(0.,Span,FMath::Abs(C))));
+                        // 頭頂の背景色を避け、耳の外側で写真が帯状に延びるのを抑える。
+                        const double Crown = FMath::Lerp(.65,1.,FMath::SmoothStep(25.,46.,Y));
+                        const double Ear = FMath::SmoothStep(64.,96.,Y)*(1.-FMath::SmoothStep(139.,169.,Y));
+                        const double EdgeWeight = FMath::SmoothStep(.80,1.,FMath::Abs(S));
+                        TextureSide = S*Crown*(1.-.255*Ear*EdgeWeight*FMath::Abs(C));
+                        const double OtherU = .5*(OtherU0+OtherU1)+(Back?-TextureSide:TextureSide)*.5*(OtherU1-OtherU0);
+                        Surface.BlendUV.Add({OtherU/1254.,(Y+.5)/1254.});
+                    }
+                    Surface.Tint.Add(BaseTint);
                 }
                 double Up = !Section && Y < 78 ? (78 - Y) / 47. : 0.;
                 Surface.Normals.Add(V(C, S * Depth / FMath::Max(1., Width), Up).GetSafeNormal());
@@ -228,7 +272,7 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
                     Surface.UV.Add({Tex.U,Tex.V});
                 }
                 else
-                    Surface.UV.Add({((U0+U1)*.5+(Back ? S : -S)*(U1-U0)*.5)/1254., (Y + .5) / 1254.});
+                    Surface.UV.Add({((U0+U1)*.5+(Back ? TextureSide : -TextureSide)*(U1-U0)*.5)/1254., (Y + .5) / 1254.});
             }
             Surface.Row(Cols + 1);
             if(SockPreview && WardSeam::SockRow(Job,Row[2]))Cuff.Row(Cols+1);
@@ -296,7 +340,11 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
             FVector2D Mid = Surface.UV[Offset + Cols / 2];
             Surface.UV.Add(Mid);
             if (!Section)
-                Surface.Tint.Add(FLinearColor::White);
+            {
+                if (!Lo)
+                    Surface.BlendUV.Add(FVector2D(Surface.BlendUV[Offset + Cols / 2]));
+                Surface.Tint.Add(Lo ? FLinearColor::White : FLinearColor(1,1,1,0));
+            }
             for (int I = 0; I < Cols; I++)
             {
                 int A = Offset + I;
@@ -323,7 +371,7 @@ void AnatomySection(AActor *Owner, USceneComponent *Parent, int Job, int Portrai
         FWardSurface FarPanel;
         const bool Compact=Rigged && Rigged->PrepareLowTorso && Section==0 && Lo==200 &&
                            WardTorsoLOD::Build(Surface,Rows,FarPanel);
-        // 傷んだ頭部データの一体型フォールバックには、従来の形状を使う。
+        // 頭部を一体化した予備モデルでは前身頃の追加分割を行わない。
         if (Job==0 && Section==0 && !Back && Lo==200)
             WardFabric::Fit(Surface,Scale);
         auto Mesh = Surface.Finish(Owner, Parent, Job, Compact ? &FarPanel : nullptr);

@@ -7,7 +7,8 @@ bool MeasureRenderedSeam(const FContender &P, double &MaxGap, double &MinDot, in
     if (!P.Skin || !P.SeamReady || P.TorsoRimMeshes.Num()!=2)
         return false;
     auto Face=P.Skin->GetProcMeshSection(0);
-    if (!Face || Face->ProcVertexBuffer.Num()!=P.FaceRimSlots.Num() || P.FaceRimSlots.Num()!=P.FaceRimBack.Num())
+    if (!Face || !Face->bSectionVisible || !P.Skin->GetMaterial(0) ||
+        Face->ProcVertexBuffer.Num()!=P.FaceRimSlots.Num() || P.FaceRimSlots.Num()!=P.FaceRimBack.Num())
         return false;
     TSet<int> Seen;
     for (int I=0; I<Face->ProcVertexBuffer.Num(); ++I)
@@ -22,9 +23,12 @@ bool MeasureRenderedSeam(const FContender &P, double &MaxGap, double &MinDot, in
         const int Panel=P.ReducedTorso ? 1 : 0;
         auto Torso=Mesh ? Mesh->GetProcMeshSection(Panel) : nullptr;
         if (P.TorsoPreview!=P.ReducedTorso || !Torso || !Torso->bSectionVisible)return false;
-        if (auto Other=Mesh->GetProcMeshSection(1-Panel))
-            if (Other->bSectionVisible)return false;
-        if (Torso->ProcVertexBuffer.Num()<26) return false;
+        auto Other=Mesh->GetProcMeshSection(1-Panel);
+        if ((Other && Other->bSectionVisible) || !Mesh->GetMaterial(Panel) ||
+            Mesh->GetMaterial(Panel)!=Mesh->GetMaterial(0))return false;
+        const int IndexCount=Torso->ProcIndexBuffer.Num();
+        if (IndexCount<=0 || IndexCount%3!=0 || Torso->ProcVertexBuffer.Num()<26)return false;
+        if (P.ReducedTorso && (!Other || IndexCount>=Other->ProcIndexBuffer.Num()))return false;
         const auto &F=Face->ProcVertexBuffer[I];
         const auto &B=Torso->ProcVertexBuffer[Col];
         V FacePos=P.Skin->GetComponentTransform().TransformPosition(F.Position);
@@ -35,8 +39,12 @@ bool MeasureRenderedSeam(const FContender &P, double &MaxGap, double &MinDot, in
             return false;
         MaxGap=FMath::Max(MaxGap,V::Dist(FacePos,BodyPos));
         MinDot=FMath::Min(MinDot,V::DotProduct(FaceN,BodyN));
-        const double Pixels=(F.UV1-B.UV0).Size()*1254.;
-        if(!FMath::IsFinite(Pixels) || F.Color!=B.Color)return false;
+        const double Side=FMath::Sin(PI*(double(Slot)/WardSeam::Half-.5));
+        const auto Reference=WardSeam::Sample(P.Job,Half!=0,Side);
+        const double Pixels=WardSeam::UVError({F.UV1.X,F.UV1.Y},{B.UV0.X,B.UV0.Y},Reference);
+        const auto ReferenceColor=WardCollarTint(P.Portrait,200.,Side).ToFColor(false);
+        if(!FMath::IsFinite(Pixels) || F.Color!=B.Color || !WardSeam::MatchesTint(B.Color,ReferenceColor))
+            return false;
         MaxUVPixels=FMath::Max(MaxUVPixels,Pixels);
         Seen.Add(Half*26+Col);
         ++Samples;

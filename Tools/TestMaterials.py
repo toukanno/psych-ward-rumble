@@ -338,7 +338,7 @@ class MaterialTests(unittest.TestCase):
         with patch.dict('os.environ',WARD_MATERIAL_CHECK=''):
             self.generate()
         self.assertEqual(self.ue.tools_run,['Head.py','Groom.py','Atmosphere.py'])
-        self.assertEqual(len(self.saved),19)
+        self.assertEqual(len(self.saved),22)
         self.assertEqual(self.db['/Game/Real/M_Neck1'].nodes,5)
         self.assertEqual(self.db['/Game/Real/M_WardFaceSeamV1_1'].nodes,15)
         self.assertEqual(self.db['/Game/Real/M_Cornea'].nodes,8)
@@ -359,6 +359,62 @@ class MaterialTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'incomplete Ward material'):self.generate()
         self.assertFalse(self.stamp.exists())
         self.assertEqual(self.saved,[])
+
+    def test_fallback_only_upgrade_and_separate_uv_samples(self):
+        self.character_setup()
+        self.generate()
+        # 旧版からの更新。専用グラフ3個だけを欠いた状態で既存の頭部や素材を保持する。
+        names=[f'/Game/Real/M_WardFallbackV1_{i}' for i in range(3)]
+        for path in names:
+            del self.db[path]
+            self.path(path).unlink()
+        self.assertEqual(self.check(),1)
+        self.saved.clear()
+        self.ue.tools_run.clear()
+        with patch.dict('os.environ',WARD_MATERIAL_CHECK='1'):
+            with self.assertRaisesRegex(RuntimeError,'incomplete Ward material'):self.generate()
+        self.assertFalse(self.saved)
+        wires={}
+        properties={}
+        def expression(mat,kind,x,y):
+            node=self.expression(mat,kind,x,y)
+            node.owner=mat.path
+            return node
+        def link(src,pin,dst,slot):
+            self.assertEqual(src.owner,dst.owner)
+            wires[dst,slot]=(src,pin)
+            return True
+        def output(src,pin,prop):
+            properties[src.owner,prop]=src
+            return True
+        self.lib.create_material_expression=expression
+        self.lib.connect_material_expressions=link
+        self.lib.connect_material_property=output
+        with patch.dict('os.environ',WARD_MATERIAL_CHECK='fallback'):
+            self.generate()
+        self.assertEqual(self.saved,names)
+        self.assertEqual(self.ue.tools_run,[])
+        self.assertEqual(self.check(),0)
+        mp=self.ue.MaterialProperty
+        for i,path in enumerate(names):
+            self.assertEqual(self.db[path].nodes,9)
+            self.assertTrue(self.db[path].properties['two_sided'])
+            color=properties[path,mp.MP_BASE_COLOR]
+            mix,pin=wires[color,'A']
+            tint,rgb=wires[color,'B']
+            self.assertEqual((color.path,mix.path,tint.path,pin,rgb),
+                             ('Multiply','LinearInterpolate','VertexColor','',''))
+            self.assertEqual(wires[mix,'Alpha'],(tint,'A'))
+            for index,slot in enumerate(('A','B')):
+                sample,pin=wires[mix,slot]
+                self.assertEqual((sample.path,pin),('TextureSample','RGB'))
+                self.assertIs(sample.texture,self.db[f'/Game/Real/Scan{i}'])
+                uv,pin=wires[sample,'UVs']
+                self.assertEqual((uv.path,uv.properties['coordinate_index'],pin),('TextureCoordinate',index,''))
+            gain=properties[path,mp.MP_EMISSIVE_COLOR]
+            self.assertEqual(wires[gain,'A'],(color,''))
+            self.assertEqual(gain.properties['const_b'],.17)
+            self.assertEqual(properties[path,mp.MP_ROUGHNESS].properties['r'],.74)
 
     def test_invalid_character_graph_or_redirector_is_not_overwritten(self):
         self.character_setup()
@@ -439,6 +495,8 @@ class MaterialTests(unittest.TestCase):
         self.assertLess(build.index('-script="%~dp0Tools\\Surfaces.py"'),build.rindex(key))
         self.assertIn('WardDNA.uasset" set "WARD_REFRESH=1"',build)
         self.assertIn('WardDNA.uasset" exit /b 1',build)
+        self.assertLess(build.index('set "WARD_MATERIAL_CHECK=fallback"'),build.index(key))
+        self.assertIn('M_WardFallbackV1_%%i.uasset" exit /b 1',build)
 
 if __name__=='__main__':
     unittest.main()

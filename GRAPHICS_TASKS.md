@@ -40,12 +40,12 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 
 | ID | 課題 | 状態 | 根拠・残作業 |
 |---:|---|---|---|
-| 001 | 頭部と首のメッシュの継ぎ目 | SOURCE | 首50辺と隣接面の破損を検査し、別の開口と区別。合成頭部の欠損・重複・分離扇は失敗、離れた開口は警告。実Head.bin待ち ／ `WardSeam.h`・`MeshAudit.py`・`CheckNeck.py`・`TestBodyProportions.py` |
+| 001 | 頭部と首のメッシュの継ぎ目 | SOURCE | 首50辺と隣接面の破損を検査し、別の開口と区別。合成頭部の欠損・重複・分離扇は失敗、離れた開口は警告。生成した通常・軽量の胴と頭側の理論値を1,872点で照合。実Head.bin待ち ／ `TestAnatomy.cpp`・`WardSeam.h`・`MeshAudit.py`・`CheckNeck.py`・`TestBodyProportions.py` |
 | 002 | 首の長さ | SOURCE | 身長とジョイント高を同じ尺度に統一。18組×50点で輪郭の高さが一致、長さ自体は維持 ／ `WardSeam.h`・`TestSeam.cpp` |
 | 003 | 首の太さ | SOURCE | 頭・喉・胴で人物別の幅を共有。18組の接合部直径は8.112〜10.475cm、輪郭を数値照合。実画面での体格バランスは保留 ／ `WardSeam.h`・`TestSeam.cpp` |
 | 004 | 首と肩の接続 | SOURCE | 首から肩の実測断面まで曲線補間。18組で5行ごとの半幅変化は最大2.984cmから2.365cmに減少 ／ `WardSeam.h`・`TestSeam.cpp` |
-| 005 | 頭部と首の肌色 | SOURCE | 頭と胴で制服別の肌の帯と頂点色を共有。背面の黒い襟を避け、撮影時に頂点色の一致も確認 ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp` |
-| 006 | 首元のテクスチャ境界 | SOURCE | 首側面の二重頂点はそれぞれの写真の対応端を使用。全周のUV一致と表裏6か所の原画色差を検査。描画時許容差0.01画素 ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp` |
+| 005 | 頭部と首の肌色 | SOURCE | 頭と胴に同じ誤色が付いても検出するよう基準色と比較。透明・一様白の誤値を単体試験で拒否。撮影待ち ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp`・`TestAnatomy.cpp` |
+| 006 | 首元のテクスチャ境界 | SOURCE | 予備モデルの側面で2枚の写真を別々に読み、境界で半分ずつ合成。通常モデルは全周で両面差と基準UVとの差を検査。双方同じ0.5画素のずれを検出。撮影時許容差0.01画素 ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp`・`TestAnatomy.cpp`・`Surfaces.py`・`TestMaterials.py`・`WardMode.cpp` |
 | 007 | 首のボーン位置 | SOURCE | 首と頭のボーン候補の親子関係・位置・回転と首50点への影響を監査。模擬データで検証、実Bind.bin待ち ／ `BindAudit.py`・`WardRigGuard.h`・`TestRigGuard.cpp`・`CheckNeck.py` |
 | 008 | 頭部回転時の変形 | SOURCE | 6人物×3制服×7動作×61フレーム×50点の逆回転の数値検査に合格。実Head.binでの確認待ち ／ `CheckNeck.py`・`VisualQA.inl` |
 | 009 | 首元のメッシュ貫通 | SOURCE | 接合ギャップ0.05cm以下の検査、衣服全体は目視待ち（UE未検証） ／ `CheckNeck.py`・`VisualQA.inl` |
@@ -53,12 +53,12 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 | 011 | 鎖骨の形状 | SOURCE | 首接合リング外の鎖骨の微小な連続起伏（UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
 | 012 | 胸鎖乳突筋 | SOURCE | 首前側・側面の微小な筋肉起伏、接合点は固定（部分対応、UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
 | 013 | 喉周辺の形状 | SOURCE | 喉中央の微小な起伏、接合点は固定（部分対応、UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
-| 014 | 後頭部から背中への接続 | SOURCE | 後頭部と襟の境界を逆回転で固定。首50点の位置と表裏の原画を検査、陰影は背面撮影待ち ／ `WardMode.cpp`・`WardRig.inl`・`CheckNeck.py`・`PortraitAudit.py` |
-| 015 | 顎下の影 | SOURCE | 頭部の面法線改善、影は実機確認 ／ `WardMode.cpp`・`WardRig.inl` |
+| 014 | 後頭部から背中への接続 | SOURCE | 予備モデルの顎とうなじを別々に補間。通常モデルは後頭部と襟の境界を逆回転で固定。首50点の位置と表裏の原画を検査、陰影は背面撮影待ち ／ `WardMode.cpp`・`WardRig.inl`・`CheckNeck.py`・`PortraitAudit.py`・`TestAnatomy.cpp` |
+| 015 | 顎下の影 | SOURCE | 予備モデルで顔全体に掛かっていた襟の影を顎下から徐々に適用。顎下の隣接断面の最大前後差を2.370cmから0.657cmに低減。影は実機確認待ち ／ `WardMode.cpp`・`WardRig.inl`・`TestAnatomy.cpp` |
 | 016 | 襟と首の隙間 | SOURCE | 襟上の肌を制服別に指定。6区間の襟へのUV補間で背景色候補0。立体的な隙間は実画面待ち ／ `WardSeam.h`・`PortraitAudit.py` |
 | 017 | 首のスキニングウェイト | SOURCE | 首の逆回転の重みを独立化。非有限の重みを拒否し、合計1.001超を比例補正。合成データで検査、実ボーンは生成待ち ／ `WardMode.cpp`・`BindAudit.py`・`WardRigGuard.h`・`TestRigGuard.cpp` |
 | 018 | 首を傾けた際の崩れ | SOURCE | 傾きに合わせて位置と法線を逆回転。7動作の50点で位置差を照合、動作中の皮膚の伸びは未確認 ／ `WardMode.cpp`・`CheckNeck.py`・`TestGraphics.py` |
-| 019 | 首元のLOD | SOURCE | 遠景でも首50点と肩、名札までの全頂点を維持。表裏各26点×18組で位置・UV・色・法線の936組が一致。表示中の断面の実検査は撮影待ち ／ `WardTorsoLOD.h`・`TestTorsoLOD.cpp`・`VisualQA.inl` |
+| 019 | 首元のLOD | SOURCE | 遠景でも首50点と肩、名札までの全頂点を維持。表裏各26点×18組で位置・UV・色・法線の936組が一致。片側欠損時の切替抑止も試験。撮影時に軽量版の三角形数減少を検査、実測待ち ／ `WardTorsoLOD.h`・`TestTorsoLOD.cpp`・`VisualQA.inl`・`TestAnatomy.cpp` |
 | 020 | 全キャラクター360度確認 | SOURCE | 6人×3制服×10視点で検査するコード。連続回転中の全角度は未評価 ／ `WardSeam.h`・`VisualQA.inl`・`TestSeam.cpp` |
 
 ## 顔・表情
@@ -90,7 +90,7 @@ README 掲載の [役選択](Preview.png) と [患者4人](Patients.png) では�
 
 | ID | 課題 | 状態 | 根拠・残作業 |
 |---:|---|---|---|
-| 041 | 頭身 | SOURCE | 髪を除く頭頂と顎の候補から頭身を計算。合成頭部を使い18組でC++の高さと照合。実Head.bin待ち ／ `BodyProportions.py`・`TestBodyProportions.py` |
+| 041 | 頭身 | SOURCE | 髪を除く頭頂と顎の候補から頭身を計算。合成頭部を使い18組でC++の高さと照合。生成した通常・軽量の胴と頭側の理論値を1,872点で照合。実Head.bin待ち ／ `TestAnatomy.cpp`・ `BodyProportions.py`・`TestBodyProportions.py` |
 | 042 | 肩幅 | SOURCE | 6人物別の肩幅、関節位置と胴の連動。首リング不変（UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
 | 043 | 胸部 | SOURCE | 6人物別の胸部の奥行きと幅（UE未検証） ／ `WardBodyData.h`・`TestPose.cpp` |
 | 044 | 背中 | SOURCE | 背面の左右端に正面と同じ接線を設定。6人×3制服の軽量表示でも左右位置を照合。背中の陰影は実画面待ち ／ `WardMode.cpp`・`WardBodyData.h`・`TestTorsoLOD.cpp` |
