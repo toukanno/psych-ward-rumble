@@ -116,3 +116,14 @@ c++ -std=c++17 -Wall -Wextra -Werror -pedantic Tools/TestSettingsRules.cpp -o wa
 ```
 
 実際の画面、メニュー操作、試合の回帰検証は Windows の UE 5.9 Shipping 版で `-WardTest` を使う配布検査と、物理コントローラーでの確認が別途必要です。
+
+### UE 5.9 Gameplay candidate
+
+- 次戦のルール：標準 7点/90秒、短期戦 3点/45秒、長期戦 10点/120秒。従来設定の読み込みに対応。
+- 次戦のステージ：病棟 / 談話室（中央広場に左右対称の障害物を配置したプロトタイプ）。
+- CPUは回避を追跡経路より優先し、味方が集中する相手を分散する。復帰地点は敵・味方との距離で選ぶ。
+- 通常投射物は移動区間で最初の有効な接触を選び、壁・無敵・復帰待ちを考慮する。
+- 終了時の `Saved/LastMatch.json` は直近の試合の設定・乱数・結果のみを保存する。操作の完全リプレイではない。
+- 新規ステージ、カメラ、ゲームパッド、CPU強度、WardSeries、Shipping ビルドは Windows 実機での確認が必要。
+- UE 5.8 / 5.9 は同一PC・GPU・ドライバー・解像度で各版の Benchmark.py を実行し、`python Tools/CompareBench.py <5.8のGroom1080.csv> <5.9のGroom1080.csv>` で中央値を比較する。実測値は未取得。
+- 新規キャラクターの仕様案と素材台帳の残作業は ContentPlan59.md を参照。

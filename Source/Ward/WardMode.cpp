@@ -18,6 +18,7 @@
 #include "Sound/SoundWaveProcedural.h"
 
 #include "MatchRules.h"
+#include "CombatRules.h"
 #include "Bindings.inl"
 #include "Options.inl"
 static void PopSound(UObject *Context, float Hz, float End, float Duration)
@@ -944,11 +945,51 @@ void AWardHUD::Award(int Side)
     Streak[1 - Side] = 0;
     BestRun[Side] = FMath::Max(BestRun[Side], ++Streak[Side]);
     ++Points[Side];
-    if (WardRules::WonOnScore(Practice, Points[0], Points[1]))
-        Mode = 2;
+    if (WardRules::WonOnScore(Practice, Points[0], Points[1], RoundTarget))
+        FinishRound();
+}
+void AWardHUD::FinishRound()
+{
+    Mode = 2;
+    if (Test || RoundSaved) return;
+    RoundSaved = true;
+    // Latest local match only; no camera, player identifiers or raw input are persisted.
+    FString Result = FString::Printf(TEXT("{\"schema\":1,\"seed\":%d,\"role\":%d,\"cast\":%d,\"arena\":%d,\"target\":%d,\"duration\":%d,\"seconds\":%.2f,\"patient\":%d,\"staff\":%d,\"cpu\":%d,\"practice\":%s}"),
+        MatchCode,Choice,Lead,RoundArena,RoundTarget,RoundDuration,RoundTime,Points[0],Points[1],Options[15],Practice?TEXT("true"):TEXT("false"));
+    FFileHelper::SaveStringToFile(Result, *(FPaths::ProjectSavedDir()/TEXT("LastMatch.json")));
+}
+V AWardHUD::SafeSpawn(int I) const
+{
+    const bool Staff = People[I].Side != 0;
+    V Best = SpawnLane(I,Staff);
+    double Score = -1.e9;
+    for (int Lane=0;Lane<3;++Lane)
+    {
+        V Candidate=SpawnLane(I+Lane,Staff);
+        double Enemy=1200, Ally=250;
+        for(int K=0;K<6;++K)
+        {
+            if(K==I || Private(K) || People[K].Wait>0)continue;
+            double Distance=V::Dist2D(Candidate,People[K].P);
+            if(People[K].Side==People[I].Side)Ally=FMath::Min(Ally,Distance);
+            else Enemy=FMath::Min(Enemy,Distance);
+        }
+        double Value=WardCombat::SpawnCost(Enemy,Ally);
+        if(Value>Score){Score=Value;Best=Candidate;}
+    }
+    return Best;
 }
 void AWardHUD::BeginRound(int K)
 {
+    if (!ReplaySeed)
+    {
+        auto Preset = WardRules::PresetFor(Test ? 0 : Options[16]);
+        RoundTarget=Preset.Score;
+        RoundDuration=Preset.Seconds;
+        RoundArena=Test ? 0 : Options[17];
+    }
+    Lounge->SetActorHiddenInGame(RoundArena != 1);
+    RoundSaved=false;
     if (!Series)
     {
         if (!ReplaySeed)
@@ -963,7 +1004,7 @@ void AWardHUD::BeginRound(int K)
         Casts[k] = Hits[k] = 0;
     PopSound(this, 250, 1050, .29f);
     EndCall(-1);
-    NextCall = (Test && !Series) ? 89.f : MatchRandom.FRandRange(83.f, 87.f);
+    NextCall = (Test && !Series) ? 89.f : RoundDuration - MatchRandom.FRandRange(3.f, 7.f);
     NoticeTime = 0;
     RoundTime = 0;
     TitleSettings = EditKeys = Choosing = false;
@@ -977,7 +1018,7 @@ void AWardHUD::BeginRound(int K)
     HitClock = 0;
     Flash = 0;
     Mode = 1;
-    Left = 90;
+    Left = RoundDuration;
     Points[0] = Points[1] = 0;
     for (auto &S : Shots)
         S.Body->Destroy();
@@ -993,7 +1034,7 @@ void AWardHUD::BeginRound(int K)
 void AWardHUD::Damage(int I, int J, float D, V Dir)
 {
     auto &F = People[J];
-    if (Private(J) || F.Safe > 0 || F.Wait > 0 || F.Dash > 0 || Mode != 1)
+    if (!WardCombat::Vulnerable(Private(J),F.Wait,F.Safe,F.Dash) || Mode != 1)
         return;
     if (!J || !I)
         PopSound(this, 184, 42, .115f);
@@ -1034,9 +1075,9 @@ void AWardHUD::Play(float Dt)
     if (Mode != 1)
         return;
     // A practice score can already exceed seven when normal play is restored.
-    if (WardRules::WonOnScore(Practice, Points[0], Points[1]))
+    if (WardRules::WonOnScore(Practice, Points[0], Points[1], RoundTarget))
     {
-        Mode = 2;
+        FinishRound();
         return;
     }
     RoundTime += Dt;
@@ -1051,7 +1092,7 @@ void AWardHUD::Play(float Dt)
         Left = FMath::Max(0.f, Left - Dt);
     if (Left <= 0)
     {
-        Mode = 2;
+        FinishRound();
         return;
     }
     for (int I = 0; I < 6; I++)
@@ -1068,7 +1109,7 @@ void AWardHUD::Play(float Dt)
             F.Body->AddActorLocalRotation(R(560 * Dt, 0, 260 * Dt));
             if (F.Wait <= 0)
             {
-                F.P = SpawnLane(I, F.Side != 0);
+                F.P = SafeSpawn(I);
                 F.Dash = 0;
                 F.Wait = 0;
                 F.SpawnAge = 0;
@@ -1117,8 +1158,11 @@ void AWardHUD::Play(float Dt)
             double Dist = V::Dist(F.P, Q.P);
             if (Q.Side != F.Side && Q.Wait <= 0)
             {
-                double Score =
-                    Dist + (!Sight(F.P, Q.P) ? 5000. : 0.) + (Q.Safe > 0 ? 2100. : 0.) - (F.Target == K ? 45. : 0.);
+                int Allies=0;
+                for(int A=0;A<6;++A)
+                    if(A!=I && People[A].Side==F.Side && People[A].Wait<=0 && !Private(A) && People[A].Target==K) ++Allies;
+                double Score=WardCombat::TargetCost(Dist,Sight(F.P,Q.P),
+                    !WardCombat::Vulnerable(false,Q.Wait,Q.Safe,Q.Dash),F.Target==K,Allies,I || Test);
                 if (Score < Best)
                 {
                     Best = Score;
@@ -1127,7 +1171,10 @@ void AWardHUD::Play(float Dt)
                 }
             }
             if (K != I && Dist < 103 && Q.Wait <= 0)
-                F.P += (F.P - Q.P).GetSafeNormal() * (103 - Dist) * .38f;
+                {
+                    const V Away=Dist>.001?(F.P-Q.P).GetSafeNormal():V(I<K?-1.:1.,0,0);
+                    F.P=Constrain(F.P,F.P+Away*(103-Dist)*.38f);
+                }
         }
         F.Target = J;
         bool Clear = J >= 0 && Sight(F.P, People[J].P);
@@ -1152,18 +1199,26 @@ void AWardHUD::Play(float Dt)
         bool Escort = CallState == 1 && (I == Couple[0] || I == Couple[1]);
         bool Attend = CallState == 2 && I == Responder && (I || Test);
         bool Auto = I || Test;
+        bool Evading=false;
         if (Auto && (I || !IdleTrial) && !Escort && !Attend)
         {
             for (const auto &Danger : Shots)
                 if (Danger.Owner == -2 && !Danger.Landed && People[Danger.Caster].Side != F.Side &&
                     V::Dist2D(F.P, Danger.P) < 210)
+                {
                     Move = (F.P - Danger.P + V(2, 1, 0)).GetSafeNormal();
+                    Evading=true;
+                }
             for (const auto &Other : People)
                 if (Other.Side != F.Side && Other.Windup > 0 && V::Dist2D(F.P, Other.P) < 520 &&
                     FVector::DotProduct(Other.Drive, F.P - Other.P) > 0)
-                    Move = V(-Other.Drive.Y, Other.Drive.X, 0);
+                {
+                    V Side(-Other.Drive.Y,Other.Drive.X,0);
+                    if(V::DotProduct(Side,F.P-Other.P)<0)Side=-Side;
+                    Move=Side;Evading=true;
+                }
         }
-        if (Auto && J >= 0 && Bay(F.P) != Bay(People[J].P))
+        if (Auto && !Evading && J >= 0 && Bay(F.P) != Bay(People[J].P))
             Move = (ViaDoor(F.P, People[J].P) - F.P).GetSafeNormal();
         if (Escort || Attend)
         {
@@ -1181,8 +1236,26 @@ void AWardHUD::Play(float Dt)
             F.Dash = 0;
             F.Safe = .1f;
         }
-        if (Auto && !Escort && !Attend)
+        if (Auto && !Escort && !Attend && !Evading)
             Move = RightLane(F.P, Move);
+        // When the immediate direction is blocked, try both deterministic tangents.
+        if (Auto && Move.SizeSquared()>.05)
+        {
+            V Direction=Move.GetSafeNormal(), Step=Direction*80;
+            if(V::Dist2D(F.P,Constrain(F.P,F.P+Step))<35)
+            {
+                V Best=Move;
+                double BestProgress=0;
+                for(float Angle:{45.f,-45.f,90.f,-90.f})
+                {
+                    V Candidate=R(0,Angle,0).RotateVector(Direction);
+                    V Delta=Constrain(F.P,F.P+Candidate*80)-F.P;
+                    double Progress=Delta.Size2D()+V::DotProduct(Delta,Direction)*.35;
+                    if(Progress>BestProgress){BestProgress=Progress;Best=Candidate;}
+                }
+                Move=Best;
+            }
+        }
         if ((I || !IdleTrial) && !Escort && !Attend && Clear && F.Fire <= 0 &&
             (I ? D < 1200 : Test || AutoFire || Down(EKeys::Gamepad_RightTrigger) || Down(Bound[5]) || Down(Bound[4])))
         {
@@ -1342,23 +1415,32 @@ void AWardHUD::Play(float Dt)
         }
         else
         {
-            if (!Sight(S.P - S.V * Dt, S.P) || (S.Age <= Dt && !Sight(People[S.Owner].P, S.P)))
+            const V Old=S.P-S.V*Dt;
+            const V Delta=S.P-Old;
+            const float Wall=WallFraction(Old,S.P);
+            double First=Wall;
+            int Hit=-1;
+            // Do not allow a projectile spawned through a partition.
+            if(S.Age<=Dt && !Sight(People[S.Owner].P,Old))First=0;
+            for (int K=0;K<6;++K)
             {
-                S.Body->Destroy();
-                Shots.RemoveAtSwap(N);
-                continue;
+                auto &Target=People[K];
+                if (Target.Side==People[S.Owner].Side ||
+                    !WardCombat::Vulnerable(Private(K),Target.Wait,Target.Safe,Target.Dash))continue;
+                V Relative=Old-(Target.P+V(0,0,114));
+                const double T=WardCombat::FirstContact(Relative.X,Relative.Y,Relative.Z,Delta.X,Delta.Y,Delta.Z,
+                    People[S.Owner].Job?51.:68.);
+                if(T<First && T<=1 && Sight(Old+Delta*T,Target.P))
+                { First=T; Hit=K; }
             }
-            S.Body->SetActorLocationAndRotation(S.P, R(520 * S.Age, 350 * S.Age, 0));
-            for (int K = 0; K < 6; K++)
-                if (!Private(K) && People[K].Side != People[S.Owner].Side && People[K].Wait <= 0 &&
-                    Sight(S.P, People[K].P) &&
-                    FMath::PointDistToSegment(People[K].P + V(0, 0, 114), S.P - S.V * Dt, S.P) <
-                        (People[S.Owner].Job ? 51. : 68.))
-                {
-                    Damage(S.Owner, K, People[S.Owner].Job ? 11 : 14, S.V.GetSafeNormal());
-                    Gone = true;
-                    break;
-                }
+            if(Hit>=0)
+            {
+                Damage(S.Owner,Hit,People[S.Owner].Job?11:14,S.V.GetSafeNormal());
+                Gone=true;
+            }
+            else if(First<=1)Gone=true;
+            S.Body->SetActorLocationAndRotation(Old+Delta*FMath::Min(1.,First),R(520*S.Age,350*S.Age,0));
+
         }
         if (Gone)
         {
@@ -1376,11 +1458,13 @@ void AWardHUD::Show()
     auto Bar = [&](float X, float Y, float Width, float Height, FLinearColor C) {
         DrawRect(C, X * W, Y * H, Width * W, Height * H);
     };
-    auto Label = [&](const FString &Text, float X, float Y, float Scale, int C = Snow) {
+    auto Label = [&](const FString &Text, float X, float Y, float Scale, int C = Snow, float MaxWidth = .94f) {
         Scale *= 1.43f * TextSize;
         float TW, TH;
         UFont *Font = GEngine->GetLargeFont();
         GetTextSize(Text, TW, TH, Font, U * Scale);
+        const float Available=W*FMath::Min(MaxWidth,2.f*FMath::Min(X,1.f-X));
+        if(TW>Available && Available>0){Scale*=Available/TW;GetTextSize(Text,TW,TH,Font,U*Scale);}
         DrawText(Text, FLinearColor(0, 0, 0, .82), X * W - TW * .5f + U, Y * H + U, Font, U * Scale);
         DrawText(Text, Pig(C), X * W - TW * .5f, Y * H, Font, U * Scale);
     };
@@ -1408,10 +1492,10 @@ void AWardHUD::Show()
             Label(TitleSettings ? TEXT("タイトル    /    設定") : TEXT("一時停止    /    設定"), .5, .045, 1.26, Amber);
             for (int i = 0; i < NumOptions; i++)
             {
-                float Y = .116f + i * .043f;
+                float Y = .106f + i * .040f;
                 if (MenuIndex == i)
-                    Bar(.27, Y - .005, .46, .042, Pig(0x215863));
-                Label(OptionNames[i], .408, Y, .82);
+                    Bar(.27, Y - .005, .46, .039, Pig(0x215863));
+                Label(OptionNames[i], .408, Y, .82, Snow, .25);
                 FString Value = Options[i] ? TEXT("ON") : TEXT("OFF");
                 switch (i)
                 {
@@ -1448,8 +1532,14 @@ void AWardHUD::Show()
                 case 15:
                     Value = Options[i] == 0 ? TEXT("やさしい") : Options[i] == 2 ? TEXT("むずかしい") : TEXT("ふつう");
                     break;
+                case 16:
+                    Value=Options[i]==1?TEXT("短期戦"):Options[i]==2?TEXT("長期戦"):TEXT("標準");
+                    break;
+                case 17:
+                    Value=Options[i]?TEXT("談話室"):TEXT("病棟");
+                    break;
                 }
-                Label(Value, .637, Y, .82, MenuIndex == i ? Amber : Snow);
+                Label(Value, .637, Y, .82, MenuIndex == i ? Amber : Snow, .18);
             }
             Label(TitleSettings
                       ? (Pad ? TEXT("十字キー  設定    START / B  戻る") : TEXT("↑ ↓  項目     ← →  変更     P / ESC  戻る"))
@@ -1466,7 +1556,9 @@ void AWardHUD::Show()
     {
         Bar(0, 0, 1, .157f, BG);
         Label(TEXT("WARD   /   03     +     NIGHT SHIFT"), .5f, .011f, 1.91f);
-        Label(TEXT("精神病棟大乱闘    /    3 対 3     ・     7点先取    90秒"), .5f, .092f, 1.12f, Amber);
+        auto Preset=WardRules::PresetFor(Options[16]);
+        Label(FString::Printf(TEXT("精神病棟大乱闘 / 3 対 3 ・ %d点先取 %d秒 ・ %s"),Preset.Score,Preset.Seconds,
+            Options[17]?TEXT("談話室"):TEXT("病棟")), .5f, .092f, 1.12f, Amber);
         Bar(0, .784f, 1, .216f, BG);
         float CX = Lineup ? .165f + Cursor * .223f : .271f + Cursor * .229f;
         Bar(CX - .071, .79, .142, .006, Pig(Amber));
@@ -1504,7 +1596,7 @@ void AWardHUD::Show()
         if (Private(I) || F.Wait > 0)
             continue;
         auto P = Project(F.P + V(0, 0, 203));
-        if ((ShoulderView && !I) || P.Z <= 0 || P.X < 0 || P.X > W)
+        if ((ShoulderView && !I) || P.Z <= 0 || P.X < .035*W || P.X > .965*W || P.Y < .05*H || P.Y > .95*H)
             continue;
         if (F.Impact > 0)
         {
@@ -1537,7 +1629,7 @@ void AWardHUD::Show()
     Label(FString::Printf(TEXT("患者   %d"), Points[0]), .38f, .022f, 1.18f, PatientColor);
     Label(Practice ? FString(TEXT("練習")) : FString::FromInt(FMath::CeilToInt(Left)), .5f, .015f,
           Left <= 10 ? 1.8f : 1.52f, Left <= 10 ? Amber : Snow);
-    if ((Points[0] == 6 || Points[1] == 6) && Mode == 1 && !Practice)
+    if ((Points[0] == RoundTarget-1 || Points[1] == RoundTarget-1) && Mode == 1 && !Practice)
         Label(TEXT("あと1点"), .763, .028, .94, Amber);
     Label(FString::Printf(TEXT("%d   医療"), Points[1]), .62f, .022f, 1.18f, StaffColor);
     auto &User = People[0];
@@ -1652,7 +1744,7 @@ void AWardHUD::Show()
     if (Mode == 1)
     {
         int Here = Bay(User.P);
-        Label(Here < 0 ? FString(TEXT("中央ホール")) : FString::Printf(TEXT("%d号室"), 301 + Here), .87, .92, .9,
+        Label(Here < 0 ? FString(RoundArena?TEXT("談話室"):TEXT("中央ホール")) : FString::Printf(TEXT("%d号室"), 301 + Here), .87, .92, .9,
               Amber);
     }
     if (User.Wait > 0)
@@ -1886,21 +1978,14 @@ void AWardHUD::DrawHUD()
                 LookYaw = FMath::FixedTurn(LookYaw, float(People[0].Body->GetActorRotation().Yaw), Dt * TurnRate);
             R AimCamera(0, LookYaw, 0);
             V Eye = P + AimCamera.RotateVector(V(-237, 64 * ShoulderSide, 183));
-            Eye.X = FMath::Min(786., Eye.X);
+            Eye.X = FMath::Clamp(Eye.X, -786., 786.);
             Eye.Y = FMath::Clamp(Eye.Y, -1320., 1320.);
             // Pull the camera forward before it crosses a room partition.
             V Pivot = P + V(0, 0, 173);
             V Ray = Eye - Pivot;
-            for (int Step = 1; Step <= 32; ++Step)
-            {
-                V Sample = Pivot + Ray * (Step / 32.);
-                if (WallHit(Sample, 16) && (FMath::Abs(Sample.Y) < 1050 ||
-                                            FMath::Abs(Sample.X - 530 * FMath::RoundToInt(Sample.X / 530.)) > 224))
-                {
-                    Eye = Pivot + Ray * ((Step - 1) / 32.);
-                    break;
-                }
-            }
+            // Same obstacle test used by projectiles; camera contracts immediately.
+            const float Contact=WallFraction(Pivot,Eye,16);
+            if(Contact<=1)Eye=Pivot+Ray*FMath::Max(0.f,Contact-.025f);
             float Len = float(V::Dist(Pivot, Eye) / FMath::Max(1., Ray.Size()));
             ArmLength = FMath::Min(Len, FMath::FInterpTo(ArmLength, Len, Dt, 8));
             Eye = Pivot + Ray * ArmLength;
@@ -1919,6 +2004,7 @@ void AWardHUD::DrawHUD()
             BeginRound(0);
             EndCall(-1);
             ShoulderView = false;
+            Lounge->SetActorHiddenInGame(true);
             Mode = 0;
             for (int I = 0; I < 3; I++)
             {

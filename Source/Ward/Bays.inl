@@ -35,7 +35,7 @@ V RightLane(V P,V Move){
         Move.X=FMath::Clamp((Lane*530.+FMath::Sign(Move.Y)*55-P.X)/45.,-1.,1.);
     return Move;
 }
-bool WallHit(V P, double Margin)
+bool BaseWallHit(V P, double Margin)
 {
     double Local=P.X-530*FMath::Clamp(FMath::RoundToInt(P.X/530.),-1,1); double X=FMath::Abs(Local);
     double Y = FMath::Abs(P.Y);
@@ -44,21 +44,41 @@ bool WallHit(V P, double Margin)
         (FMath::Abs(Y-1226)<33+Margin && FMath::Abs(Local+163)<45+Margin) ||
         (Y>870 && FMath::Abs(Local-85)<6+Margin && FMath::Abs(Y-1185)<8+Margin);
 }
-bool Sight(V A,V B,double Width=14){
-    int Steps=FMath::Max(1,FMath::CeilToInt(V::Dist2D(A,B)/12.));
-    for(int j=1;j<=Steps;++j)if(WallHit(FMath::Lerp(A,B,double(j)/Steps),Width))return false;
-    return true;
-}
+
 V SpawnLane(int Slot,bool Staff){
     constexpr double Lanes[]={0.,-422.,422.};
     return V(Lanes[Slot%3],Staff?553.:-553.,0);
 }
-bool InReach(V Point,int RoomId){
-    auto D=Door(RoomId);
-    return (Bay(Point)<0||Bay(Point)==RoomId)&&FMath::Abs(Point.X-D.X)<102 &&
-        V::Dist2D(Point,D)<=166 && Sight(Point,D,7);
+
+} // namespace
+bool AWardHUD::WallHit(V P, double Margin) const
+{
+    return BaseWallHit(P, Margin) || (RoundArena == 1 && WardCombat::LoungeBlocked(P.X,P.Y,Margin));
 }
-V Constrain(V Start, V End)
+float AWardHUD::WallFraction(V A,V B,double Width) const
+{
+    int Steps=FMath::Max(1,FMath::CeilToInt(V::Dist2D(A,B)/6.));
+    if(WallHit(A,Width))return 0;
+    for(int j=1;j<=Steps;++j)if(WallHit(FMath::Lerp(A,B,double(j)/Steps),Width))
+    {
+        double Low=double(j-1)/Steps, High=double(j)/Steps;
+        for(int k=0;k<8;k++){double Mid=(Low+High)*.5; if(WallHit(FMath::Lerp(A,B,Mid),Width))High=Mid;else Low=Mid;}
+        return float(High);
+    }
+    return 2;
+}
+bool AWardHUD::Sight(V A,V B,double Width) const
+{
+    const int Steps=FMath::Max(1,FMath::CeilToInt(V::Dist2D(A,B)/12.));
+    for(int j=0;j<=Steps;++j)if(WallHit(FMath::Lerp(A,B,double(j)/Steps),Width))return false;
+    return true;
+}
+bool AWardHUD::InReach(V P,int RoomId) const
+{
+    const V D=Door(RoomId);
+    return (Bay(P)<0||Bay(P)==RoomId)&&FMath::Abs(P.X-D.X)<102&&V::Dist2D(P,D)<=166&&Sight(P,D,7);
+}
+V AWardHUD::Constrain(V Start, V End) const
 {
     int Steps = FMath::Max(1, FMath::CeilToInt((End - Start).Size() / 12.));
     V D = (End - Start) / Steps;
@@ -75,9 +95,18 @@ V Constrain(V Start, V End)
     }
     return Start;
 }
-} // namespace
 void AWardHUD::BuildBays()
 {
+    Lounge = Root();
+    Lounge->SetActorHiddenInGame(true);
+    for (int Sign : {-1,1})
+    {
+        const double X = Sign * 440.;
+        // Prototype padded islands share the same footprint as gameplay collision.
+        Part(Lounge,{X,0,35},{200,230,70},0x3e666e);
+        Part(Lounge,{X,0,92},{200,230,44},0x517b81);
+        Part(Lounge,{X,0,116},{184,214,5},0xb7ccbd);
+    }
     Dividers = Root();
     Curtain = Root();
     Curtain->SetActorHiddenInGame(true);
@@ -172,7 +201,8 @@ void AWardHUD::EndCall(int Side)
     }
 }
 bool AWardHUD::ReadyToKnock()const{
-    return CallState==2 && Responder>=0 && People[Responder].Wait<=0 && InReach(People[Responder].P,CallBay);
+    if(CallState!=2 || Responder<0 || People[Responder].Wait>0)return false;
+    return InReach(People[Responder].P,CallBay);
 }
 void AWardHUD::UpdateCall(float Dt)
 {
